@@ -1,0 +1,23 @@
+{
+  "extends": "./src/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "dist",
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true,
+    "declaration": true
+  },
+  "include": [],
+  "files": [
+    "src/index.ts",
+    "src/plugin.ts",
+    "src/files.ts",
+    "src/signatures.ts",
+    "src/testing.ts",
+    "src/cli.ts",
+    "src/adapters/oxlint.ts",
+    "src/adapters/eslint.ts",
+    "src/adapters/bun.ts"
+  ]
+}
