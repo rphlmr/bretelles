@@ -1,6 +1,6 @@
 {
   "name": "bretelles",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Project guidelines for native linters, with helpers for writing custom plugins.",
   "keywords": [
     "bun",
