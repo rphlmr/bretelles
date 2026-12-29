@@ -209,6 +209,53 @@ await describe("workspace conditions", async () => {
     assert.equal(dependencies[2]?.resolution, "missing");
   });
 
+  await it("treats a dependency linked from another checkout like an installed package", () => {
+    using dependency = makeProject({
+      "package.json": JSON.stringify({
+        name: "kit",
+        exports: { "./plugin": { types: "./plugin.d.ts", import: "./plugin.js" } },
+      }),
+      "plugin.d.ts": "export interface Rule {} export declare const name: string;",
+      "plugin.js": "export const name = 'kit';",
+    });
+    using project = makeProject({
+      "package.json": '{"type":"module"}',
+      "node_modules/.keep": "",
+      "src/use.ts": 'import { name, type Rule } from "kit/plugin";',
+    });
+    symlinkSync(dependency.root, join(project.root, "node_modules/kit"), "junction");
+
+    const edges = project.scan().imports();
+    assert.deepEqual(
+      edges.map(({ phase, resolution, target }) => [phase, resolution, target]),
+      [["runtime", "external", null]],
+    );
+  });
+
+  await it("keeps local package sources and relative links across the root visible", () => {
+    using sibling = makeProject({ "outside.ts": "export const key = 1;" });
+    using project = makeProject({
+      "node_modules/.keep": "",
+      "src/use.ts": 'import "local";\nimport "../sibling/outside.js";',
+      "src/local/package.json": '{"name":"local","main":"index.ts"}',
+      "src/local/index.ts": "export const title = 'local';",
+    });
+    symlinkSync(
+      join(project.root, "src/local"),
+      join(project.root, "node_modules/local"),
+      "junction",
+    );
+    symlinkSync(sibling.root, join(project.root, "sibling"), "junction");
+
+    const edges = project.scan().imports();
+    assert.equal(edges[0]?.resolution, "source");
+    assert.equal(edges[0]?.target, "src/local/index.ts");
+    assert.equal(edges[1]?.resolution, "outside");
+
+    const limited = project.scan({ files: ["src/use.ts"] });
+    assert.equal(limited.imports()[0]?.resolution, "outside");
+  });
+
   await it("exposes the root package identity according to the project configuration", () => {
     using project = makeProject({
       ...makeWorkspace(),

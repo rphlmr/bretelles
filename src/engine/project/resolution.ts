@@ -13,7 +13,7 @@ import { ModuleKind } from "typescript/sync";
 
 import type { Dependency, Phase, Source } from "../model/contract.public.ts";
 import type { ImportRequest, Project, ResolvePhase, Workspace } from "./adapter.ts";
-import { isDeclaration, isSource } from "../ownership/contract.public.ts";
+import { isDeclaration, isOutsideRoot, isSource } from "../ownership/contract.public.ts";
 
 function isLocal(specifier: string, options: RawCompilerOptions): boolean {
   if (isBuiltin(specifier)) {
@@ -88,6 +88,14 @@ export function createExportLookup(resolver: ModuleResolver) {
   };
 }
 
+// A package linked from a sibling checkout loses node_modules in its canonical path.
+function isInstalledDependency(path: string, resolved: ResolvedModule | undefined) {
+  return (
+    path.split("/").includes("node_modules") ||
+    (resolved?.isExternalLibraryImport === true && isOutsideRoot(path))
+  );
+}
+
 function createSourceLookup({ api, project }: Compiler) {
   return function getImplementation({
     resolved,
@@ -104,7 +112,7 @@ function createSourceLookup({ api, project }: Compiler) {
       const file = result.resolvedFileName;
       const path = project.getCanonicalPath(file);
 
-      if (!isDeclaration(path) || path.split("/").includes("node_modules") || removed.has(file)) {
+      if (!isDeclaration(path) || isInstalledDependency(path, result) || removed.has(file)) {
         return path;
       }
 
@@ -262,7 +270,7 @@ export function createResolver(compiler: Compiler, file: string) {
       }
 
       if (target) {
-        if (target.split("/").includes("node_modules")) {
+        if (isInstalledDependency(target, resolved)) {
           return { resolution: "external", target: null };
         }
 

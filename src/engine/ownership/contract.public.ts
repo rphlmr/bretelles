@@ -1,3 +1,10 @@
+import { isAbsolute } from "node:path";
+
+/** Relative paths use forward slashes. Paths on a different Windows drive stay absolute. */
+export function isOutsideRoot(path: string) {
+  return isAbsolute(path) || path === ".." || path.startsWith("../");
+}
+
 /** Match a directory exactly, so similarly prefixed paths stay independent. */
 export function contains(directory: string, path: string): boolean {
   return directory === "" || path === directory || path.startsWith(`${directory}/`);

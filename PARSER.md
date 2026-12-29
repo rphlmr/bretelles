@@ -27,8 +27,10 @@ programs have been disposed. The linter still parses the files it visits.
   own phase, even when the statement retains runtime side effects.
 - A dependency records its original specifier, location, kind, requested bindings, phase,
   canonical target when known, and resolution. A workspace subpath can resolve to a file while
-  remaining `undeclared`. Rules choose how to handle these outcomes. The index skips `require`
-  calls when the TypeScript checker resolves the identifier to a local implementation or parameter.
+  remaining `undeclared`. A package linked through `node_modules` from a separate checkout
+  stays `external`. A relative import that reaches source code outside the root remains `outside`.
+  The index skips `require` calls when the TypeScript checker resolves the identifier to a
+  local implementation or parameter.
 - Source text overlays can edit existing analyzed files and `importsOnly` callers. They leave
   configuration execution, manifests and disk contents unchanged. Scans are independent, with no cross-run path or compiler cache.
 

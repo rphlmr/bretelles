@@ -1,7 +1,7 @@
-import { isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
+import { join, matchesGlob, relative, resolve, sep } from "node:path";
 
 import type { Project, ProjectInput, ProjectServiceDependencies, Workspace } from "./adapter.ts";
-import { isSource, parent } from "../ownership/contract.public.ts";
+import { isOutsideRoot, isSource, parent } from "../ownership/contract.public.ts";
 import { ManifestSchema } from "./adapter.ts";
 
 const generated = new Set([".cache", "coverage", "dist", "build", "out", ".next"]);
@@ -155,7 +155,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
     function normalize(file: string) {
       const path = getLocalPath(resolve(base, file));
 
-      if (isAbsolute(path) || path === ".." || path.startsWith("../")) {
+      if (isOutsideRoot(path)) {
         throw new Error(`Path "${file}" is outside the project root.`);
       }
 
