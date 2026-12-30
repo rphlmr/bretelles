@@ -67,8 +67,9 @@ available when an indexed rule might run there. A project that disables inline
 configuration globally with `linterOptions: { noInlineConfig: true }` can skip the
 index when its ESLint settings activate only syntax checks.
 
-During a [strict targeted check](./LINTERS.md#strict-mode), the plugin records the
-rule ID and location of incoming reports in files containing disable directives.
+During a [strict targeted check](./LINTERS.md#strict-mode), ESLint identifies reports
+suppressed by a directive. Oxlint omits them from its JSON. For Oxlint, the plugin
+records the ID and location of incoming reports in files containing disable directives.
 Bretelles compares them with the native result before removing the temporary index.
 The importer keeps its own ignores, overrides and severity. It does not count towards
 coverage of the requested paths. A rule disabled before it runs produces no report

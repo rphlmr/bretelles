@@ -4,6 +4,17 @@ import { pathIn, type NativeReport } from "./adapter.public.ts";
 const Report = z.array(
   z.object({
     filePath: z.string().min(1),
+    suppressedMessages: z
+      .array(
+        z.object({
+          ruleId: z.string().nullable(),
+          message: z.string(),
+          line: z.number().optional(),
+          column: z.number().optional(),
+          suppressions: z.array(z.object({ kind: z.string() })).optional(),
+        }),
+      )
+      .optional(),
     messages: z.array(
       z.looseObject({
         ruleId: z.string().min(1).nullable(),
@@ -17,12 +28,20 @@ const Report = z.array(
 );
 
 export function eslintReport(input: unknown, root: string): NativeReport {
-  const files = Report.parse(input).map(({ filePath, messages }) => ({
+  const files = Report.parse(input).map(({ filePath, messages, suppressedMessages }) => ({
     file: pathIn(root, filePath),
     messages,
+    suppressedMessages,
   }));
   return {
     format: "eslint",
+    suppressed: files.flatMap(({ file, suppressedMessages }) =>
+      (suppressedMessages ?? []).flatMap(({ ruleId, message, line, column, suppressions }) =>
+        ruleId && line && column && suppressions?.some(({ kind }) => kind === "directive")
+          ? [{ file, rule: ruleId, message, line, column }]
+          : [],
+      ),
+    ),
     checked: files.length,
     files: files
       .filter(

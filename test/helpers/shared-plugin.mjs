@@ -48,10 +48,6 @@ import {
 } from "bretelles/plugin";
 import { mayHaveExternalSignature } from "bretelles/signatures";
 const limits = maxParameters({ max: 2, isExternal: mayHaveExternalSignature });
-export const recommended = {
-  "@acme/guard/no-db-in-tx": "error",
-  "@acme/guard/no-retry": "warn",
-} as const;
 export const shared = defineRules({
   "no-raw-db": {
     guideline: "Read through a loader.",
@@ -68,7 +64,12 @@ export const shared = defineRules({
   },
   signature: { guideline: "Check the external signature.", rule: limits.external },
 });
-export default definePlugin({ name: "@acme/eslint-plugin-guard", rules: shared, sources: {} });
+const guard = definePlugin({ name: "@acme/eslint-plugin-guard", rules: shared, sources: {} });
+export default guard;
+export const recommended = {
+  "@acme/guard/no-db-in-tx": "error",
+  "@acme/guard/no-retry": "warn",
+} as const satisfies Partial<Record<\`@acme/guard/\${keyof typeof guard.rules}\`, "error" | "warn">>;
 `,
   );
   author.write(

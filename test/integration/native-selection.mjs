@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bunTests, success } from "../helpers/consumer.mjs";
@@ -17,6 +17,100 @@ const boundaryConfig = (text, severity) => `
 
 // These scenarios share one packed SDK and plugin, but each gets a fresh checkout.
 export function registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint }) {
+  for (const host of ["eslint", "bun"]) {
+    test(
+      `${host} refuses a parent ESLint config before it executes outside the checkout`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const local = "web/src/app.js";
+        using app = fixture({
+          "eslint.config.mjs":
+            'import {writeFileSync} from "node:fs"; writeFileSync(new URL("./outside",import.meta.url),"loaded"); export default [];',
+          "work/bretelles.config.ts":
+            host === "bun"
+              ? 'import {bun} from "bretelles/bun"; export default {linters:[bun({}, {flavor:"eslint"})]};'
+              : eslintConfig,
+          "work/other.js": "debugger;",
+          "work/web/eslint.config.mjs": 'export default [{rules:{"no-debugger":"error"}}];',
+          [`work/${local}`]: "debugger;",
+        });
+        const root = join(app.root, "work");
+        const requests = [["rules", "--file", "other.js"], ["check", "other.js"], ["check"]];
+
+        if (host === "bun") requests.push(["rules", "--file", local]);
+        else {
+          success(cli(root, ["rules", "--file", local]));
+          const result = cli(root, ["check", local]);
+          assert.equal(result.status, 1, result.stderr + result.stdout);
+          assert.equal(JSON.parse(result.stdout).issues[0]?.rule, "no-debugger");
+        }
+
+        for (const args of requests) {
+          const result = cli(root, args);
+          assert.equal(result.status, 2, result.stderr + result.stdout);
+          assert.match(result.stderr, /eslint\.config\.mjs.*outside.*checkout/i);
+          assert.equal(existsSync(join(app.root, "outside")), false);
+        }
+      },
+    );
+  }
+
+  test("Oxlint inventory failures include the native plugin error on stdout", () => {
+    const file = "src/views/cart.js";
+    using app = fixture({
+      ...files,
+      "bretelles.config.ts":
+        'import {oxlint} from "bretelles/oxlint"; export default {linters:[oxlint()]};',
+      ".oxlintrc.json": JSON.stringify({
+        jsPlugins: ["@acme/eslint-plugin-guard/short"],
+        rules: { "@acme/guard/renamed": "error" },
+      }),
+    });
+    const result = cli(app.root, ["rules", "--file", file]);
+    assert.equal(result.status, 2, result.stderr + result.stdout);
+    assert.match(result.stderr, /renamed.*not found.*@acme\/guard/i);
+  });
+
+  test(
+    "Bun inherited overrides apply after root settings and before local overrides",
+    bunTests(),
+    () => {
+      using app = fixture({
+        "bretelles.config.ts":
+          'import {bun} from "bretelles/bun"; export default {linters:[bun({"no-debugger":{guideline:"Remove breakpoints."}}, {flavor:"oxlint"})]};',
+        "configs/base.json": JSON.stringify({
+          overrides: [{ files: ["*.js"], rules: { "no-debugger": "error" } }],
+        }),
+        ".oxlintrc.json": JSON.stringify({
+          extends: ["./configs/base.json"],
+          categories: { correctness: "off" },
+          rules: { "no-debugger": "off" },
+          overrides: [{ files: ["./*.js"], rules: { "no-debugger": "warn" } }],
+        }),
+        "app.js": "debugger;",
+        "src/app.js": "debugger;",
+      });
+
+      for (const [file, severity] of [
+        ["src/app.js", "error"],
+        ["app.js", "warning"],
+      ]) {
+        const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+        assert.equal(
+          lookup.rules.find(({ name }) => name === "bun/no-debugger")?.severity,
+          severity,
+        );
+        const result = cli(app.root, ["check", file]);
+        assert.equal(result.status, severity === "error" ? 1 : 0, result.stderr + result.stdout);
+        const { issues, warnings } = JSON.parse(result.stdout);
+        assert.deepEqual(
+          [...issues, ...warnings].map(({ rule }) => rule),
+          ["no-debugger"],
+        );
+      }
+    },
+  );
+
   test("Bun alias settings follow the detected or explicit Oxlint flavor", bunTests(), () => {
     const file = "src/App.jsx";
     const id = "react-hooks/rules-of-hooks";

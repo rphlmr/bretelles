@@ -72,13 +72,21 @@ type Invalid<K, P> = K extends `${string}/${string}`
       : never
   : never;
 
+interface Registered<P extends readonly Registration[]> {
+  /** Register the same plugins in jsPlugins. Mirror an explicit alias with { plugin, name }. */
+  readonly plugins: P & ValidNames<P>;
+}
+
+interface Explicit<P extends readonly Registration[]> extends Registered<P> {
+  readonly defaultSeverity?: never;
+  readonly review?: never;
+}
+
 interface PluginDefaults<
   P extends readonly Registration[],
   Level extends Severity,
   Review extends readonly string[],
-> {
-  /** Register the same plugins in jsPlugins. Mirror an explicit alias with { plugin, name }. */
-  readonly plugins: P & ValidNames<P>;
+> extends Registered<P> {
   /** Applied to current and future plugin rules unless a setting is given explicitly. */
   readonly defaultSeverity: Level;
   /** Set these rules to warn and ask Bretelles to review their warnings. */
@@ -90,7 +98,7 @@ const guidedPlugin = z.object({
   meta: z.object({ name: z.string().min(1) }),
   rules: z.record(z.string(), z.unknown()),
 });
-const pluginDefaults = z.strictObject({
+const pluginOptionsSchema = z.strictObject({
   plugins: z.array(
     z.union([
       guidedPlugin,
@@ -103,8 +111,8 @@ const pluginDefaults = z.strictObject({
       }),
     ]),
   ),
-  defaultSeverity: z.enum(["error", "warn"]),
-  review: reviewIds.default([]),
+  defaultSeverity: z.enum(["error", "warn"]).exactOptional(),
+  review: reviewIds.exactOptional(),
 });
 
 // A dynamic review selection can change the default severity at runtime. Only
@@ -140,16 +148,15 @@ type Split<
   Review[number]
 >;
 
-function pluginRules(
-  defaults?: PluginDefaults<readonly Registration[], Severity, readonly string[]>,
-) {
+function pluginRules(options: unknown) {
   const namespaces = new Set<string>();
   const aliases = new Map<string, Set<string>>();
+  const known = new Set<string>();
   const native = new Map<string, unknown>();
   const reviews = new Set<string>();
 
   function validate(id: string) {
-    if (native.has(id)) return;
+    if (known.has(id)) return;
 
     const namespace = /^(@[^/]+\/[^/]+|[^/]+)\//.exec(id)?.[1];
 
@@ -158,7 +165,7 @@ function pluginRules(
     const prefix = nativeName(namespace);
     const alternatives = [...(aliases.get(prefix) ?? [])]
       .map((name) => name + id.slice(namespace.length))
-      .filter((name) => native.has(name));
+      .filter((name) => known.has(name));
 
     if (alternatives.length)
       throw new TypeError(`Unknown plugin rule "${id}". Use ${alternatives.join(" or ")}.`);
@@ -167,8 +174,13 @@ function pluginRules(
       throw new TypeError(`Unknown plugin rule "${id}".`);
   }
 
-  if (defaults !== undefined) {
-    const { plugins, defaultSeverity, review } = pluginDefaults.parse(defaults);
+  if (options !== undefined) {
+    const { plugins, defaultSeverity, review } = pluginOptionsSchema.parse(options);
+
+    if (review && !defaultSeverity)
+      throw new TypeError(
+        "Use review with defaultSeverity. For explicit settings, use oxlint(configured, { reviewWarnings }).",
+      );
 
     for (const registration of plugins) {
       const plugin = "plugin" in registration ? registration.plugin : registration;
@@ -185,10 +197,15 @@ function pluginRules(
         aliases.set(prefix, names);
       }
 
-      for (const rule of Object.keys(plugin.rules)) native.set(`${name}/${rule}`, defaultSeverity);
+      for (const rule of Object.keys(plugin.rules)) {
+        const id = `${name}/${rule}`;
+        known.add(id);
+
+        if (defaultSeverity) native.set(id, defaultSeverity);
+      }
     }
 
-    for (const id of review) {
+    for (const id of review ?? []) {
       validate(id);
 
       if (!native.has(id)) throw new TypeError(`Unknown plugin rule "${id}" in review.`);
@@ -201,33 +218,43 @@ function pluginRules(
   return { validate, native, reviews };
 }
 
+type Checked<T, P extends readonly Registration[], Review extends string = never> = T &
+  Definitions & {
+    [K in keyof T]: K extends Invalid<K, NoInfer<P>[number]> | NoInfer<Review> ? never : unknown;
+  };
+
 /**
  * Keep each guideline beside its Oxlint setting. Give `configured.rules` to the native
- * config and pass `configured` to oxlint() for typed review IDs. Optional plugin defaults
- * enable all rules of the selected plugins. Individual settings take precedence over defaults.
+ * config and pass `configured` to oxlint() for typed review IDs. Pass `plugins` to
+ * validate their namespaces while enabling only the rules in the input.
  * @example const configured = configureRules({ "max-params": { rule: ["error", { max: 2 }], guideline: "Use named parameters." } })
+ * @example const configured = configureRules(recommended, { plugins: [guard] })
  */
 export function configureRules<
   const T extends Definitions,
   const P extends readonly Registration[] = [],
-  Level extends Severity = Severity,
+>(input: Checked<T, P>, options?: Explicit<P>): Split<T, never, [], never>;
+/**
+ * Set a default severity for all current and future rules from these plugins.
+ * Explicit settings take precedence. Review IDs receive a warning by default.
+ * @example configureRules({}, { plugins: [guard], defaultSeverity: "error", review: ["guard/signature"] })
+ */
+export function configureRules<
+  const T extends Definitions,
+  const P extends readonly Registration[],
+  Level extends Severity,
   const Review extends readonly NoInfer<PluginId<P[number]>>[] = [],
 >(
-  input: T &
-    Definitions & {
-      [K in keyof T]: K extends Invalid<K, NoInfer<P>[number]> | NoInfer<Review[number]>
-        ? never
-        : unknown;
-    },
-  defaults?: PluginDefaults<P, Level, Review>,
+  input: Checked<T, P, Review[number]>,
+  options: PluginDefaults<P, Level, Review>,
 ): Split<T, PluginId<P[number]>, Review, Level>;
 export function configureRules(
   input: Definitions,
-  defaults?: PluginDefaults<readonly Registration[], Severity, readonly string[]>,
+  options?: unknown,
 ): ConfiguredRules<Record<string, unknown>> {
   if (!isRecord(input)) throw new TypeError("Pass a map of Oxlint rules.");
 
-  const { validate, native, reviews } = pluginRules(defaults);
+  const { validate, native, reviews } = pluginRules(options);
   const guidelines: [string, { guideline: string }][] = [];
 
   for (const [name, entry] of Object.entries(input)) {

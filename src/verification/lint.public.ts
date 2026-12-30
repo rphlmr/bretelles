@@ -7,6 +7,7 @@ import * as z from "zod";
 
 import { SourceFileSchema } from "../definitions/contract.public.ts";
 import { createFixture } from "../definitions/testing.public.ts";
+import { dependencyFolders } from "../definitions/node.public.ts";
 import { isRecord, parseDefinition } from "../engine/config/validation.public.ts";
 import { oxlintConfig, readJsonConfig } from "../definitions/oxlint-config.public.ts";
 import { FixturePathSchema, RootSchema, localFile, runNode } from "./fixtures.ts";
@@ -61,9 +62,13 @@ interface Options {
 
 // Keep native file globs relative to the fixture. The trusted configuration
 // and its dependencies still belong to the checkout that supplied them.
-function fixtureConfig(config: unknown, base: string): Record<string, unknown> {
+function fixtureConfig(
+  config: unknown,
+  origin: { base: string; printed: boolean },
+): Record<string, unknown> {
   if (!isRecord(config)) throw new TypeError("Expected an Oxlint configuration.");
 
+  const { base, printed } = origin;
   const resolved = { ...config };
   function local(specifier: unknown) {
     return typeof specifier === "string" && specifier.startsWith(".")
@@ -78,11 +83,22 @@ function fixtureConfig(config: unknown, base: string): Record<string, unknown> {
 
   if (Array.isArray(config.extends))
     resolved.extends = config.extends.map((entry) =>
-      typeof entry === "string" ? resolve(base, entry) : fixtureConfig(entry, base),
+      typeof entry === "string" ? resolve(base, entry) : fixtureConfig(entry, origin),
     );
 
   if (Array.isArray(config.overrides))
-    resolved.overrides = config.overrides.map((entry) => fixtureConfig(entry, base));
+    resolved.overrides = config.overrides.map((entry) => {
+      const override = fixtureConfig(entry, origin);
+
+      // Oxlint expands *.ts to **/*.ts, while ./*.ts prints as *.ts. Restore
+      // only the latter anchor before giving the printed config back to Oxlint.
+      if (printed && Array.isArray(override.files))
+        override.files = override.files.map((pattern) =>
+          typeof pattern === "string" && !pattern.includes("/") ? `./${pattern}` : pattern,
+        );
+
+      return override;
+    });
 
   return resolved;
 }
@@ -114,7 +130,8 @@ export function verifyLint(input: Options) {
     .join(delimiter);
   // Avoid flattening JSON extends. The native loader resolves their plugins
   // relative to the config that declared them.
-  const original: unknown = /\.jsonc?$/.test(path)
+  const printed = !/\.jsonc?$/.test(path);
+  const original: unknown = !printed
     ? readJsonConfig(path)
     : JSON.parse(
         runNode({
@@ -123,15 +140,27 @@ export function verifyLint(input: Options) {
           args: [lint, "--config", path, "--print-config", "--disable-nested-config"],
         }),
       );
+  const folders = [...dependencyFolders(root)];
+  const projectPath = `${"workspace/".repeat(Math.max(0, folders.length - 1))}project`;
+  const settings = fixtureConfig(original, { base: dirname(path), printed });
   using fixture = createFixture({
     from: "git",
     files: {
-      "project/.oxlintrc.json": JSON.stringify(fixtureConfig(original, dirname(path))),
-      ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`project/${name}`, text])),
+      [`${projectPath}/.oxlintrc.json`]: JSON.stringify(settings),
+      ...Object.fromEntries(
+        Object.entries(files).map(([name, text]) => [`${projectPath}/${name}`, text]),
+      ),
     },
   });
-  const directory = join(fixture.root, "project");
-  symlinkSync(join(root, "node_modules"), join(fixture.root, "node_modules"), "junction");
+  const directory = join(fixture.root, projectPath);
+  // Preserve local-before-hoisted resolution. Keep links outside the project
+  // being linted and create them only after the fixture's files are in place.
+  let parent = directory;
+
+  for (const folder of folders) {
+    parent = dirname(parent);
+    symlinkSync(folder, join(parent, "node_modules"), "junction");
+  }
 
   const stdout = runNode({
     root: directory,

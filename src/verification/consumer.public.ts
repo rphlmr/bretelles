@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as z from "zod";
 
 import type { PortableModule } from "../definitions/portable.public.ts";
+import { installedPackage } from "../definitions/node.public.ts";
 import {
   FileListSchema,
   PackageNameSchema,
@@ -114,7 +115,7 @@ function stageConsumer(input: {
   }
 
   for (const name of input.dependencies) {
-    link(name, join(root, "node_modules", name));
+    link(name, installedPackage(root, name));
   }
 }
 

@@ -372,7 +372,9 @@ export default defineBretelles({linters: [eslint()] });
         guideline: "Fix the cause of the lint finding. Remove the suppression directive.",
       },
     ]);
-    assert.match(success(cli("rules", "oxlint/no-console")), /Use the logger/);
+    const single = success(cli("rules", "oxlint/no-console"));
+    assert.match(single, /catalog.*rules --file/);
+    assert.match(single, /Use the logger/);
     assert.equal(cli("rules", "shop/typo").status, 2);
     assert.equal(cli("rules", "shop/view", "another").status, 2);
   });

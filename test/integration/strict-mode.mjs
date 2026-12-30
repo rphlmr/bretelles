@@ -91,4 +91,58 @@ export function registerStrictTests({ fixture, cli }) {
       assert.deepEqual(issues(app.root, [target]), [["bretelles/no-lint-disable", caller, 3]]);
     });
   }
+
+  for (const host of ["oxlint", "bun"]) {
+    test(
+      `${host} follows Oxlint directive syntax and keeps visible reports intact`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const target = "src/server/db.js";
+        const code = 'import "../server/db.js";';
+        using app = fixture({
+          ...configs.oxlint,
+          "bretelles.config.ts": `import {${host}} from "bretelles/${host}"; export default {linters:[${host}()]};`,
+          [target]: "export const db = {};",
+          "src/views/first.js": `// oxlint-disable-next-line p/no-raw-db no-debugger\n${code}`,
+          "src/views/last.js": `// eslint-disable-next-line no-debugger p/no-raw-db--why\u2028\n${code}`,
+          "src/views/after.js": `/* oxlint-disable-next-line p/no-raw-db */ ${code}`,
+          "src/views/other.js": `// oxlint-disable-next-line no-debugger -- p/no-raw-db\u2028${code}`,
+          "src/views/active.js": `/* oxlint-disable */\n/* oxlint-disable p/no-raw-db */\n/* oxlint-enable p/no-raw-db */\n${code}`,
+        });
+        const result = cli(app.root, ["check", target]);
+        assert.equal(result.status, 1, result.stderr + result.stdout);
+        const { issues: items } = JSON.parse(result.stdout);
+        assert.deepEqual(
+          items
+            .filter(({ rule }) => rule === "bretelles/no-lint-disable")
+            .map(({ at }) => [at.file, at.line])
+            .toSorted(),
+          [
+            ["src/views/active.js", 1],
+            ["src/views/after.js", 1],
+            ["src/views/first.js", 1],
+            ["src/views/last.js", 1],
+          ],
+        );
+        const visible = items.filter(({ rule }) => rule === "p/no-raw-db");
+        assert.equal(visible.length, 1);
+        assert.equal(visible[0].at.file, "src/views/other.js");
+        assert.doesNotMatch(visible[0].original.message, /[a-f0-9]{8}-[a-f0-9]{4}-/);
+      },
+    );
+  }
+
+  test("an ESLint suppression file does not turn unrelated inline comments into incoming directives", () => {
+    const caller = "src/views/cart.js";
+    const target = "src/server/db.js";
+    using app = fixture({
+      ...configs.eslint,
+      "bretelles.config.ts":
+        'import {eslint} from "bretelles/eslint"; export default {linters:[eslint()]};',
+      "eslint-suppressions.json": JSON.stringify({ [caller]: { "p/no-raw-db": { count: 1 } } }),
+      [caller]: '// eslint-disable-next-line no-console\nimport "../server/db.js";',
+      [target]: "export const db = {};",
+    });
+    assert.deepEqual(JSON.parse(success(cli(app.root, ["check", target]))).issues, []);
+  });
 }

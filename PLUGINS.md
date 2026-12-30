@@ -109,7 +109,7 @@ when the same method name has other meanings.
 - `noReceiverInCallback` flags `db.transaction(tx => db.insert(table))` and allows
   `db.transaction(tx => tx.insert(table))`. It checks references to the original binding in
   an inline callback, including nested closures. It also recognizes one static property
-  such as `ctx.db` and follows `this.db` through arrows.
+  such as `ctx.db`, including `const { db: handle } = ctx`, and follows `this.db` through arrows.
   It does not infer database types or follow aliases of the receiver.
 - `requireCallOrder` compares direct calls in the same literal array when both are present.
   Omit `from` for a local function such as `{ name: "serveEmbedBuild" }`. Spreads and
@@ -424,8 +424,12 @@ export const shared = defineRules({
   },
 });
 
-export default definePlugin({ name: "@acme/eslint-plugin-guard", sources: {}, rules: shared });
-export const recommended = { "@acme/guard/no-raw-db": "error" } as const;
+const guard = definePlugin({ name: "@acme/eslint-plugin-guard", sources: {}, rules: shared });
+export default guard;
+
+export const recommended = {
+  "@acme/guard/no-raw-db": "error",
+} as const satisfies Partial<Record<`@acme/guard/${keyof typeof guard.rules}`, "error" | "warn">>;
 ```
 
 In the consuming checkout, register the installed package and select the preset.
@@ -435,9 +439,9 @@ In the consuming checkout, register the installed package and select the preset.
 import { defineConfig } from "oxlint";
 import { defineBretelles } from "bretelles";
 import { configureRules, oxlint } from "bretelles/oxlint";
-import { recommended } from "@acme/eslint-plugin-guard";
+import guard, { recommended } from "@acme/eslint-plugin-guard";
 
-const configured = configureRules(recommended);
+const configured = configureRules(recommended, { plugins: [guard] });
 export default defineConfig({
   jsPlugins: ["@acme/eslint-plugin-guard"],
   rules: configured.rules,
@@ -448,6 +452,8 @@ export const bretelles = defineBretelles({
 });
 ```
 
+The author checks the namespace and rule keys on the preset literal with `satisfies`.
+The consumer checks the shared plugin's namespace at compile time and at runtime.
 Adding a helper to `shared` keeps the preset unchanged. Version changes to
 `recommended` separately from adding rules. Teams that want every new rule enabled
 can opt into [plugin defaults](./LINTERS.md#keep-reviews-separate-from-violations).
@@ -577,7 +583,9 @@ Pass `scope: ["src/server/db.ts"]` to check what the agent sees when it edits on
 `runLint` discovers plugins in the fixture's native config. If a shared index is used,
 `selected` contains the selected production paths. With `sources: { from: "git" }`
 the fixture includes untracked files and respects Git ignore rules. `dependencies` links packages already installed in the
-calling project. Supply `root` to resolve them from another directory.
+calling project. Supply `root` to resolve them from another directory. In a workspace,
+each package resolves from the nearest `node_modules` first, then from parent directories.
+Only the named packages are linked into a `runLint` fixture.
 
 A lint violation appears in `findings` with its native severity, location, original diagnostic
 and any project guideline. An incomplete run throws. Use the linter's own rule tester for

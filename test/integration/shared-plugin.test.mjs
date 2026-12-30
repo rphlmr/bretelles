@@ -120,6 +120,90 @@ test("verifyLint must reject a clean expectation when two plugin errors are pres
   });
 });
 
+test("workspace fixtures use local and hoisted packages, including import-only plugins", () => {
+  const local = "packages/cart";
+  using app = fixture({
+    [`${local}/package.json`]: '{"type":"module","private":true}',
+    [`${local}/node_modules/@team/preset/package.json`]:
+      '{"type":"module","exports":{"import":"./index.js"}}',
+    [`${local}/node_modules/@team/preset/index.js`]:
+      'export default {"@acme/guard/no-raw-db":"error"};',
+    "node_modules/@team/preset/package.json": '{"type":"module","exports":"./index.js"}',
+    "node_modules/@team/preset/index.js": "export default {};",
+    [`${local}/.oxlintrc.json`]: oxconfig[".oxlintrc.json"],
+  });
+  const root = join(app.root, local);
+  const result = runLint(oxlint(), {
+    root,
+    dependencies: ["@team/preset", "@acme/eslint-plugin-guard", "oxlint"],
+    files: {
+      ...files,
+      "oxlint.config.ts": `import rules from "@team/preset";
+        export default {categories:{correctness:"off"},jsPlugins:["@acme/eslint-plugin-guard/short"],rules};`,
+    },
+  });
+  assert.deepEqual(findings(result), ["@acme/guard/no-raw-db"]);
+  verifyLint({
+    root,
+    files,
+    errors: [
+      { file: "src/views/cart.js", code: "@acme/guard(no-raw-db)" },
+      { file: "src/views/cart.js", code: "@acme/guard(no-db-in-tx)" },
+    ],
+  });
+  assert.throws(
+    () => createFixture({ root, files: {}, dependencies: ["@team/absent"] }),
+    /@team\/absent/,
+  );
+});
+
+test("Oxlint overrides agree in rules, native checks and verifyLint for printed and raw globs", () => {
+  const sample = {
+    "cart.js": "debugger;",
+    "src/cart.js": "debugger;",
+    "src/.hidden.js": "debugger;",
+  };
+  const input = {
+    categories: { correctness: "off" },
+    overrides: [
+      { files: ["*.js"], rules: { "no-debugger": "warn" } },
+      { files: ["./*.js", "src/*.JS"], rules: { "no-debugger": "error" } },
+    ],
+  };
+  const errors = [{ file: "cart.js", code: "eslint(no-debugger)" }];
+
+  for (const config of [
+    { "oxlint.config.ts": `export default ${JSON.stringify(input)};` },
+    { ".oxlintrc.json": JSON.stringify(input) },
+  ]) {
+    using app = fixture({
+      ...sample,
+      ...config,
+      "bretelles.config.ts":
+        'import {oxlint} from "bretelles/oxlint"; export default {linters:[oxlint({"no-debugger":{guideline:"Remove breakpoints."}})]};',
+    });
+    const data = cli(app.root, ["check", ...Object.keys(sample)]);
+    assert.equal(data.status, 1, data.stderr + data.stdout);
+    const { issues, warnings } = JSON.parse(data.stdout);
+    assert.deepEqual(
+      issues.map(({ at }) => at.file),
+      ["cart.js"],
+    );
+    assert.deepEqual(warnings.map(({ at }) => at.file).toSorted(), [
+      "src/.hidden.js",
+      "src/cart.js",
+    ]);
+
+    for (const file of Object.keys(sample)) {
+      const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+      const rule = lookup.rules.find(({ name }) => name === "oxlint/no-debugger");
+      assert.equal(rule?.severity, file === "cart.js" ? "error" : "warning", file);
+    }
+
+    verifyLint({ root: app.root, files: sample, errors });
+  }
+});
+
 test("verifyLint resolves checkout plugins while overrides, Git and ignores use the fixture", () => {
   const config = {
     categories: { correctness: "off" },
@@ -385,17 +469,30 @@ test("a versioned preset activates only its selected rules and needs no index fo
     import {defineConfig} from "oxlint";
     import {defineBretelles} from "bretelles";
     import {configureRules,oxlint} from "bretelles/oxlint";
-    import {recommended} from "@acme/eslint-plugin-guard";
-    const configured = configureRules({...recommended, "@acme/guard/no-raw-db":"off"});
+    import guard, {recommended} from "@acme/eslint-plugin-guard";
+    const options = {plugins:[guard]} as const;
+    const configured = configureRules({...recommended, "@acme/guard/no-raw-db":"off"},options);
+    if (false) {
+      void (configured.rules["@acme/guard/no-retry"] satisfies "warn");
+      oxlint(configured, {reviewWarnings:["@acme/guard/no-raw-db"]});
+      // @ts-expect-error The package publishes more rules than the consumer enabled.
+      oxlint(configured, {reviewWarnings:["@acme/guard/signature"]});
+      // @ts-expect-error A misspelled rule in this namespace is invalid.
+      configureRules({...recommended, "@acme/guard/no-retryy":"warn"},options);
+      // @ts-expect-error A review default would implicitly enable additional rules.
+      configureRules(recommended,{...options,review:["@acme/guard/signature"]});
+    }
     export default defineConfig({categories:{correctness:"off"},jsPlugins:["@acme/eslint-plugin-guard"],rules:configured.rules});
     export const bretelles=defineBretelles({linters:[oxlint(configured)]});
   `;
   using app = fixture({
     ...files,
     "src/broken.ts": "const = ;",
+    "tsconfig.json": JSON.stringify({ ...JSON.parse(typedConfig), include: ["oxlint.config.mts"] }),
     "oxlint.config.mts": source,
     "oxlint.config.js": 'throw Error("Oxlint does not automatically load this file")',
   });
+  typecheck(app.root);
   const check = cli(app.root, ["check", "src/views/cart.js"]);
   assert.equal(check.status, 1, check.stderr + check.stdout);
   const data = JSON.parse(check.stdout);

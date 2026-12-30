@@ -15,7 +15,9 @@ export function variable(context: NativeContext, node: SyntaxNode) {
   for (let scope: Scope | null = scopeOf(context, node); scope; scope = scope.upper) {
     const found = scope.set.get(node.name);
 
-    if (found) return found;
+    // Type aliases, interfaces and type parameters occupy the type namespace only.
+    if (found && (!found.defs.length || found.defs.some(({ type }) => type !== "Type")))
+      return found;
   }
 
   return undefined;
@@ -92,9 +94,11 @@ export function localFunction(context: NativeContext, node: SyntaxNode) {
 export function importedCall(context: NativeContext, callee: SyntaxNode) {
   const member = callee.type === "MemberExpression";
   const identifier = member ? unwrap(callee.object) : callee;
-  const definition = identifier && variable(context, identifier)?.defs[0];
+  const definition =
+    identifier &&
+    variable(context, identifier)?.defs.find((entry) => entry.type === "ImportBinding");
 
-  if (definition?.type !== "ImportBinding") return;
+  if (!definition) return;
 
   const { node, parent } = definition;
   const from = parent?.source?.value;

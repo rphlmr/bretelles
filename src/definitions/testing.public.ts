@@ -16,6 +16,7 @@ import type { SourceOptions } from "../engine/scan.public.ts";
 import { sharedSources, type Linter, type LinterReport } from "../linters.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { PackageNameSchema, ProjectPathSchema } from "./contract.public.ts";
+import { installedPackage } from "./node.public.ts";
 import { assertCoverage } from "./selection.public.ts";
 
 function initGit(directory: string) {
@@ -76,7 +77,7 @@ export function createFixture(input: Fixture) {
     for (const name of dependencies) {
       const target = join(directory, "node_modules", name);
       mkdirSync(dirname(target), { recursive: true });
-      symlinkSync(realpathSync(join(root, "node_modules", name)), target, "junction");
+      symlinkSync(installedPackage(root, name), target, "junction");
     }
 
     return { root: directory, [Symbol.dispose]: () => fixture.remove() };

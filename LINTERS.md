@@ -56,6 +56,12 @@ config for an explicit file in a directory that `eslint .` skips. Bretelles keep
 directory out of automatic searches for callers. For a targeted `discover`, the status
 covers the requested files and any callers that actually report a related violation.
 
+Run Bretelles from the workspace root when ESLint inherits its flat config from there.
+To run it from a package instead, re-export the shared config in that package.
+Bretelles stops before the host loads an undiscovered ESLint config above the checkout.
+ESLint can resolve a closer config inside the checkout for a targeted path. Bun may
+load the parent even while listing a nested file, so it needs a config at the root.
+
 In JSON, `rules` contains the ID in `name`, the `guideline` and, for a targeted lookup or
 `discover`, a `status`.
 
@@ -344,13 +350,19 @@ export const bretelles = defineBretelles({
 });
 ```
 
-`plugins: [app, shop]` enables all current and future rules from both Bretelles plugins.
+With `defaultSeverity`, `plugins: [app, shop]` enables all current and future rules from both plugins.
 Register each path in Oxlint's `jsPlugins` under the plugin's own namespace.
 `defaultSeverity` sets the default to `error` or `warn`. Each ID in `review` gets `warn`
 and its warnings go to review. TypeScript checks the IDs against the listed plugins.
 Explicit settings in the first argument override the default severity. To keep the setting
 explicit, remove that ID from `review`. Listing the same rule in both places is an error.
 Use `reviewWarnings` if an override can turn the explicit setting into a warning.
+
+To opt into a [shared preset](./PLUGINS.md#publish-a-shared-plugin), use
+`configureRules(recommended, { plugins: [app, shop] })`. Bretelles validates rule names
+in those namespaces and keeps only the settings you supply. Other plugins can still
+contribute keys. Use `oxlint(configured, { reviewWarnings })` for explicit settings.
+The `review` option requires `defaultSeverity`.
 
 To review additional warnings, pass `reviewWarnings` in the second argument of
 `oxlint(configured, flags)`. TypeScript checks those IDs against all of `configured.rules`,

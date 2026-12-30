@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { Minimatch } from "minimatch";
 import { isRecord } from "../engine/config/validation.public.ts";
 import type { Guidance } from "../linters.ts";
 import { configFor, type Host } from "./config-files.ts";
@@ -19,32 +20,36 @@ interface Lookup extends Context {
   files: readonly string[];
 }
 
-// Oxlint and Bun expose unresolved overrides in --print-config. Their extended
-// glob dialects differ. Only evaluate the common subset, relative to the config.
-function matches(patterns: Declaration["files"], file: string) {
-  if (patterns === undefined) return true;
+// Oxlint matches relative paths case-sensitively on every platform, including dotfiles.
+// The printer already expands *.tsx to **/*.tsx and strips the anchor from ./*.tsx.
+function matcher(patterns: Declaration["files"]) {
+  if (patterns === undefined) return () => true;
 
-  if (!patterns) return;
+  if (!patterns) return () => undefined;
 
-  let uncertain = false;
+  const globs = patterns.map((pattern) => {
+    if (/[!()[\]\\|]|\{[^}]*\.\./.test(pattern)) return;
 
-  for (const raw of patterns) {
-    const pattern = raw.replace(/^\.\//, "");
+    return new Minimatch(pattern, {
+      platform: "linux",
+      dot: true,
+      nocase: false,
+      nocomment: true,
+      nonegate: true,
+      noext: true,
+      preserveMultipleSlashes: true,
+      optimizationLevel: 0,
+    });
+  });
 
-    if (/[!()[\]\\|]/.test(pattern) || file.split("/").some((part) => part.startsWith("."))) {
-      uncertain = true;
-      continue;
-    }
+  return (file: string) => {
+    if (globs.some((glob) => glob?.match(file))) return true;
 
-    const target = raw.includes("/") ? file : posix.basename(file);
-
-    if (posix.matchesGlob(target, pattern)) return true;
-  }
-
-  return uncertain ? undefined : false;
+    return globs.includes(undefined) ? undefined : false;
+  };
 }
 
-function sections(config: Record<string, unknown>, canonical: Lookup["canonical"]): Declaration[] {
+function sections(config: Record<string, unknown>, canonical: Lookup["canonical"]) {
   return [config, ...(Array.isArray(config.overrides) ? config.overrides : [])].map(
     (entry: unknown) => {
       if (!isRecord(entry)) throw new TypeError("Invalid native override.");
@@ -55,10 +60,10 @@ function sections(config: Record<string, unknown>, canonical: Lookup["canonical"
         Array.isArray(files) && files.every((file) => typeof file === "string") ? files : null;
 
       return {
-        configFile: "",
-        ...(files !== undefined && {
-          files: entry.excludedFiles || entry.ignores ? null : patterns,
-        }),
+        global: files === undefined,
+        matches: matcher(
+          files === undefined ? undefined : entry.excludedFiles || entry.ignores ? null : patterns,
+        ),
         rules: Object.fromEntries(
           Object.entries(rules).map(([id, value]) => [canonical(id), level(value)]),
         ),
@@ -90,22 +95,28 @@ function resolveSettings({
     ? printedConfig({ root, env, ...host.printConfig({ root, env, file, config: owner }) })
     : {};
   const native = sections(config, canonical);
-  const local = bun
-    ? plugins.declarations
-        .filter((s) => s.configFile === owner || s.configFile === "bunfig.toml")
-        .map((s) => ({
-          ...s,
-          rules: Object.fromEntries(
-            Object.entries(s.rules).map(([id, value]) => [canonical(id), value]),
-          ),
-        }))
-    : [];
   const eslint =
     bun &&
     (host.flavor === "eslint" ||
       owner.startsWith("eslint.config.") ||
       owner.includes("/eslint.config.") ||
       "linterOptions" in config);
+  const local =
+    bun && !eslint
+      ? plugins.declarations
+          .filter((s) => s.configFile === owner || s.configFile === "bunfig.toml")
+          .map((s) => ({
+            global: s.files === undefined,
+            matches: matcher(
+              s.files?.map((pattern) =>
+                pattern.includes("/") ? pattern.replace(/^\.\//, "") : `**/${pattern}`,
+              ) ?? s.files,
+            ),
+            rules: Object.fromEntries(
+              Object.entries(s.rules).map(([id, value]) => [canonical(id), value]),
+            ),
+          }))
+      : [];
   const directory = posix.dirname(owner);
   const keys = [...rules.keys].filter((key) => rules.lookup(key, { owner }));
 
@@ -115,10 +126,10 @@ function resolveSettings({
     // Bun may omit JS plugin settings and inherited overrides in its Oxlint
     // printout. Recover those explicit settings from the declaring sections.
     const declared = local.filter((s) => Object.hasOwn(s.rules, id));
-    const ordered =
-      bun && !eslint && declared.length
-        ? declared
-        : native.filter((s) => Object.hasOwn(s.rules, id));
+    const printed = native.filter((s) => Object.hasOwn(s.rules, id));
+    const globals = printed.some((s) => s.global) ? printed : declared;
+    const overrides = declared.some((s) => !s.global) ? declared : printed;
+    const ordered = [...globals.filter((s) => s.global), ...overrides.filter((s) => !s.global)];
 
     if (!ordered.length) {
       levels.add(
@@ -132,7 +143,7 @@ function resolveSettings({
       const relative = posix.relative(directory, path);
 
       for (const section of ordered) {
-        const match = matches(section.files, relative);
+        const match = section.matches(relative);
 
         if (match === false) continue;
 

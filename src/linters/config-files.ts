@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import type { PrepareInput } from "../linters.ts";
 import { pathIn } from "../definitions/selection.public.ts";
+import { contains } from "../engine/ownership/contract.public.ts";
 import { listNativeFiles, type Context, type Runner } from "./native.ts";
 import { execFileSync } from "node:child_process";
 import { oxlintConfig, oxlintConfigs } from "../definitions/oxlint-config.public.ts";
@@ -44,6 +45,32 @@ interface Selection {
   inventory?: string[];
   explicit?: string[];
   roots?: string[];
+  checkPaths?: ((paths: readonly string[]) => void) | undefined;
+}
+
+// ESLint can load config above cwd. The plugin catalog and its shared index
+// are scoped to this checkout, so stop before an undiscovered config executes.
+function externalESLint(root: string, local: readonly string[]) {
+  for (let dir = dirname(root); dir !== root; dir = dirname(dir)) {
+    const config = find(dir, "eslint");
+
+    if (config)
+      return (paths: readonly string[]) => {
+        if (
+          paths.length &&
+          paths.every((path) => local.some((folder) => contains(folder, pathIn(root, path))))
+        )
+          return;
+
+        throw new Error(
+          `ESLint config ${config.path} is outside this checkout. Run Bretelles from ${dirname(config.path)} or re-export the config in ${root}.`,
+        );
+      };
+
+    if (dirname(dir) === dir) break;
+  }
+
+  return;
 }
 
 function bunFlavor(context: Context) {
@@ -148,8 +175,13 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
   const format = base?.kind ?? flavor ?? (engine === "bun" ? undefined : engine);
   const names = format ? filenames[format] : [...filenames.oxlint, ...filenames.eslint];
   const matches = host.disableNestedConfig ? [] : directories({ root, names, file });
+  const checkPaths = !base && format !== "oxlint" ? externalESLint(root, matches) : undefined;
 
-  if (!matches.length && !file) return { configs };
+  // Bun can consult a parent even when listing a file under a local config.
+  if (engine === "bun") checkPaths?.([]);
+  else if (file) checkPaths?.([file]);
+
+  if (!matches.length && !file) return { configs, checkPaths };
 
   const kind = format ?? bunFlavor(context);
   const explicit = kind === "eslint" ? scope : [];
@@ -189,7 +221,7 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
     configs.push(nested);
   }
 
-  return { configs, explicit, roots: [...roots], ...(inventory && { inventory }) };
+  return { configs, checkPaths, explicit, roots: [...roots], ...(inventory && { inventory }) };
 }
 
 interface NativeIgnores {

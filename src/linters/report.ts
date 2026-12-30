@@ -15,6 +15,8 @@ export interface NativeReport {
   /** Only some native reports include a complete list of checked paths. */
   files?: string[];
   findings: NativeFinding[];
+  /** ESLint identifies suppressions caused by directives separately from its baseline file. */
+  suppressed?: (HiddenReport & { message: string })[];
 }
 
 interface Selection {
@@ -31,29 +33,23 @@ interface Selection {
 }
 
 const Incoming = z.object({
+  id: z.uuid(),
   file: z.string(),
   rule: z.string(),
   line: z.number().int().positive(),
   column: z.number().int().positive(),
 });
 
-export type HiddenReport = z.output<typeof Incoming>;
+export type HiddenReport = Omit<z.output<typeof Incoming>, "id">;
 
-function key({ file, rule, line, column }: HiddenReport) {
-  return JSON.stringify([file, rule, line, column]);
-}
-
-function incomingReports(trace: string | undefined, inventory: readonly string[]) {
+function incomingReports(trace: string | undefined) {
   const pending = new Map<string, HiddenReport>();
 
   if (!trace || !existsSync(trace)) return pending;
 
-  const allowed = new Set(inventory);
-
   for (const entry of readFileSync(trace, "utf8").trimEnd().split("\n")) {
     const report = Incoming.parse(JSON.parse(entry));
-
-    if (allowed.has(report.file)) pending.set(key(report), report);
+    pending.set(report.id, report);
   }
 
   return pending;
@@ -65,7 +61,7 @@ export function focusReport(input: Selection) {
   const { accepts } = input;
   const inventory = accepts ? input.inventory.filter(accepts) : input.inventory;
   const checkedFiles = selectedFiles({ ...input, inventory, requireAll: !accepts });
-  const pending = incomingReports(input.trace, inventory);
+  const pending = incomingReports(input.trace);
   const relevant: NativeFinding[] = [];
   const blocks = ({ severity }: NativeFinding) =>
     severity === "error" || (severity === "warning" && denyWarnings);
@@ -75,11 +71,12 @@ export function focusReport(input: Selection) {
     const { original, at } = finding;
 
     if (token && original.message.startsWith(token) && (!accepts || accepts(at.file))) {
-      if (finding.rule) pending.delete(key({ ...at, rule: finding.rule }));
+      const text = original.message.slice(token.length);
+      const traced = pending.delete(text.slice(0, token.length));
 
       relevant.push({
         ...finding,
-        original: { ...original, message: original.message.slice(token.length) },
+        original: { ...original, message: traced ? text.slice(token.length) : text },
       });
     } else if (checkedFiles.has(at.file)) {
       relevant.push(finding);
@@ -89,7 +86,15 @@ export function focusReport(input: Selection) {
   }
 
   const files = [...checkedFiles];
-  const hidden = [...pending.values()].filter(({ file }) => !checkedFiles.has(file));
+  const filtered =
+    report.format === "eslint"
+      ? (report.suppressed?.filter(({ message }) => strict && token && message.startsWith(token)) ??
+        [])
+      : [...pending.values()];
+  const allowed = filtered.length && new Set(inventory);
+  const hidden = filtered.filter(
+    ({ file }) => allowed && allowed.has(file) && !checkedFiles.has(file),
+  );
 
   return {
     report: { ...report, findings: relevant, ...(report.files && { files }) },

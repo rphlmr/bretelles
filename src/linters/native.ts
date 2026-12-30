@@ -78,7 +78,9 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
   if (list.error) throw list.error;
 
   if (list.status !== 0)
-    throw new Error(`${label} could not list files for this check. ${list.stderr}`);
+    throw new Error(
+      `${label} could not list files for this check. ${list.stderr || list.stdout || list.signal}`,
+    );
 
   return list.stdout
     .split(/\r?\n/)
@@ -122,6 +124,7 @@ export function runNative(
     strict,
     expand,
     incoming,
+    checkPaths,
     relatedFiles,
     inventory: listed,
     traversal,
@@ -134,6 +137,7 @@ export function runNative(
     strict: boolean;
     expand: boolean;
     incoming?: string | undefined;
+    checkPaths?: ((paths: readonly string[]) => void) | undefined;
     relatedFiles?: ReadonlySet<string> | undefined;
     inventory?: readonly string[] | undefined;
     traversal: readonly { directory: string; reopened: boolean }[];
@@ -204,6 +208,7 @@ export function runNative(
   const fallback = roots.length ? [...new Set([".", ...roots, ...(accepts ? [] : paths)])] : [];
   let files = (planned ?? (expand ? fallback : paths)).map((file) => resolve(root, file));
   const flags = planned ? (adapter.skipIgnoredArgs ?? []) : [];
+  checkPaths?.(files);
   let result = execute(context, { ...command, args: [...command.args, ...flags, ...files] });
 
   // No process started when the OS rejected the argument list. Native discovery
@@ -213,6 +218,7 @@ export function runNative(
   if (planned && (code === "E2BIG" || code === "ENAMETOOLONG")) {
     planned = undefined;
     files = fallback.map((file) => resolve(root, file));
+    checkPaths?.(files);
     result = execute(context, { ...command, args: [...command.args, ...files] });
   }
 

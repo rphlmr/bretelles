@@ -140,6 +140,17 @@ function inTypeQuery(identifier: SyntaxNode) {
 function readProperty(identifier: SyntaxNode, name: string) {
   const object = outerExpression(identifier);
   const member = object.parent;
+  const pattern =
+    member?.type === "VariableDeclarator" && member.init === object
+      ? member.id
+      : member?.type === "AssignmentExpression" && member.operator === "=" && member.left !== object
+        ? member.left
+        : undefined;
+
+  if (pattern?.type === "ObjectPattern")
+    return pattern.properties?.find(
+      (item) => item.type === "Property" && staticName(item.key, item.computed) === name,
+    )?.key;
 
   if (
     member?.type !== "MemberExpression" ||

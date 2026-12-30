@@ -80,6 +80,40 @@ await test("Oxlint rejects conflicting native aliases without merging independen
   assert.deepEqual(configureRules(separate).rules, separate);
 });
 
+await test("registering plugins without defaults checks each namespace and preserves an explicit preset", () => {
+  const shop = {
+    meta: { name: "@acme/eslint-plugin-shop" },
+    rules: { boundary: {}, internal: {} },
+  } as const;
+  const routes = { meta: { name: "routes" }, rules: { handler: {} } } as const;
+  const plugins = [{ name: "cart", plugin: shop }, routes] as const;
+  const preset = {
+    "cart/boundary": "warn",
+    "routes/handler": "off",
+    "other/check": "error",
+  } as const;
+  const configured = configureRules(preset, { plugins });
+  assert.deepEqual(configured, { rules: preset, guidelines: {}, reviewWarnings: [] });
+  assert.deepEqual(configureRules({}, { plugins }).rules, {});
+  assert.throws(
+    () =>
+      Reflect.apply(configureRules, undefined, [{ "@acme/shop/internal": "error" }, { plugins }]),
+    /Use cart\/internal/,
+  );
+  assert.throws(
+    () => Reflect.apply(configureRules, undefined, [{ "routes/typo": "error" }, { plugins }]),
+    /Unknown plugin rule/,
+  );
+  assert.throws(
+    () => Reflect.apply(configureRules, undefined, [preset, { plugins, review: [] }]),
+    /defaultSeverity/,
+  );
+  assert.throws(
+    () => Reflect.apply(oxlint, undefined, [configured, { reviewWarnings: ["cart/internal"] }]),
+    /Unknown configured rule/,
+  );
+});
+
 await test("plugin defaults cover each namespace, allow overrides and reject unknown or duplicate IDs", () => {
   const shop = { meta: { name: "shop" }, rules: { internal: {}, external: {} } } as const;
   const routes = { meta: { name: "routes" }, rules: { load: {}, path: {} } } as const;

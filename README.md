@@ -58,7 +58,7 @@ in checked JavaScript and TypeScript files.
 
 Add these two sentences to your project's `AGENTS.md` or equivalent.
 
-> Before editing, run `npx --no-install bretelles rules` to read our conventions.
+> Start with `npx --no-install bretelles rules` for the catalog, then use `npx --no-install bretelles rules --file <path>` to see which rules apply to an existing file.
 > After editing, run `npx --no-install bretelles check <path>` on the affected files.
 
 `bretelles rules` works before the agent knows which files to change. It loads the
@@ -130,7 +130,8 @@ The same `rule` field accepts [a complete linter rule](./PLUGINS.md#use-a-native
 with its options, hooks or autofixes.
 
 For several projects, [publish a typed plugin and a versioned preset](./PLUGINS.md#publish-a-shared-plugin).
-Each team can choose the preset, override a severity or enable every rule the plugin ships.
+Use `configureRules(recommended, { plugins: [guard] })` to check the preset's rule names.
+Add `defaultSeverity` to enable every rule the plugin ships.
 [Split a migration by file type](./LINTERS.md#split-targeted-checks-between-linters) while
 keeping incoming imports in scope.
 

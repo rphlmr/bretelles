@@ -42,6 +42,25 @@ await describe("isolated consumer", async () => {
     });
   });
 
+  await it("resolves declared packages from the closest workspace installation", () => {
+    using workspace = createFixture({
+      files: {
+        "node_modules/@demo/paint/package.json": '{"type":"module","exports":"./index.js"}',
+        "node_modules/@demo/paint/index.js": 'export const color = "green";',
+        "node_modules/@demo/paint/index.d.ts": 'export declare const color: "green";',
+        "packages/cart/check.ts":
+          'import {color} from "./entry.ts"; if (color !== "green") throw new Error(color);',
+        "packages/cart/entry.ts": 'export {color} from "@demo/paint";',
+      },
+    });
+    const module = definePortableModule({ files: ["entry.ts"], dependencies: ["@demo/paint"] });
+    verifyConsumer(module, {
+      root: join(workspace.root, "packages/cart"),
+      entry: "check.ts",
+      runtime: "node",
+    });
+  });
+
   await it("requires a runtime to execute the fixture and reports its failure separately", () => {
     using app = createFixture({
       files: {

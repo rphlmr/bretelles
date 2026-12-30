@@ -346,9 +346,10 @@ export function createLinter(adapter: Adapter): Linter {
           discover: input.mode === "discover",
           accepts: scope.length ? accepts : undefined,
           expand,
-          incoming: shared?.incoming,
+          incoming: (format ?? plugins.format) === "eslint" ? undefined : shared?.incoming,
           relatedFiles: expand ? plugins.relatedFiles(nativeEnv) : undefined,
           inventory: plugins.inventory,
+          checkPaths: plugins.checkPaths,
           traversal: plugins.traversal,
           denyWarnings: adapter.warnings.args.length > 0,
         });

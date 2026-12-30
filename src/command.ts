@@ -192,6 +192,10 @@ async function listRules({ args, load }: CheckerOptions) {
   if (values.json) console.log(JSON.stringify({ ...(file && { file }), rules }));
   else {
     if (!rules.length) console.log("No project conventions configured.");
+    else if (!file)
+      console.log(
+        "Guideline catalog. Some rules may be disabled. Run bretelles rules --file <path> to check which apply.\n",
+      );
 
     for (const rule of rules) printRule(rule);
   }

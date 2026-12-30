@@ -52,7 +52,7 @@ if (import.meta.main) {
 type Description = Omit<ReturnType<typeof describePlugins>, "plans"> & { files?: string[] };
 
 export function discover(context: Context & PrepareInput, host: Host) {
-  const { configs, inventory, explicit, roots = [] } = configFiles(context, host);
+  const { configs, inventory, explicit, roots = [], checkPaths } = configFiles(context, host);
   const bun = host.engine === "bun";
 
   function read(env: Context["env"], plan: boolean): Description {
@@ -93,6 +93,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
 
   return {
     ...metadata,
+    checkPaths,
     format: configs.find(({ kind }) => kind !== "bun")?.kind,
     traversal: [
       ...metadata.traversal,

@@ -115,6 +115,30 @@ useEffect(() => Reload(), []);`);
   );
 });
 
+await test("TypeScript type declarations do not shadow hook values or callback implementations", () => {
+  const findings = lint(`type useEffect = () => void;
+import { useEffect } from "react";
+import { useSelector } from "@xstate/react";
+const retry = () => op.retry();
+function view<useSelector>() {
+  interface useEffect {}
+  type retry = string;
+  useEffect(retry, []);
+  useSelector(actor, () => actor.send(1));
+}
+function shadow(useEffect) { useEffect(() => op.retry()); }
+function local() { const useSelector = custom; useSelector(actor, () => actor.send(2)); }
+useEffect(() => op.retry());`);
+  assert.deepEqual(
+    findings.map(({ rule, at }) => [rule, at.line]),
+    [
+      ["app/retry", 4],
+      ["app/selector", 9],
+      ["app/retry", 13],
+    ],
+  );
+});
+
 await test("only the chosen callback argument is checked, including aliased imports and typed calls", () => {
   const findings = lint(`import { useSelector as select } from "@xstate/react";
 import React from "react";
@@ -153,6 +177,29 @@ function another(serveEmbedBuild) { return { plugins: [worker(), serveEmbedBuild
     [["app/plugins", 4]],
   );
   assert.match(findings[0]?.message ?? "", /cloudflare.*serveEmbedBuild/);
+});
+
+await test("transaction callbacks also read a receiver through static destructuring", () => {
+  const findings = lint(`function save(ctx, key) {
+  ctx.db.transaction(tx => { const { db } = ctx; db.insert(); });
+  ctx.db.transaction(tx => { const { db: handle = tx } = ctx; handle.insert(); });
+  ctx.db.transaction(tx => { let handle; ({ ["db"]: handle } = ctx); });
+  ctx.db.transaction(tx => { const { db: { insert } } = ctx; insert(); });
+  ctx.db.transaction(tx => { const { other, [key]: maybe, ...rest } = ctx; });
+  ctx.db.transaction(tx => { const ctx = { db: tx }; const { db } = ctx; });
+  ctx.db.transaction(tx => { const { db } = tx; });
+}
+class Repo {
+  save() {
+    this.db.transaction(tx => { const { db } = this; db.insert(); });
+    this.db.transaction(function (tx) { const { db } = this; });
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ at }) => at.line),
+    [2, 3, 4, 5, 12],
+  );
+  assert.ok(findings.every(({ rule }) => rule === "app/transaction"));
 });
 
 await test("a transaction uses its own binding, including savepoints and lexical this", () => {

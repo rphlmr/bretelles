@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { handleInvalidPromise } from "../engine/config/sync.public.ts";
 import type { NativeContext, Position, ProjectIssue } from "./contract.ts";
@@ -59,8 +60,17 @@ export function scopedMessage(
       typeof source.text === "string" &&
       /(?:eslint|oxlint)-disable/.test(source.text)
     ) {
-      const report = { file, rule: context.id, line: start.line, column: start.column + 1 };
+      // Host JSON may use different line breaks and byte columns from the visitor.
+      const report = {
+        id: randomUUID(),
+        file,
+        rule: context.id,
+        line: start.line,
+        column: start.column + 1,
+      };
       appendFileSync(trace, `${JSON.stringify(report)}\n`, { mode: 0o600 });
+
+      return token + report.id + message;
     }
   }
 
