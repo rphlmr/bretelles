@@ -12,6 +12,7 @@ export interface SyntaxNode {
   readonly properties?: readonly SyntaxNode[];
   readonly key?: SyntaxNode;
   readonly computed?: boolean;
+  readonly static?: boolean;
   readonly method?: boolean;
   readonly source?: SyntaxNode | null | undefined;
   readonly importKind?: string;

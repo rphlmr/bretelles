@@ -320,10 +320,10 @@ await test("Oxlint integration", async (t) => {
       }, {
         plugins: [shop, routes], defaultSeverity: "error", review: ["shop/external", "routes/load"],
       });
-      void (configured.rules["no-alert"] satisfies "off");
-      void (configured.rules["shop/external"] satisfies "warn");
-      void (configured.rules["routes/path"] satisfies "error");
-      void ("max-params" satisfies keyof typeof configured.guidelines);
+      const disabled: "off" = configured.rules["no-alert"];
+      const external: "warn" = configured.rules["shop/external"];
+      const pathLevel: "error" = configured.rules["routes/path"];
+      const guided: keyof typeof configured.guidelines = "max-params";
       export default defineConfig({
         rules: configured.rules,
         jsPlugins: ["./shop.ts", "./routes.ts"],
@@ -332,7 +332,7 @@ await test("Oxlint integration", async (t) => {
       export const bretelles = defineBretelles({
         linters: [oxlint(configured, { denyWarnings:true, reviewWarnings:["max-params"] })],
       });
-      void (bretelles.linters[0].name satisfies string);
+      const name: string = bretelles.linters[0].name;
     `;
       write("oxlint.config.ts", source);
       write(file, "export function send(a:number,b:number,c:number){return a+b+c;}");

@@ -33,8 +33,19 @@ export interface CallbackRestriction {
 }
 
 function enclosingFunction(node: SyntaxNode) {
-  for (let parent = node.parent; parent; parent = parent.parent)
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+
     if (isFunction(parent)) return parent;
+
+    // Computed keys and static fields run at class definition. Instance fields wait for new.
+    if (
+      (parent.type === "PropertyDefinition" || parent.type === "AccessorProperty") &&
+      !parent.static &&
+      parent.value === child
+    )
+      return;
+  }
 
   return undefined;
 }

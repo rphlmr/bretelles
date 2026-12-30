@@ -142,8 +142,9 @@ The same `rule` field accepts [a complete linter rule](./PLUGINS.md#use-a-native
 with its options, hooks or autofixes.
 
 For several projects, [publish a typed plugin and a versioned preset](./PLUGINS.md#publish-a-shared-plugin).
-Use `configureRules(recommended, { plugins: [guard] })` to check rule names under the registered namespace.
-Add `defaultSeverity` to enable every rule the plugin ships.
+The author exports `const recommended = definePreset(guard, { "no-raw-db": "error" })`.
+Consumers use `rules: recommended()` or `rules: recommended("policy")` for a plugin registered as `policy`.
+Use `defaultSeverity` in `configureRules` to enable every rule the plugin ships.
 [Route checks by file type](./LINTERS.md#split-targeted-checks-between-linters) while
 keeping incoming imports in scope.
 

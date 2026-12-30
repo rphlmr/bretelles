@@ -63,8 +63,8 @@ export function defineRule<const R extends PluginRule>(entry: R): R {
 }
 
 type NamedEntries<T> = {
-  [K in keyof T & string]: T[K] & { readonly name: K };
-}[keyof T & string];
+  [K in keyof T & (string | number)]: T[K] & { readonly name: `${K}` };
+}[keyof T & (string | number)];
 
 /**
  * Key rules by short name. Each rule accepts a Bretelles helper or a complete host rule.

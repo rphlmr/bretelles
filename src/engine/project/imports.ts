@@ -239,10 +239,10 @@ function readSelections({
 
   function addMember(item: ts.ImportSpecifier | ts.ExportSpecifier) {
     const edge = item.isTypeOnly ? typeDependency : dependency;
-    const member = {
+    const member: Selection = {
       name: (item.propertyName ?? item.name).text,
       phase: item.isTypeOnly ? "type" : phase,
-    } satisfies Selection;
+    };
 
     edge.selections.push(member);
 

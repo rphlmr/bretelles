@@ -1,8 +1,12 @@
-// Oxlint and Bun shorten package-style names. ESLint uses its registration key.
+// The default preset namespace follows Oxlint and Bun. ESLint uses its registration key.
 export function nativeName(name: string) {
   return name
     .replace(/\/(?:eslint|oxlint)-plugin$/, "")
     .replace(/(^|\/)(?:eslint|oxlint)-plugin-/, "$1");
+}
+
+export function isPluginAlias(name: string) {
+  return /^(?:@[\w.-]+(?:\/[\w.-]+)?|[\w.-]+)$/.test(name) && nativeName(name) === name;
 }
 
 type Prefix = "eslint-plugin" | "oxlint-plugin";

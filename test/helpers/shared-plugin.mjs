@@ -39,6 +39,7 @@ export function installSharedPlugin() {
     `
 import {
   definePlugin,
+  definePreset,
   defineRules,
   noCallsInCallback,
   noReceiverInCallback,
@@ -66,10 +67,21 @@ export const shared = defineRules({
 });
 const guard = definePlugin({ name: "@acme/eslint-plugin-guard", rules: shared, sources: {} });
 export default guard;
-export const recommended = {
-  "@acme/guard/no-db-in-tx": "error",
-  "@acme/guard/no-retry": "warn",
-} as const satisfies Partial<Record<\`@acme/guard/\${keyof typeof guard.rules}\`, "error" | "warn">>;
+export const recommended = definePreset(guard, {
+  "no-db-in-tx": "error",
+  "no-retry": "warn",
+});
+if (false) {
+  // @ts-expect-error The builder accepts local names only.
+  definePreset(guard, { "@acme/guard/no-raw-db": "error" });
+  // @ts-expect-error This key does not exist in the plugin.
+  definePreset(guard, { "no-raw-dbb": "error" });
+  const settings = { "no-retry": "warn", typo: "error" } as const;
+  // @ts-expect-error Spreads cannot introduce unknown rules either.
+  definePreset(guard, { ...settings });
+  // @ts-expect-error Invalid tuple severity.
+  definePreset(guard, { signature: ["warning", {}] });
+}
 `,
   );
   author.write(

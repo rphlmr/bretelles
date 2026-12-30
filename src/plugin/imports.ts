@@ -1,10 +1,10 @@
 import { importers, withRelatedFiles } from "./scope.public.ts";
 import { assertVisitor } from "../engine/config/sync.public.ts";
 import type { Dependency } from "../engine/model/contract.public.ts";
-import type { NativeContext, RuleFactory, SyntaxNode } from "./contract.ts";
+import type { RuleFactory, SyntaxNode } from "./contract.ts";
 import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
-import { staticName, stringLiteral } from "./call-target.ts";
+import { staticName, stringLiteral, variable } from "./call-target.ts";
 
 /**
  * One visit per declaration and resolved target. The declaration determines the phase.
@@ -41,21 +41,6 @@ function explicitMode(node: SyntaxNode) {
   const value = stringLiteral(attributeValue(mode));
 
   return value === "import" || value === "require" ? value : undefined;
-}
-
-function shadowed(context: NativeContext, node: SyntaxNode) {
-  if (!context.sourceCode.getScope)
-    throw new TypeError("Use a JavaScript parser with scope information for require().");
-
-  for (
-    let scope: ReturnType<typeof context.sourceCode.getScope> | null =
-      context.sourceCode.getScope(node);
-    scope;
-    scope = scope.upper
-  )
-    if (scope.set.get("require")?.defs.length) return true;
-
-  return false;
 }
 
 function typeOnly(node: SyntaxNode) {
@@ -150,7 +135,7 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
           node.callee?.type === "Identifier" &&
           node.callee.name === "require" &&
           node.arguments?.length === 1 &&
-          !shadowed(context, node)
+          !variable(context, node.callee)?.defs.length
         )
           inspect({ node, source: node.arguments[0], kind: "require" });
       },

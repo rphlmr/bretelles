@@ -113,10 +113,10 @@ await test("ESLint integration", async (t) => {
     write(
       "eslint.config.ts",
       `
-      import type {Linter} from "eslint";
-      export default [{
+      import {defineConfig} from "eslint/config";
+      export default defineConfig([{
         rules:{"max-params":["error",{max:2}], "no-debugger":"warn", "no-alert":"off"}
-      }] satisfies Linter.Config[];
+      }]);
     `,
     );
     const typed = `import type es from "./eslint.config.ts";\n${program
@@ -158,8 +158,8 @@ await test("ESLint integration", async (t) => {
       `import type { ESLint, Rule } from "eslint";
       import { defineConfig } from "eslint/config";
       import shop from "./shop.mjs";
-      shop satisfies ESLint.Plugin;
-      shop.rules.boundary satisfies Rule.RuleModule;
+      const plugin: ESLint.Plugin = shop;
+      const boundary: Rule.RuleModule = shop.rules.boundary;
       export default defineConfig([{plugins:{shop},rules:{"shop/boundary":"error"}}]);`,
     );
     success(types());

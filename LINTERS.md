@@ -400,8 +400,9 @@ Explicit settings in the first argument override the default severity. To keep t
 explicit, remove that ID from `review`. Listing the same rule in both places is an error.
 Use `reviewWarnings` if an override can turn the explicit setting into a warning.
 
-To opt into a [shared preset](./PLUGINS.md#publish-a-shared-plugin), use
-`configureRules(recommended, { plugins: [app, shop] })`. Bretelles validates rule names
+To use a [shared preset](./PLUGINS.md#publish-a-shared-plugin) as published, set
+`rules: recommended()` in the native config. For typed review IDs or local settings,
+use `configureRules(recommended(), { plugins: [app, shop] })`. Bretelles validates rule names
 in those namespaces and keeps only the settings you supply. Other plugins can still
 contribute keys. Use `oxlint(configured, { reviewWarnings })` for explicit settings.
 The `review` option requires `defaultSeverity`.

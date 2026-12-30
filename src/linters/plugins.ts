@@ -5,7 +5,7 @@ import type { SourceOptions } from "../engine/scan.public.ts";
 import { pluginMetadata, type ScopedPlugin } from "../plugin/scope.public.ts";
 import type { Guidance } from "../linters.ts";
 import { configFor, eslintIgnores, type ConfigFile } from "./config-files.ts";
-import { nativeName } from "./plugin-name.public.ts";
+import { nativeName } from "../plugin/plugin-name.public.ts";
 import { pathIn } from "../definitions/selection.public.ts";
 import { level, type Level } from "./levels.ts";
 import { bundledPlugin } from "./bun-plugins.ts";

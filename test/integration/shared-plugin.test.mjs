@@ -113,6 +113,36 @@ test("a default factory keeps missing registrations visible in full and targeted
   assert.equal(check(["routes.ts"]).failed, false);
 });
 
+test("onImport distinguishes type declarations from a local require function", () => {
+  const project = {
+    "src/db.ts": "export const db = {};",
+    "src/view.cts": [
+      "type require = string;",
+      'export const db = require("./db.js");',
+      'export function local(require: (name: string) => unknown) { return require("./db.js"); }',
+    ].join("\n"),
+    "src/other.cts": 'interface require {} export const db = require("./db.js");',
+    "guard.mjs": `
+      import {definePlugin, defineRules, onImport} from "bretelles/plugin";
+      export default definePlugin({ name:"guard", sources:{include:["src/**"]}, rules:defineRules({
+        db:{guideline:"Go through a loader.",rule:onImport(() => "Direct access.")},
+      }) });`,
+    ".oxlintrc.json": JSON.stringify({
+      categories: { correctness: "off" },
+      jsPlugins: ["./guard.mjs"],
+      rules: { "guard/db": "error" },
+    }),
+  };
+
+  for (const scope of [[], ["src/db.ts"]]) {
+    const result = runLint(oxlint(), { ...installed, files: project, scope });
+    assert.deepEqual(result.findings.map(({ at }) => [at.file, at.line]).toSorted(), [
+      ["src/other.cts", 1],
+      ["src/view.cts", 2],
+    ]);
+  }
+});
+
 test("onImport keeps the resolution mode of each identical specifier in full and targeted checks", () => {
   const caller = "src/views.ts";
   const modern = "src/esm.mts";
@@ -602,9 +632,9 @@ test("an explicit alias works for settings, typed reviews, discovery and the nat
     const options = { plugins: [{name:"policy",plugin:guard}], defaultSeverity:"error" } as const;
     const dynamic = [] as ("policy/no-retry"|"policy/no-raw-db")[];
     const selection = configureRules({"policy/signature":"off"}, {...options, review:dynamic});
-    void (selection.rules["policy/signature"] satisfies "off");
+    const disabled: "off" = selection.rules["policy/signature"];
     // @ts-expect-error A dynamic review selection may leave the default in place.
-    void (selection.rules["policy/no-retry"] satisfies "warn");
+    const warning: "warn" = selection.rules["policy/no-retry"];
     if (false) {
       // @ts-expect-error The registration has an alias.
       configureRules({"@acme/guard/no-retry":"error"}, options);
@@ -634,16 +664,21 @@ test("a versioned preset activates only its selected rules and needs no index fo
     import {configureRules,oxlint} from "bretelles/oxlint";
     import guard, {recommended} from "@acme/eslint-plugin-guard";
     const options = {plugins:[guard]} as const;
-    const configured = configureRules({...recommended, "@acme/guard/no-raw-db":"off"},options);
+    const configured = configureRules({...recommended(), "@acme/guard/no-raw-db":"off"},options);
     if (false) {
-      void (configured.rules["@acme/guard/no-retry"] satisfies "warn");
+      const level: "warn" = configured.rules["@acme/guard/no-retry"];
+      const alias: "error" = recommended("policy")["policy/no-db-in-tx"];
+      // @ts-expect-error An explicit alias replaces the default namespace.
+      recommended("policy")["@acme/guard/no-retry"];
+      // @ts-expect-error The runtime alias must agree with the type.
+      recommended<"policy">();
       oxlint(configured, {reviewWarnings:["@acme/guard/no-raw-db"]});
       // @ts-expect-error The package publishes more rules than the consumer enabled.
       oxlint(configured, {reviewWarnings:["@acme/guard/signature"]});
       // @ts-expect-error A misspelled rule in this namespace is invalid.
-      configureRules({...recommended, "@acme/guard/no-retryy":"warn"},options);
+      configureRules({...recommended(), "@acme/guard/no-retryy":"warn"},options);
       // @ts-expect-error A review default would implicitly enable additional rules.
-      configureRules(recommended,{...options,review:["@acme/guard/signature"]});
+      configureRules(recommended(),{...options,review:["@acme/guard/signature"]});
     }
     export default defineConfig({categories:{correctness:"off"},jsPlugins:["@acme/eslint-plugin-guard"],rules:configured.rules});
     export const bretelles=defineBretelles({linters:[oxlint(configured)]});
@@ -744,6 +779,22 @@ test("all SDK entries typecheck in an ES2022 app with no ambient Node types", ()
     }),
   );
   success(consumer.run(["node_modules/typescript/bin/tsc", "-p", "portable.json"]));
+});
+
+test("a published preset uses the consuming team's ESLint alias and local guidelines", () => {
+  using app = fixture({
+    ...files,
+    "bretelles.config.ts":
+      'import {eslint} from "bretelles/eslint"; export default {linters:[eslint()]};',
+    "eslint.config.mjs": `import guard, {recommended} from "@acme/eslint-plugin-guard";
+      export default [{plugins:{policy:guard}, rules:recommended("policy")}];`,
+  });
+  const result = cli(app.root, ["check", "src"]);
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.deepEqual(
+    JSON.parse(result.stdout).issues.map(({ rule, guideline }) => [rule, guideline]),
+    [["policy/no-db-in-tx", "Use the transaction handle."]],
+  );
 });
 
 function eslintCopy(spread) {

@@ -96,6 +96,22 @@ export function shadow(sync, op) { sync(() => op.retry()); }`);
   assert.match(findings[0]?.message ?? "", /useEffect.*retry/);
 });
 
+await test("callbacks run static initializers and computed keys, but not instance fields", () => {
+  const findings = lint(`import { useEffect } from "react";
+useEffect(() => {
+  class Example {
+    field = op.retry();
+    static value = op.retry();
+    [op.retry()] = null;
+  }
+  return () => new Example();
+});`);
+  assert.deepEqual(
+    findings.map((item) => item.at.line),
+    [5, 6],
+  );
+});
+
 await test("callback resolution stays on the local binding across TypeScript declarations", () => {
   const findings = lint(`import { useEffect } from "react";
 function run() { api.retry(); }

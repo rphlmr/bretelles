@@ -446,7 +446,7 @@ package's `exports` map so consumers get completion without compiling your sourc
 
 ```ts
 // @acme/eslint-plugin-guard/src/index.ts
-import { definePlugin, defineRules, noCallsInCallback, noImports } from "bretelles/plugin";
+import { definePlugin, definePreset, defineRules, noCallsInCallback, noImports } from "bretelles/plugin";
 
 export const shared = defineRules({
   "no-raw-db": {
@@ -462,40 +462,45 @@ export const shared = defineRules({
 const guard = definePlugin({ name: "@acme/eslint-plugin-guard", sources: {}, rules: shared });
 export default guard;
 
-export const recommended = {
-  "@acme/guard/no-raw-db": "error",
-} as const satisfies Partial<Record<`@acme/guard/${keyof typeof guard.rules}`, "error" | "warn">>;
+export const recommended = definePreset(guard, {
+  "no-raw-db": "error",
+});
 ```
 
-In the consuming checkout, register the installed package and select the preset.
+`definePreset` checks local rule names and severities. Here the package exports two rules,
+and the preset enables only `no-raw-db`. Adding a rule to the plugin leaves the preset unchanged.
+
+In the consuming checkout, register the installed package and call the preset.
 
 ```ts
 // oxlint.config.ts
 import { defineConfig } from "oxlint";
 import { defineBretelles } from "bretelles";
-import { configureRules, oxlint } from "bretelles/oxlint";
-import guard, { recommended } from "@acme/eslint-plugin-guard";
+import { oxlint } from "bretelles/oxlint";
+import { recommended } from "@acme/eslint-plugin-guard";
 
-const configured = configureRules(recommended, { plugins: [guard] });
 export default defineConfig({
   jsPlugins: ["@acme/eslint-plugin-guard"],
-  rules: configured.rules,
+  rules: recommended(),
 });
 export const bretelles = defineBretelles({
   sources: { include: ["src/**"] },
-  linters: [oxlint(configured)],
+  linters: [oxlint()],
 });
 ```
 
-The author's `satisfies` checks both the namespace and rule keys. On the consumer side,
-`configureRules` validates keys within registered namespaces. Oxlint handles other
-namespaces, so a typo in the namespace itself can reach the linter.
+`recommended()` returns `{ "@acme/guard/no-raw-db": "error" }`. For a registration
+alias, pass that name to the same preset. For example, an ESLint flat config can use
+`{ plugins: { policy: guard }, rules: recommended("policy") }`. The rule ID becomes
+`policy/no-raw-db`. The plugin's own keys stay local, such as `guard.guidelines["no-raw-db"]`.
 
-For native option tuples, import `OxlintConfig` as a type from `oxlint`. Use
-`NonNullable<OxlintConfig["rules"]>[string]` in place of `"error" | "warn"` above
-and omit `as const` to keep tuples mutable.
-Adding a helper to `shared` keeps the preset unchanged. Version changes to
-`recommended` separately from adding rules. Teams that want every new rule enabled
+Use `"off"`, `"warn"`, `"error"` or their numeric equivalents `0`, `1`, `2`.
+For a rule that accepts options, use a tuple such as `["warn", { max: 2 }]`.
+The host validates the options. Each call creates a new rules map and new tuples.
+Nested option objects are shared.
+
+Use [`configureRules`](./LINTERS.md#keep-reviews-separate-from-violations) to add
+project settings and select warnings for review. Teams that want every new rule enabled
 can opt into [plugin defaults](./LINTERS.md#keep-reviews-separate-from-violations).
 Teams with different layouts can import a factory such as `modules(options)` above
 and call `definePlugin` in their own checkout.
@@ -504,10 +509,6 @@ During a rollout, two workspaces may install different versions of the same plug
 Oxlint requires distinct [registration names](./LINTERS.md#package-names-and-aliases)
 for those copies in one lint run. Use the same alias in each workspace's `jsPlugins`,
 rule IDs and review settings.
-
-ESLint consumers can register `plugins: { policy: guard }` and use
-`"policy/no-raw-db"`. Native IDs in a preset must match its registration. Rules and
-guidelines on the plugin itself use local keys such as `guard.guidelines["no-raw-db"]`.
 
 Before publishing, run `npm pack` and install the archive in a separate consumer.
 Typecheck its config, check an allowed caller and a rejected caller, then check only

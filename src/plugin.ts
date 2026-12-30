@@ -5,6 +5,7 @@ export {
   type Plugin,
   type PluginOptions,
 } from "./plugin/define.ts";
+export { definePreset, type Preset } from "./plugin/preset.ts";
 export { onImport, type ImportSite } from "./plugin/imports.ts";
 export { onProject } from "./plugin/project.public.ts";
 export { importers } from "./plugin/scope.public.ts";

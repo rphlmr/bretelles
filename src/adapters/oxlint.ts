@@ -14,7 +14,7 @@ import {
 import { unconfirmedRules, type FlatNames } from "../linters/flat.public.ts";
 import { oxlintReport } from "../linters/oxlint-report.public.ts";
 import { canonical, type AliasIds, type Canonical } from "../linters/oxlint-rules.public.ts";
-import { nativeName, type NativeName } from "../linters/plugin-name.public.ts";
+import { isPluginAlias, nativeName, type NativeName } from "../plugin/plugin-name.public.ts";
 
 type Native = NonNullable<OxlintConfig["rules"]>;
 // Oxlint accepts arbitrary plugin names. Strip its string index to keep literal completions.
@@ -104,10 +104,7 @@ const pluginOptionsSchema = z.strictObject({
       guidedPlugin,
       z.strictObject({
         plugin: guidedPlugin,
-        name: z
-          .string()
-          .regex(/^(?:@[\w.-]+(?:\/[\w.-]+)?|[\w.-]+)$/)
-          .refine((name) => nativeName(name) === name, "Use a short Oxlint alias."),
+        name: z.string().refine(isPluginAlias, "Use a short Oxlint alias."),
       }),
     ]),
   ),
