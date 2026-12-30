@@ -88,6 +88,97 @@ await test("resolution uses the import mode, skips guessed paths and indexes a m
   assert.deepEqual(getConsumers(project, { file }), []);
 });
 
+await test("factory queries use the public default name for direct and namespace imports", () => {
+  const file = "api.ts";
+  using app = createFixture({
+    files: {
+      [file]: "export default function create() {}",
+      "consumer.ts": `import use from "./api.js";
+        import {default as make} from "./api.js";
+        import * as api from "./api.js";
+        export const first = use(), second = make(), third = api.default();`,
+    },
+  });
+
+  for (const declaration of [
+    "export default function create() {}",
+    "export default function() {}",
+    "export default () => ({});",
+    "function create() {} export default create;",
+    "function create() {} export { create as default };",
+  ]) {
+    const project = readProject({ root: app.root, edits: { [file]: declaration } });
+    const initializedBy = { file, name: "default" };
+    const entries = getExports(project, { initializedBy });
+    assert.deepEqual(
+      entries.map(({ name }) => name),
+      ["first", "second", "third"],
+      declaration,
+    );
+    assert.deepEqual(entries, project.exports({ initializedBy }));
+    assert.throws(
+      () => getExports(project, { initializedBy: { file, name: "create" } }),
+      /Cannot find the factory export "create"/,
+    );
+  }
+
+  for (const declaration of ["export default class Model {}", "export default class {}"]) {
+    const project = readProject({
+      root: app.root,
+      edits: { [file]: declaration, "consumer.ts": 'import Model from "./api.js"; new Model();' },
+    });
+    assert.deepEqual(readModule(project, file)?.declarations, new Set(["default"]));
+  }
+});
+
+await test("local calls use an unambiguous export and never an unrelated namesake", () => {
+  using app = createFixture({
+    files: {
+      "direct.ts": "export default function create() {} export const a = create();",
+      "assigned.ts": "function create() {} export const a = create(); export default create;",
+      "aliased.ts": "function create() {} export { create as make }; export const a = create();",
+      "both.ts":
+        "export default function create() {} export { create }; export const a = create();",
+      "multiple.ts":
+        "function create() {} export { create as make, create as build }; export const a = create();",
+      "other.ts":
+        "function make() {} function create() {} export { make as create }; export const a = create();",
+    },
+  });
+  const project = readProject({ root: app.root });
+  const names = (file: string, name: string) =>
+    getExports(project, { initializedBy: { file, name } }).map((entry) => entry.name);
+  assert.deepEqual(names("direct.ts", "default"), ["a"]);
+  assert.deepEqual(names("assigned.ts", "default"), ["a"]);
+  assert.deepEqual(names("aliased.ts", "make"), ["a"]);
+  assert.deepEqual(names("both.ts", "create"), ["a"]);
+  assert.deepEqual(names("both.ts", "default"), []);
+  assert.deepEqual(names("multiple.ts", "make"), []);
+  assert.deepEqual(names("multiple.ts", "build"), []);
+  assert.deepEqual(names("other.ts", "create"), []);
+});
+
+await test("registry entries resolve local aliases and reject ambiguous references", () => {
+  const file = "api.ts";
+  const source = "function a() {} function make() {} export { a as make };";
+  using app = createFixture({ files: { [file]: source } });
+
+  for (const entry of ["a", "make"]) {
+    const project = readProject({
+      root: app.root,
+      edits: { [file]: `${source} export const list = [${entry}];` },
+    });
+    const result = getReferences(project, { file, name: "list" });
+
+    if (entry === "a") {
+      assert.ok("get" in result);
+      assert.equal(result.get({ file, name: "make" }).length, 1);
+    } else {
+      assert.ok("error" in result);
+    }
+  }
+});
+
 await test("export and reference queries preserve binding identity and do not execute user modules", () => {
   const factory = { file: "api.ts", name: "declare" };
   const slots = { file: "main.ts", name: "items" };

@@ -8,6 +8,7 @@ import { installSharedPlugin } from "../helpers/shared-plugin.mjs";
 import { registerActivationTests } from "./config-activation.mjs";
 import { registerSelectionTests } from "./native-selection.mjs";
 import { registerStrictTests } from "./strict-mode.mjs";
+import { registerWarningTests } from "./warning-limits.mjs";
 import { success } from "../helpers/consumer.mjs";
 
 const consumer = installSharedPlugin();
@@ -76,6 +77,39 @@ function findings(result) {
 function checkInstall(scope = []) {
   return runLint(oxlint(), { ...installed, scope, files: { ...files, ...oxconfig } });
 }
+
+test("a default factory keeps missing registrations visible in full and targeted checks", () => {
+  const project = {
+    "api.ts": "export default function definePage() { return {} }",
+    "pages/cart.ts": 'import make from "../api.js"; export const cart = make();',
+    "routes.ts": "export const pages = [];",
+    "lint.mjs": `import {definePlugin, defineRules, referencedOnce} from "bretelles/plugin";
+      export default definePlugin({ name: "shop", sources: {}, rules: defineRules({
+        register: {
+          guideline: "Register every page.",
+          rule: referencedOnce({from: "pages/**", createdBy: {file: "api.ts", name: "default"},
+            in: {file: "routes.ts", name: "pages"}})
+        }
+      }) });`,
+    ".oxlintrc.json": JSON.stringify({
+      categories: { correctness: "off" },
+      jsPlugins: ["./lint.mjs"],
+      rules: { "shop/register": "error" },
+    }),
+  };
+  const check = (scope) => runLint(oxlint(), { ...installed, files: project, scope });
+
+  for (const scope of [[], ["api.ts"], ["routes.ts"], ["pages/cart.ts"]]) {
+    const result = check(scope);
+    assert.equal(result.failed, true);
+    assert.deepEqual(findings(result), ["shop/register"]);
+    assert.equal(result.findings[0].at.file, "pages/cart.ts");
+    assert.match(result.findings[0].message, /cart occurs 0 times in pages/);
+  }
+
+  project["routes.ts"] = 'import { cart } from "./pages/cart.js"; export const pages = [cart];';
+  assert.equal(check(["routes.ts"]).failed, false);
+});
 
 test("the installed plugin reports two errors, allows the loader and follows an incoming import", () => {
   assert.deepEqual(findings(checkInstall()), Object.keys(rules).toSorted());
@@ -699,6 +733,19 @@ test("invalid module resolution cannot turn an incoming import violation into a 
   const valid = cli(app.root, ["check", target]);
   assert.equal(valid.status, 1, valid.stderr + valid.stdout);
   assert.equal(JSON.parse(valid.stdout).issues[0]?.rule, "@acme/guard/no-raw-db");
+
+  configure({ moduleResolution: "node" });
+  writeFileSync(
+    join(app.root, "tsconfig.bretelles.json"),
+    JSON.stringify({ compilerOptions: common }),
+  );
+  writeFileSync(
+    join(app.root, "bretelles.config.ts"),
+    'import {oxlint} from "bretelles/oxlint"; export default {sources:{tsconfig:"tsconfig.bretelles.json"},linters:[oxlint()]};',
+  );
+  const dedicated = cli(app.root, ["check", target]);
+  assert.equal(dedicated.status, 1, dedicated.stderr + dedicated.stdout);
+  assert.deepEqual(JSON.parse(dedicated.stdout).issues, JSON.parse(valid.stdout).issues);
 });
 
 test("An alias in a referenced app config must enforce the same import boundary", () => {
@@ -790,6 +837,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 });
 
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
+registerWarningTests({ fixture, cli, installed, oxlint, runLint });
 registerActivationTests({ fixture, cli });
 registerStrictTests({ fixture, cli });
 

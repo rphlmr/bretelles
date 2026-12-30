@@ -219,8 +219,9 @@ const lint = oxlint<typeof native>({
 ```
 
 No generated types or synchronization step is needed. Category defaults and overrides are
-resolved by Oxlint. For guidance with no matching diagnostic, Bretelles calls `oxlint --print-config`
-at most once per check, including the nested config flag if set.
+resolved by Oxlint. For guidance with no matching diagnostic, a plain check can call
+`oxlint --print-config` once, including the nested config flag if set. File lookup and
+discovery can inspect several configs when different packages own the reporting files.
 
 ## ESLint and Bun
 
@@ -404,5 +405,8 @@ An ID with no known guideline is a configuration error. `bretelles check --detai
 `bretelles check --json` include all reviews. The ordinary terminal report shows their count.
 
 With `denyWarnings: true` and a review list, Bretelles checks the remaining warnings after the
-linter returns. A native error or failing exit status still fails the check. A native warning
-limit configured independently may therefore also fail on reviews.
+linter returns. An independent native limit still counts reviews. For example, with
+`options.maxWarnings: 1` in Oxlint, one review passes and two fail. In a targeted check,
+only warnings on selected paths and related incoming reports count toward that limit.
+Bretelles reads inherited Oxlint options and Bun's `[lint]` limits. A failure that
+the reported findings and limits cannot explain still fails the check.

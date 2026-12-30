@@ -83,6 +83,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
         sources: [],
         configFiles: [],
         declarations: [],
+        warningLimit: undefined,
         traversal: [],
         conflicts: [],
       };

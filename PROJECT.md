@@ -158,6 +158,17 @@ for the same violation regardless of the path requested.
 
 ## Select project sources
 
+The index uses the TypeScript 7 compiler shipped with Bretelles. Legacy options such as
+`baseUrl` or `moduleResolution: "node"` can stop the scan even when the app builds with
+an older compiler. You can set `sources: { tsconfig: "tsconfig.bretelles.json" }`
+to supply compatible settings for the index. Keep the project's resolution mode and
+aliases accurate. For example, a bundler project can use `"moduleResolution": "Bundler"`
+and `"paths": { "@/*": ["./src/*"] }` without a `baseUrl`.
+
+`rules --file` describes native activation. An enabled rule that reads the index
+still needs the relevant files in `sources`. Check `bretelles explain` if an expected
+import is missing. Pass related paths to one `check` to share the cost of building the index.
+
 Use arrays of root-relative globs with forward slashes. Matching uses Node's
 `path.posix.matchesGlob`. Name hidden directories explicitly, for example `".cache/**"`.
 These options control the index. Native lint selection remains in the linter configuration.

@@ -60,7 +60,10 @@ The same dependency represents a cycle in full and focused checks so native over
 Exported values describe direct top-level variable initializers. Static named imports, namespace
 property access, object literals, arrays and common TypeScript wrappers preserve binding identity.
 Spreads, duplicate object keys and unsupported expressions are opaque. Matching a factory uses its
-direct source binding. Wrappers and arbitrary reexport chains require an explicit project decision.
+direct source binding. Default declarations export `default`. A call in the same file uses
+the binding's own name if exported, otherwise its unique public alias. Multiple aliases
+without an exported local name are ambiguous. A registry containing that reference is
+unverifiable. Wrappers and arbitrary reexport chains require an explicit project decision.
 The scanner never evaluates an initializer or infers whether a runtime branch executes.
 
 Direct exports include named functions with bodies, classes, enums and initialized variables.

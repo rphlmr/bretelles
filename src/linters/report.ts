@@ -29,7 +29,7 @@ interface Selection {
   token: string | undefined;
   trace: string | undefined;
   accepts: ((file: string) => boolean) | undefined;
-  denyWarnings: boolean;
+  warningLimit: number | undefined;
   failed: boolean;
 }
 
@@ -58,15 +58,25 @@ function incomingReports(trace: string | undefined) {
 
 /** Keep host diagnostics in scope, plus cross-file findings marked by the native plugin. */
 export function focusReport(input: Selection) {
-  const { report, strict, token, denyWarnings, failed } = input;
+  const { report, strict, token, warningLimit, failed } = input;
   const { accepts } = input;
   const inventory = accepts ? input.inventory.filter(accepts) : input.inventory;
   const checkedFiles = selectedFiles({ ...input, inventory, requireAll: !accepts });
   const pending = incomingReports(input.trace);
   const relevant: NativeFinding[] = [];
-  const blocks = ({ severity }: NativeFinding) =>
-    severity === "error" || (severity === "warning" && denyWarnings);
-  let unrelatedFailure = false;
+
+  function blocks(findings: readonly NativeFinding[]) {
+    let warnings = 0;
+
+    for (const { severity } of findings) {
+      if (severity === "error") return true;
+
+      if (severity === "warning" && warningLimit !== undefined && ++warnings > warningLimit)
+        return true;
+    }
+
+    return false;
+  }
 
   for (const finding of report.findings) {
     const { original, at } = finding;
@@ -81,8 +91,6 @@ export function focusReport(input: Selection) {
       });
     } else if (checkedFiles.has(at.file)) {
       relevant.push(finding);
-    } else if (blocks(finding)) {
-      unrelatedFailure = true;
     }
   }
 
@@ -111,7 +119,8 @@ export function focusReport(input: Selection) {
         ...hidden.map(({ file }) => file),
       ]),
     ],
-    // An unexplained failure must never become a successful check.
-    failed: failed && (!unrelatedFailure || relevant.some(blocks)),
+    // Drop a native failure only if removing unrelated findings explains it.
+    // Native warning limits count reviews before Bretelles applies its own policy.
+    failed: failed && (blocks(relevant) || !blocks(report.findings)),
   };
 }

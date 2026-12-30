@@ -11,14 +11,20 @@ import { getPropertyKey } from "./origins.ts";
 
 // Syntax facts only. Never invoke user code or assume the value of a spread.
 export function readValues(
-  input: Pick<ExportsInput, "source" | "locate" | "bindings"> & Pick<ModuleInput, "sources">,
+  input: Pick<ExportsInput, "source" | "locate" | "bindings"> &
+    Pick<ModuleInput, "sources"> & {
+      publicName: (local: string) => string | null;
+    },
 ) {
   const { source, locate, bindings } = input;
   function resolve(node: ts.Node): Binding | null {
     if (ts.isIdentifier(node)) {
       const ref = bindings.get(node.text);
 
-      if (!ref) return { file: locate(node).file, name: node.text };
+      if (!ref) {
+        const name = input.publicName(node.text);
+        return name === null ? null : { file: locate(node).file, name };
+      }
 
       const { dependency, member } = ref;
       const target = localTarget(input, dependency);

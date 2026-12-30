@@ -211,6 +211,10 @@ overrides: [{
 
 For an autofix, put the entire linter rule in `rule`. This preserves the metadata that
 allows the linter to apply the fix. You can use helpers and complete rules in the same plugin.
+If you support multiple linters, keep portable helpers in a shared group. Add rules that
+depend on host-specific types or hooks in a separate entry point for that linter.
+For example, an `@oxlint/plugins` rule can make its group incompatible with ESLint's
+`defineConfig` types.
 
 ```ts
 // lint/shop.ts
@@ -480,6 +484,11 @@ can opt into [plugin defaults](./LINTERS.md#keep-reviews-separate-from-violation
 Teams with different layouts can import a factory such as `modules(options)` above
 and call `definePlugin` in their own checkout.
 
+During a rollout, two workspaces may install different versions of the same plugin.
+Oxlint requires distinct [registration names](./LINTERS.md#package-names-and-aliases)
+for those copies in one lint run. Use the same alias in each workspace's `jsPlugins`,
+rule IDs and review settings.
+
 ESLint consumers can register `plugins: { policy: guard }` and use
 `"policy/no-raw-db"`. Native IDs in a preset must match its registration. Rules and
 guidelines on the plugin itself use local keys such as `guard.guidelines["no-raw-db"]`.
@@ -560,6 +569,11 @@ a published library are invisible to the checkout, so consider a [review](./LINT
 The first JS or TS file in path order reports a missing companion. In a folder with only
 assets, the first path takes that role. The host must lint that file to report the issue.
 Use `importsFrom("src/views/**")` to reuse an importer filter across several checks.
+
+Use the public export name in `createdBy` and `initializedBy`. For
+`export default function definePage() {}`, pass `{ file: "api.ts", name: "default" }`.
+Both `import make from "./api.js"` and `import { default as make } from "./api.js"`
+refer to that factory. A missing factory export fails the check.
 
 A custom index can be smaller than the one from `readProject`. Supply `sources` for indexed
 import checks and `directExports` for export consumers. `onEach` reads the requested field

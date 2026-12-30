@@ -119,7 +119,7 @@ export function runNative(
     relatedFiles,
     inventory: listed,
     traversal,
-    denyWarnings,
+    warningLimit,
     accepts,
     verify,
     discover,
@@ -132,7 +132,7 @@ export function runNative(
     relatedFiles?: ReadonlySet<string> | undefined;
     inventory?: readonly string[] | undefined;
     traversal: readonly { directory: string; reopened: boolean }[];
-    denyWarnings: boolean;
+    warningLimit: number | undefined;
     accepts?: ((file: string) => boolean) | undefined;
     verify: boolean;
     discover: boolean;
@@ -284,7 +284,7 @@ export function runNative(
     token,
     trace,
     accepts,
-    denyWarnings,
+    warningLimit,
     failed: result.status === 1,
   });
 }

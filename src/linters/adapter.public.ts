@@ -374,7 +374,7 @@ export function createLinter(adapter: Adapter): Linter {
           inventory: plugins.inventory,
           checkPaths: plugins.checkPaths,
           traversal: plugins.traversal,
-          denyWarnings: adapter.warnings.args.length > 0,
+          warningLimit: adapter.warnings.args.length ? 0 : plugins.warningLimit,
         });
 
         if (!result)

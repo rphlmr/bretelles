@@ -90,7 +90,7 @@ function getCommonJsName(node: ts.Expression): string | null {
   return (ts.isIdentifier(base) && base.text === "exports") || isModuleExports(base) ? key : null;
 }
 
-function getObjectLiteral(expression: ts.Expression) {
+function unwrap(expression: ts.Expression) {
   let value = expression;
 
   while (
@@ -103,7 +103,7 @@ function getObjectLiteral(expression: ts.Expression) {
     value = value.expression;
   }
 
-  return ts.isObjectLiteralExpression(value) ? value : null;
+  return value;
 }
 
 /** A CommonJS object literal defines named exports, including shorthand properties. */
@@ -140,15 +140,39 @@ export function readExports(input: ExportsInput) {
   const { source, locate, edges } = input;
   const resolveOrigin = createOriginResolver(input);
   const declarations = new Set<string>();
+  const localNames = new Map<string, string | null>();
   const forwards: Forward[] = [];
   const aliases: ModuleFacts["aliases"][number][] = [];
+
+  // The public name masks a wildcard export. Only the local name can be
+  // called inside this file. Prefer its own export over aliases, in any order.
+  function declare(exported: string, local?: string) {
+    declarations.add(exported);
+
+    if (local === undefined) return;
+
+    const previous = localNames.get(local);
+
+    if (previous === undefined || local === exported) localNames.set(local, exported);
+    else if (previous !== local && previous !== exported) localNames.set(local, null);
+  }
+
+  function publicName(local: string) {
+    const name = localNames.get(local);
+
+    if (name !== undefined) return name;
+
+    // An unrelated local binding can have the same spelling as an exported alias.
+    return declarations.has(local) ? null : local;
+  }
 
   function recordAssignment(
     statement: ts.Statement,
     assignment: { name: string; expression: ts.Expression },
   ) {
     const origin = resolveOrigin(assignment.expression, "runtime");
-    declarations.add(assignment.name);
+    const value = unwrap(assignment.expression);
+    declare(assignment.name, ts.isIdentifier(value) ? value.text : undefined);
 
     if (origin) {
       const binding = { exported: assignment.name, ...origin };
@@ -164,7 +188,7 @@ export function readExports(input: ExportsInput) {
 
     for (const [exported, expression] of members) {
       const origin = expression && resolveOrigin(expression, "runtime");
-      declarations.add(exported);
+      declare(exported, expression && ts.isIdentifier(expression) ? expression.text : undefined);
 
       if (origin) {
         forwards.push({ exported, ...origin });
@@ -200,7 +224,12 @@ export function readExports(input: ExportsInput) {
 
       if (clause && ts.isNamedExports(clause)) {
         for (const specifier of clause.elements) {
-          declarations.add(specifier.name.text);
+          const local =
+            !statement.moduleSpecifier && !statement.isTypeOnly && !specifier.isTypeOnly;
+          declare(
+            specifier.name.text,
+            local ? (specifier.propertyName ?? specifier.name).text : undefined,
+          );
         }
       }
 
@@ -209,9 +238,9 @@ export function readExports(input: ExportsInput) {
     }
 
     if (ts.isExportAssignment(statement)) {
-      const object = statement.isExportEquals && getObjectLiteral(statement.expression);
+      const object = statement.isExportEquals && unwrap(statement.expression);
 
-      if (object) {
+      if (object && ts.isObjectLiteralExpression(object)) {
         recordCommonJsObject(statement, object);
       } else {
         recordAssignment(statement, { name: "default", expression: statement.expression });
@@ -227,9 +256,9 @@ export function readExports(input: ExportsInput) {
     ) {
       const { left, right } = statement.expression;
       const name = getCommonJsName(left);
-      const object = isModuleExports(left) && getObjectLiteral(right);
+      const object = isModuleExports(left) && unwrap(right);
 
-      if (object) {
+      if (object && ts.isObjectLiteralExpression(object)) {
         recordCommonJsObject(statement, object);
       } else if (name) {
         recordAssignment(statement, { name, expression: right });
@@ -238,9 +267,15 @@ export function readExports(input: ExportsInput) {
       continue;
     }
 
-    if (
-      !statement.getModifiers()?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
-    ) {
+    const modifiers = statement.getModifiers();
+
+    if (!modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+      continue;
+    }
+
+    if (modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
+      const value = ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement);
+      declare("default", value ? statement.name?.text : undefined);
       continue;
     }
 
@@ -251,7 +286,7 @@ export function readExports(input: ExportsInput) {
         const origin = item.initializer && resolveOrigin(item.initializer, "runtime");
 
         for (const exported of getNames(item.name)) {
-          declarations.add(exported);
+          declare(exported, exported);
 
           if (origin) {
             forwards.push({ exported, ...origin });
@@ -272,7 +307,8 @@ export function readExports(input: ExportsInput) {
       ts.isImportEqualsDeclaration(statement)
     ) {
       if (statement.name) {
-        declarations.add(statement.name.text);
+        const type = ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement);
+        declare(statement.name.text, type ? undefined : statement.name.text);
       }
 
       if (ts.isImportEqualsDeclaration(statement)) {
@@ -298,5 +334,5 @@ export function readExports(input: ExportsInput) {
     }
   }
 
-  return { declarations, forwards, aliases };
+  return { exports: { declarations, forwards, aliases }, publicName };
 }

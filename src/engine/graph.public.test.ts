@@ -8,6 +8,31 @@ const relay = "shared/media.ts";
 const groupBy = (file: string) => /^src\/features\/([^/]+)\//.exec(file)?.[1];
 const grouping = { groupBy, followReexports: true };
 
+await test("a default declaration's private name cannot hide a wildcard re-export", () => {
+  const forward = 'export * from "../src/features/sound/api.js";';
+  using fixture = makeProject({
+    "src/features/notes/use.ts":
+      'import { run } from "../../../shared/media.js"; export function first() { return run() }',
+    "src/features/sound/api.ts":
+      'import { first } from "../notes/use.js"; export function run(): number { return first() }',
+    [relay]: `export default function run() { return 1 } ${forward}`,
+  });
+  const cycles = (project: ReturnType<typeof fixture.scan>) =>
+    project.graph(grouping).cycles({ includeTypes: false });
+
+  for (const scope of [[], [relay]]) {
+    const loops = cycles(fixture.scan({ scope }));
+    assert.deepEqual(
+      loops.map((loop) => loop.path),
+      [["notes", "sound", "notes"]],
+    );
+    assert.deepEqual(loops[0]?.via, [relay]);
+  }
+
+  const named = `export default function run() { return 1 } export { run }; ${forward}`;
+  assert.deepEqual(cycles(fixture.scan({ edits: { [relay]: named } })), []);
+});
+
 await test("a selected relay can close a type cycle between groups with no file cycle", () => {
   using fixture = makeProject(makeRelays());
   const project = fixture.scan({ scope: [relay] });

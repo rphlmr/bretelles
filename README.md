@@ -25,6 +25,9 @@ Bretelles requires Node.js 24.24+ and uses the linter installed in your project.
 Check your linter's file selection before the first run. For example, add `node_modules/`
 to `.gitignore` so Oxlint skips installed packages.
 
+Rules that use a project index also need [TypeScript 7-compatible compiler settings](./PROJECT.md#select-project-sources).
+Native rules and syntax-only helpers can run without an index.
+
 ## Give a rule a guideline
 
 Use `configureRules` to put the instruction next to the Oxlint setting in `oxlint.config.ts`.
@@ -60,8 +63,8 @@ in checked JavaScript and TypeScript files.
 
 Add these two sentences to your project's `AGENTS.md` or equivalent.
 
-> Start with `npx --no-install bretelles rules` for the catalog, then use `npx --no-install bretelles rules --file <path>` to see which rules apply to an existing file.
-> After editing, run `npx --no-install bretelles check <path>` on the affected files.
+> Start with `npx --no-install bretelles rules` for the catalog, then use `npx --no-install bretelles rules --file <path>` for the native settings on an existing file.
+> After editing, check the affected paths together with `npx --no-install bretelles check <path> [more paths...]`.
 
 `bretelles rules` works before the agent knows which files to change. It loads the
 project's instructions without scanning the codebase or running the linter.
@@ -69,6 +72,7 @@ Once the path is known, `rules --file` checks the native configuration for that 
 including nested configs and overrides. Look for the severity and the config path.
 A `[warning · review]` label means Bretelles routes this warning to the review list.
 An `unknown` status means the host did not provide enough evidence to decide.
+For a rule that uses the project index, `bretelles explain` shows which sources the index covers.
 
 ```sh
 npx --no-install bretelles rules oxlint/max-params
