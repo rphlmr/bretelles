@@ -4,31 +4,57 @@ import type { PluginProject, ImportRequest } from "./modules.public.ts";
 /** Minimal ESLint-compatible AST surface. Nodes are used only during the native visit. */
 export interface SyntaxNode {
   readonly type: string;
+  readonly parent?: SyntaxNode | null | undefined;
   readonly value?: unknown;
-  readonly name?: string;
+  readonly name?: string | SyntaxNode;
   /** ObjectExpression fields and Property keys are supplied by the native parser. */
   readonly properties?: readonly SyntaxNode[];
   readonly key?: SyntaxNode;
   readonly computed?: boolean;
   readonly method?: boolean;
-  readonly source?: SyntaxNode;
+  readonly source?: SyntaxNode | null | undefined;
   readonly importKind?: string;
+  readonly imported?: SyntaxNode;
   readonly exportKind?: string;
   readonly specifiers?: readonly SyntaxNode[];
   readonly exported?: SyntaxNode | null;
-  readonly argument?: SyntaxNode;
+  readonly argument?: SyntaxNode | null | undefined;
   readonly literal?: SyntaxNode;
   readonly callee?: SyntaxNode;
   readonly arguments?: readonly SyntaxNode[];
-  readonly moduleReference?: SyntaxNode;
-  readonly expression?: SyntaxNode;
+  readonly object?: SyntaxNode;
+  readonly property?: SyntaxNode;
+  readonly left?: SyntaxNode;
+  readonly operator?: string;
+  readonly elements?: readonly (SyntaxNode | null)[];
+  readonly id?: SyntaxNode | null | undefined;
+  readonly init?: SyntaxNode | null | undefined;
+  readonly kind?: string;
+  readonly generator?: boolean | undefined;
+  readonly moduleReference?: SyntaxNode & { readonly expression?: SyntaxNode };
+  readonly expression?: SyntaxNode | boolean;
   readonly expressions?: readonly SyntaxNode[];
-  readonly quasis?: readonly { readonly value: { readonly cooked?: string | null } }[];
+  readonly quasis?: readonly { readonly value: { readonly cooked?: string | null | undefined } }[];
 }
 
-interface Scope {
+export interface Scope {
   readonly upper: Scope | null;
-  readonly set: ReadonlyMap<string, { readonly defs: readonly unknown[] }>;
+  readonly set: ReadonlyMap<
+    string,
+    {
+      readonly defs: readonly {
+        readonly type: string;
+        readonly node: SyntaxNode;
+        readonly parent?: SyntaxNode | null | undefined;
+      }[];
+    }
+  >;
+  readonly through?: readonly {
+    readonly identifier: SyntaxNode;
+    readonly resolved: object | null;
+    readonly isTypeReference?: boolean;
+    isRead(): boolean;
+  }[];
 }
 
 /** Native issue location, with one-based lines and zero-based columns. */
@@ -38,27 +64,36 @@ export interface Position {
 }
 
 /** The parts of RuleContext used by portable helpers. The linter owns the supplied object. */
-export interface NativeContext {
+export interface NativeContext<Node extends SyntaxNode = SyntaxNode> {
   readonly filename: string;
   readonly cwd: string;
-  readonly sourceCode: object & { getScope?(node: SyntaxNode): Scope };
+  readonly sourceCode: object & { getScope?(node: Node): Scope };
+  // Infer the host's AST from getScope. A report may accept any ranged object.
   report(
     diagnostic: { message: string } & (
-      | { node: SyntaxNode }
+      | { node: NoInfer<Node> }
       | { loc: { start: Position; end: Position } }
     ),
   ): void;
 }
 
 /** ESLint visitor keys and their native callbacks. */
-export type Visitors = Record<string, (node: SyntaxNode) => void>;
+export type Visitors<Node extends SyntaxNode = SyntaxNode> = Record<string, (node: Node) => void>;
 
 /** Additional native reporters for a selection. Return undefined when any file could report. */
 export type RelatedFiles =
   | readonly string[]
   | ((project: PluginProject) => (Iterable<string, void> & object) | undefined);
 
-/** Rule metadata and a factory that registers native listeners. */
+/** A helper registers listeners when the native linter activates its rule. */
+export type RuleFactory = (context: NativeContext, file: PluginFile) => Visitors;
+
+// The host supplies the exact context, visitors, schema and fix types.
+// Bretelles never calls a host rule's factory itself.
+type NativeFactory = (...args: never[]) => unknown;
+export type HostRule = { readonly create: NativeFactory } | { readonly createOnce: NativeFactory };
+
+/** One project guideline and the rule that enforces it. */
 export interface PluginRule<Name extends string = string> {
   /** Short rule key within the plugin. */
   readonly name: Name;
@@ -66,8 +101,13 @@ export interface PluginRule<Name extends string = string> {
   readonly guideline: string;
   /** All possible off-scope reporters. Use [] for a custom visitor that only reports on selected files. */
   readonly relatedFiles?: RelatedFiles;
-  /** Registers listeners when the native linter activates this rule. */
-  readonly create: (context: NativeContext, file: PluginFile) => Visitors;
+  /** A Bretelles helper or a complete native rule, including its metadata and hooks. */
+  readonly rule: RuleFactory | HostRule;
+}
+
+/** A plugin entry backed by a Bretelles helper. */
+export interface HelperRule<Name extends string = string> extends PluginRule<Name> {
+  readonly rule: RuleFactory;
 }
 
 /** Lazy, read-only view of the current native lint session. */

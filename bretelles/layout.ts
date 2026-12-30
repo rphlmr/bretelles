@@ -1,5 +1,5 @@
-import { defineRule, type ESTree } from "@oxlint/plugins";
-import { defineRules } from "../../src/plugin.ts";
+import { defineRule as defineOxlintRule, type ESTree } from "@oxlint/plugins";
+import { defineRules } from "../src/plugin.ts";
 
 type FunctionKind = (ESTree.Function | ESTree.ArrowFunctionExpression)["type"];
 
@@ -20,7 +20,7 @@ const controls = new Set<ESTree.Statement["type"]>([
   "TryStatement",
 ]);
 
-const finalReturn = defineRule({
+const finalReturn = defineOxlintRule({
   meta: { type: "layout", fixable: "whitespace", schema: [] },
   create({ sourceCode, report }) {
     return {
@@ -78,6 +78,6 @@ export const layoutRules = defineRules({
     guideline:
       "In functions with more than two statements, separate the final return and its comments from the preceding work with a blank line.",
     relatedFiles: [],
-    native: finalReturn,
+    rule: finalReturn,
   },
 });

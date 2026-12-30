@@ -18,7 +18,7 @@ const files = {
 const base = { from: "widgets/**", createdBy, in: { file: registry, name: "slots" } };
 const config = {
   rules: defineRules({
-    list: { guideline: "List each widget once.", create: referencedOnce(base) },
+    list: { guideline: "List each widget once.", rule: referencedOnce(base) },
   }),
 };
 
@@ -61,7 +61,7 @@ await test("Only calls on the named chain count and computed arguments stay unkn
   const rules = defineRules({
     chain: {
       guideline: "Register each export exactly once.",
-      create: referencedOnce({ ...base, in: { file: registry, name: "ui", method: "add" } }),
+      rule: referencedOnce({ ...base, in: { file: registry, name: "ui", method: "add" } }),
     },
   });
   const inspectChain = (chain: string) =>

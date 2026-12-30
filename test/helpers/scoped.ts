@@ -14,12 +14,12 @@ const sources = { include: ["src/**"] };
 
 const ordered = firstMatchingImport(
   defineRules({
-    first: { guideline: "Use the entry.", create: noImports(() => "First.") },
-    fallback: { guideline: "Use the API.", create: noImports(() => "Fallback.") },
+    first: { guideline: "Use the entry.", rule: noImports(() => "First.") },
+    fallback: { guideline: "Use the API.", rule: noImports(() => "Fallback.") },
   }),
 );
 const direct = defineRules({
-  direct: { guideline: "Use the API.", create: onImport(() => "Direct.") },
+  direct: { guideline: "Use the API.", rule: onImport(() => "Direct.") },
 });
 export const imports = definePlugin({ name: "shop", sources, rules: [...ordered, ...direct] });
 
@@ -27,7 +27,7 @@ export const target = "src/store/private.ts";
 export const caller = "src/view/page.ts";
 const register = {
   guideline: "Register each page.",
-  create: onProject(() => [
+  rule: onProject(() => [
     { at: { file: caller, line: 1, column: 1 }, related: target, message: "Missing." },
     { at: { file: caller, line: 2, column: 1 }, message: "Unrelated." },
   ]),
@@ -42,7 +42,7 @@ export const bounded = definePlugin({
 const rules = defineRules({
   register: {
     guideline: "Register each page.",
-    create: referencedOnce({
+    rule: referencedOnce({
       from: "pages/**",
       createdBy: { file: "factory.ts", name: "page" },
       in: { file: "app.ts", name: "routes" },
@@ -50,11 +50,11 @@ const rules = defineRules({
   },
   features: {
     guideline: "Remove circular feature dependencies.",
-    create: noCycles({ groupBy: "features/*", includeTypes: true, followReexports: true }),
+    rule: noCycles({ groupBy: "features/*", includeTypes: true, followReexports: true }),
   },
   unused: {
     guideline: "Check external callers.",
-    create: exportsUsedOnlyBy({ from: "features/**", by: "tests/**" }),
+    rule: exportsUsedOnlyBy({ from: "features/**", by: "tests/**" }),
   },
 });
 
@@ -65,7 +65,7 @@ export const unbounded = definePlugin({
   rules: [
     ...rules,
     ...defineRules({
-      opaque: { guideline: "Check every file.", create: onProject(() => []) },
+      opaque: { guideline: "Check every file.", rule: onProject(() => []) },
     }),
   ],
 });

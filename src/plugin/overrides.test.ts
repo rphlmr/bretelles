@@ -244,7 +244,7 @@ await test("extended JSONC plugins share only the requested index and keep indep
           rules:defineRules({
             check:{
               guideline:"Check this.",
-              create:onProject(({project}) => [{
+              rule:onProject(({project}) => [{
                 at:{file:"src/view.ts",line:1,column:1},
                 message:"Independent files: " + project.files.size,
               }]),

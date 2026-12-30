@@ -17,15 +17,15 @@ await test("Grouping reveals a cycle across four files, including one type edge,
   const rules = defineRules({
     files: {
       guideline: "Extract shared dependencies to break the cycle.",
-      create: noCycles({ includeTypes: true }),
+      rule: noCycles({ includeTypes: true }),
     },
     values: {
       guideline: "Extract shared dependencies to break the cycle.",
-      create: noCycles({ groupBy: "src/*", includeTypes: false }),
+      rule: noCycles({ groupBy: "src/*", includeTypes: false }),
     },
     owners: {
       guideline: "Extract shared dependencies to break the cycle.",
-      create: noCycles({ groupBy: "src/*", includeTypes: true }),
+      rule: noCycles({ groupBy: "src/*", includeTypes: true }),
     },
   });
   const findings = visitFixture(rules, { root: app.root });

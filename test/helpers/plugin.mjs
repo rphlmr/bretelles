@@ -6,7 +6,7 @@ export const plugin = `
   const boundary = defineRule({
     name: "boundary",
     guideline: "Use the shared package.",
-    create: onImport(({from, to}) => {
+    rule: onImport(({from, to}) => {
       if (to.includes("node_modules/")) throw new Error("Unexpected external package.");
       return crossesBoundary({from,to},["ui/**","storage/**"]) ? "Private storage import." : undefined;
     }),
@@ -69,6 +69,81 @@ export function checkImports(app, { adapter, alias = "shop" }) {
   assert.deepEqual(fixed.issues, []);
 }
 
+export function checkCalls(app, adapter) {
+  const file = "ui/actions.js";
+  app.write(
+    "shop.mjs",
+    `
+    import { definePlugin, defineRules, noCallsInCallback, noReceiverInCallback, requireCallOrder } from "bretelles/plugin";
+    export default definePlugin({ name: "shop", rules: defineRules({
+      read: {
+        guideline: "Send events from a handler.",
+        rule: noCallsInCallback({ of: { from: "@xstate/react", names: ["useSelector"] }, argumentIndex: 1, methods: ["send"] }),
+      },
+      write: {
+        guideline: "Use the transaction.",
+        rule: noReceiverInCallback({ method: "transaction" }),
+      },
+      order: {
+        guideline: "Install the server before the router.",
+        rule: requireCallOrder({ property: "plugins", before: {from: "server", name: "server"}, after: {from: "router", name: "router"} }),
+      },
+    }) });
+  `,
+  );
+  app.write(
+    config,
+    `import { ${adapter} } from "bretelles/${adapter}"; export default { linters: [${adapter}()] };`,
+  );
+  const rules = { "shop/read": "error", "shop/write": "error", "shop/order": "error" };
+
+  if (adapter === "oxlint")
+    app.write(
+      "oxlint.config.ts",
+      `export default { categories:{correctness:"off"}, jsPlugins:["./shop.mjs"], rules:${JSON.stringify(rules)} };`,
+    );
+  else if (adapter === "eslint")
+    app.write(
+      "eslint.config.mjs",
+      `import shop from "./shop.mjs"; export default [{ plugins:{shop}, rules:${JSON.stringify(rules)} }];`,
+    );
+  else
+    app.write(
+      "bunfig.toml",
+      `[lint]\nplugins = ["./shop.mjs"]\n[lint.rules]\n${Object.keys(rules)
+        .map((id) => `"${id}" = "error"`)
+        .join("\n")}\n`,
+    );
+
+  app.write(
+    file,
+    [
+      'import { useSelector as select } from "@xstate/react";',
+      'import * as host from "server";',
+      'import { router as routes } from "router";',
+      "export const config = { plugins: [routes(), host.server()] };",
+      "export function read(actor) { return select(actor, () => reset());",
+      '  function reset() { actor.send("RESET"); } }',
+      "export function write(db) { return db.transaction(tx => db.insert(tx)); }",
+      "export function scoped(db) { return db.transaction(db => db.select()); }",
+      "export class Repo { save() { this.db.transaction(tx => this.db.insert(tx)); } }",
+      "export function save(ctx) { return ctx.db.transaction(tx => ctx.run(ctx.db, tx)); }",
+    ].join("\n"),
+  );
+  const result = checkJson(app, { files: [file], status: 1 });
+  assert.equal(result.checked, 0);
+  assert.deepEqual(
+    result.issues.map(({ rule, at }) => [rule, at.line]).toSorted((a, b) => a[1] - b[1]),
+    [
+      ["shop/order", 4],
+      ["shop/read", 6],
+      ["shop/write", 7],
+      ["shop/write", 9],
+      ["shop/write", 10],
+    ],
+  );
+}
+
 export function checkProject(app, adapter) {
   const registry = "site/app.js";
   app.write("site/api.js", "export function page() {}");
@@ -88,7 +163,7 @@ export function checkProject(app, adapter) {
       name: "routes",
       guideline: "Register each page once.",
       relatedFiles: (project) => referenceFiles(project, pages),
-      create: onProject(({ project }) => findReferenceIssues(project, pages)),
+      rule: onProject(({ project }) => findReferenceIssues(project, pages)),
     });
     export default definePlugin({
       name: "shop", rules: [routes],
@@ -155,7 +230,7 @@ export function checkNested(app, { adapter, flavor = adapter }) {
     export default definePlugin({
       name:"cart", sources:{include:["layers/**"]},
       rules: defineRules({
-        database:{guideline:"Load data in a route.",create:noImports({from:"layers/views/**",to:"layers/db.js"})},
+        database:{guideline:"Load data in a route.",rule:noImports({from:"layers/views/**",to:"layers/db.js"})},
       }),
     });`,
   );

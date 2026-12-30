@@ -115,6 +115,10 @@ await test("Installed Bretelles package", async (t) => {
       ["checks/import-targets", "ModuleTarget"],
       ["plugin/local", "noForwarding"],
       ["plugin/local", "noGlobals"],
+      ["plugin/local", "maxParameters"],
+      ["plugin/callbacks", "noCallsInCallback"],
+      ["plugin/callbacks", "noReceiverInCallback"],
+      ["plugin/call-order", "requireCallOrder"],
       ["plugin/dependencies", "importsAcross"],
       ["plugin/dependencies", "publicEntries"],
       ["checks/files", "requireFiles"],
@@ -151,32 +155,37 @@ await test("Installed Bretelles package", async (t) => {
         `
 import { defineBretelles } from "bretelles";
 import { eslint } from "bretelles/eslint";
-import { definePlugin, defineRules, onEach, exportsUsedOnlyBy, firstMatchingImport, noRuntimeImport, noCycles, onlyImportedBy } from "bretelles/plugin";
+import { definePlugin, defineRules, maxParameters, exportsUsedOnlyBy, firstMatchingImport, noRuntimeImport, noCycles, onlyImportedBy } from "bretelles/plugin";
 import { childFolder } from "bretelles/files";
 import { mayHaveExternalSignature } from "bretelles/signatures";
 
 const cart = defineRules({
   "checkout": {
     guideline: "Ask for prices through the catalog contract.",
-    create: noRuntimeImport({ from: "src/cart/**", to: "src/catalog/service.ts", member: "createCatalogService" }),
+    rule: noRuntimeImport({ from: "src/cart/**", to: "src/catalog/service.ts", member: "createCatalogService" }),
   },
   "view": {
     guideline: "Build the catalog service in composition.",
-    create: onlyImportedBy("src/catalog/service.ts", "src/composition/**"),
+    rule: onlyImportedBy("src/catalog/service.ts", "src/composition/**"),
   },
 });
+const parameters = maxParameters({ max: 2, isExternal: mayHaveExternalSignature });
 const architecture = defineRules({
   "consumers": {
     guideline: "Keep helpers under tests.",
-    create: exportsUsedOnlyBy({ from: "src/**", by: "tests/**" }),
+    rule: exportsUsedOnlyBy({ from: "src/**", by: "tests/**" }),
   },
   "cycles": {
     guideline: "Extract a shared module.",
-    create: noCycles({ groupBy: file => childFolder("src", file), includeTypes: true }),
+    rule: noCycles({ groupBy: file => childFolder("src", file), includeTypes: true }),
   },
   "signatures": {
     guideline: "Use a named input.",
-    create: onEach("signatures", s => s.count >= 3 && !mayHaveExternalSignature(s) ? "Too many parameters." : undefined),
+    rule: parameters.internal,
+  },
+  "external-signatures": {
+    guideline: "Confirm the caller requires this signature.",
+    rule: parameters.external,
   },
 });
 const sources = { importsOnly: ["tests/**"] };
@@ -193,7 +202,7 @@ export default defineBretelles({linters: [eslint()] });
         success(cli("rules", "eslint/app/view")),
         /Build the catalog service in composition/,
       );
-      assert.equal(JSON.parse(success(cli("rules", "--json"))).rules.length, 6);
+      assert.equal(JSON.parse(success(cli("rules", "--json"))).rules.length, 7);
       assert.match(
         success(cli("rules", "eslint/app/checkout")),
         /Ask for prices through the catalog contract/,
@@ -215,7 +224,7 @@ export default defineBretelles({linters: [eslint()] });
         file,
         `
       import {definePlugin,defineRules} from "bretelles/plugin";
-      const rules = defineRules({page: {guideline:"Use the router.",create(){throw new Error("No visitors during discovery.");}}});
+      const rules = defineRules({page: {guideline:"Use the router.",rule(){throw new Error("No visitors during discovery.");}}});
       const unused = definePlugin({name:"unused",rules});
       const ordinary = {meta:{name:"ordinary"},rules:{},guidelines:unused.guidelines};
       const active = definePlugin({name:"owned",sources:{from:"git"},rules});
@@ -234,10 +243,14 @@ export default defineBretelles({linters: [eslint()] });
 
   await t.test("native plugin callbacks return typed, synchronous findings", () => {
     const imports =
-      'import { onImport, onProject, findCycles, findReferenceIssues } from "bretelles/plugin";';
+      'import { onImport, onProject, findCycles, findReferenceIssues, noCallsInCallback, noReceiverInCallback, requireCallOrder } from "bretelles/plugin";';
     const valid = `
       ${imports}
       const options = { groupBy: (file: string) => file.split("/")[0], includeTypes: true, followReexports: true };
+      const of = { from: "@xstate/react", names: ["useSelector"] } as const;
+      noCallsInCallback({ of, argumentIndex: 1, methods: ["send"] as const });
+      noReceiverInCallback({ method: "transaction" });
+      requireCallOrder({ property: "plugins", before: { name: "assets" }, after: { from: "cloud", name: "worker" } });
       onImport(({ to, kind, phase }) =>
         to.endsWith(".private.ts") ? [kind.toUpperCase(), phase.toUpperCase()].join(" ") : undefined);
       onProject(({ project }) => findCycles(project, options));
@@ -271,6 +284,9 @@ export default defineBretelles({linters: [eslint()] });
     );
 
     const invalid = [
+      'noCallsInCallback({ of: { names: ["useEffect"] }, methods: ["retry"] });',
+      'noReceiverInCallback({ method: "transaction", argumentIndex: "first" });',
+      'requireCallOrder({ property: "plugins", before: { name: "assets" } });',
       "onImport(() => true);",
       "onImport(({ report }) => undefined);",
       "onImport(async () => 'violation');",

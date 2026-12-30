@@ -21,11 +21,11 @@ export default definePlugin({
   rules: defineRules({
     "test-only-export": {
       guideline: "Move test helpers into test support. Check public callers first.",
-      create: exportsUsedOnlyBy({ from: "src/**", by: tests, except: "src/index.ts" }),
+      rule: exportsUsedOnlyBy({ from: "src/**", by: tests, except: "src/index.ts" }),
     },
     "feature-cycle": {
       guideline: "Extract a shared contract or inject the dependency in composition.",
-      create: noCycles({ groupBy: "src/features/*", includeTypes: true }),
+      rule: noCycles({ groupBy: "src/features/*", includeTypes: true }),
     },
   }),
 });

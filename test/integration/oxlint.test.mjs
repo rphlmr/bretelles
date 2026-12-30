@@ -1,4 +1,4 @@
-import { checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
+import { checkCalls, checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -263,46 +263,129 @@ await test("Oxlint integration", async (t) => {
     for (const name of ["no-alert", "no-eval", "no-new-func"])
       assert.ok(disabled.stdout.includes(`Type '"${name}"'`), disabled.stdout);
   });
-  await t.test("one typed config serves Oxlint and Bretelles with separate exports", () => {
-    unlinkSync(join(cwd, config));
-    const source = `
+  await t.test(
+    "one typed config combines plugins, native rules and per-file review warnings",
+    () => {
+      unlinkSync(join(cwd, config));
+      write(
+        "shop.ts",
+        `import { definePlugin, defineRules, maxParameters } from "bretelles/plugin";
+      export const parameters = maxParameters({ max: 1, isExternal: s => s.callback });
+      export default definePlugin({
+        name: "shop",
+        sources: { include: ["src/**"] },
+        rules: defineRules({
+          external: { guideline: "Check the caller.", rule: parameters.external },
+        }),
+      });`,
+      );
+      write(
+        "routes.ts",
+        `import { definePlugin, defineRules, onFile } from "bretelles/plugin";
+      export default definePlugin({
+        name: "routes",
+        sources: { include: ["src/**"] },
+        rules: defineRules({
+          path: { guideline: "Use a named path.", rule: onFile(file => file === "src/other.ts" ? "Missing path." : undefined) },
+          load: { guideline: "Check the loader.", rule: onFile(file => file === "src/callback.ts" ? "Check this callback." : undefined) },
+        }),
+      });`,
+      );
+      const source = `
       import { defineConfig } from "oxlint";
       import { defineBretelles } from "bretelles";
-      import { defineRules, oxlint } from "bretelles/oxlint";
-      const { rules, guidelines } = defineRules({
+      import { configureRules, oxlint } from "bretelles/oxlint";
+      import shop from "./shop.ts";
+      import routes from "./routes.ts";
+      export const configured = configureRules({
         "max-params": {rule:["error",{max:2}], guideline:"Use one named object."},
         "no-alert": "off",
+      }, {
+        plugins: [shop, routes], defaultSeverity: "error", review: ["shop/external", "routes/load"],
       });
-      const severity: "off" = rules["no-alert"];
-      const keys: keyof typeof guidelines = "max-params";
-      export default defineConfig({rules,jsPlugins:["./index.mjs"]});
+      void (configured.rules["no-alert"] satisfies "off");
+      void (configured.rules["shop/external"] satisfies "warn");
+      void (configured.rules["routes/path"] satisfies "error");
+      void ("max-params" satisfies keyof typeof configured.guidelines);
+      export default defineConfig({
+        rules: configured.rules,
+        jsPlugins: ["./shop.ts", "./routes.ts"],
+        overrides: [{files:["src/callback.ts"], rules:{"max-params":["warn",{max:2}]}}],
+      });
       export const bretelles = defineBretelles({
-        linters: [oxlint(guidelines)],
+        linters: [oxlint(configured, { denyWarnings:true, reviewWarnings:["max-params"] })],
       });
-      const [lint] = bretelles.linters;
-      const name: string = lint.name;
+      void (bretelles.linters[0].name satisfies string);
     `;
-    write("oxlint.config.ts", source);
-    write(file, "export function send(a:number,b:number,c:number){return a+b+c;}");
-    success(types());
-    const loaded = success(app.run(["node_modules/oxlint/bin/oxlint", "--print-config"]));
-    assert.deepEqual(JSON.parse(loaded).rules["max-params"], ["deny", { max: 2 }]);
-    assert.doesNotMatch(loaded, /Use one named object/);
-    assert.match(success(cli("rules", "oxlint/max-params")), /Use one named object/);
-    const data = checkJson(app, { files: [file], status: 1 });
-    assert.equal(data.issues[0]?.guideline, "Use one named object.");
-    const only = checkJson(app, { files: ["./oxlint.config.ts"] });
-    assert.equal(only.checked, 0);
-    assert.equal(only.linters[0].checked, 1);
-    const mixed = checkJson(app, { files: ["oxlint.config.ts", file], status: 1 });
-    assert.equal(mixed.checked, 1);
-    assert.ok(mixed.linters[0].checked >= 2);
-    assert.equal(mixed.issues[0]?.guideline, "Use one named object.");
-    write("oxlint.config.ts", source.replace("max:2", 'max:"two"'));
-    const invalid = types();
-    assert.notEqual(invalid.status, 0);
-    assert.match(invalid.stdout, /max|string|number/);
-  });
+      write("oxlint.config.ts", source);
+      write(file, "export function send(a:number,b:number,c:number){return a+b+c;}");
+      success(types());
+      // Shared presets must emit declarations using the package's public types.
+      success(
+        app.run([
+          "node_modules/typescript/bin/tsc",
+          "--ignoreConfig",
+          "--declaration",
+          "--emitDeclarationOnly",
+          "--allowImportingTsExtensions",
+          "--module",
+          "NodeNext",
+          "--target",
+          "ES2024",
+          "--strict",
+          "--skipLibCheck",
+          "--outDir",
+          "declarations",
+          "oxlint.config.ts",
+        ]),
+      );
+      const loaded = success(app.run(["node_modules/oxlint/bin/oxlint", "--print-config"]));
+      assert.deepEqual(JSON.parse(loaded).rules["max-params"], ["deny", { max: 2 }]);
+      assert.doesNotMatch(loaded, /Use one named object/);
+      assert.match(success(cli("rules", "oxlint/max-params")), /Use one named object/);
+      const data = checkJson(app, { files: [file], status: 1 });
+      assert.equal(data.issues[0]?.guideline, "Use one named object.");
+      assert.deepEqual(data.reviews, []);
+      const path = checkJson(app, { files: ["src/other.ts"], status: 1 });
+      assert.equal(path.issues[0]?.rule, "routes/path");
+      assert.equal(path.issues[0]?.guideline, "Use a named path.");
+      write(
+        "src/callback.ts",
+        "export function send(a:number,b:number,c:number){return [a,b,c].map((x,i)=>x+i);}",
+      );
+      const overridden = checkJson(app, { files: ["src/callback.ts"] });
+      assert.deepEqual(overridden.issues, []);
+      assert.deepEqual(overridden.reviews.map(({ rule }) => rule).toSorted(), [
+        "max-params",
+        "routes/load",
+        "shop/external",
+      ]);
+      const only = checkJson(app, { files: ["./oxlint.config.ts"] });
+      assert.equal(only.checked, 0);
+      assert.equal(only.linters[0].checked, 1);
+      const mixed = checkJson(app, { files: ["oxlint.config.ts", file], status: 1 });
+      assert.equal(mixed.checked, 1);
+      assert.ok(mixed.linters[0].checked >= 2);
+      assert.equal(mixed.issues[0]?.guideline, "Use one named object.");
+
+      for (const typo of [
+        source.replace('reviewWarnings:["max-params"]', 'reviewWarnings:["shop/externa"]'),
+        source.replace('review: ["shop/external"', 'review: ["shop/externa"'),
+      ]) {
+        write("oxlint.config.ts", typo);
+        const invalid = types();
+        assert.notEqual(invalid.status, 0);
+        assert.match(invalid.stdout, /"shop\/externa"/);
+      }
+
+      write("oxlint.config.ts", source.replace("max:2", 'max:"two"'));
+      const invalid = types();
+      assert.notEqual(invalid.status, 0);
+      assert.match(invalid.stdout, /max|string|number/);
+      unlinkSync(join(cwd, "shop.ts"));
+      unlinkSync(join(cwd, "routes.ts"));
+    },
+  );
 
   await t.test("checks category defaults and explicit deactivation without generated types", () => {
     const category = `import {defineConfig} from "oxlint";
@@ -330,6 +413,10 @@ await test("Oxlint integration", async (t) => {
     assert.equal(inactive.configWarnings.length, 2);
     assert.deepEqual(inactive.issues, []);
   });
+  await t.test("checks calls and lexical bindings with the native parser", () => {
+    checkCalls(app, "oxlint");
+  });
+
   await t.test("loads an import-only plugin in native Oxlint without a compiler", () => {
     write(
       "oxlint.config.ts",
@@ -379,7 +466,7 @@ await test("Oxlint integration", async (t) => {
       import {definePlugin, defineRule, onImport, crossesBoundary} from "bretelles/plugin";
       const boundary = defineRule({
         name: "boundary", guideline: "Use the shared package.",
-        create: onImport(({from,to,phase}) =>
+        rule: onImport(({from,to,phase}) =>
           crossesBoundary({from,to},["src/client/**","src/server/**"]) ? "Disallowed " + phase + " edge." : undefined,
         ),
       });
@@ -461,7 +548,7 @@ await test("Oxlint integration", async (t) => {
           rules: defineRules({
             private: {
               guideline: "Use the catalog API.",
-              create: publicEntries({groupBy:"features/*",entries:"**/*.api.ts"}),
+              rule: publicEntries({groupBy:"features/*",entries:"**/*.api.ts"}),
             },
           }),
         });
@@ -501,15 +588,17 @@ await test("Oxlint integration", async (t) => {
     },
   );
 
-  await t.test("native Oxlint options, hooks, suggestions and fixes survive registration", () => {
+  await t.test("one plugin runs a helper and preserves Oxlint options, hooks and fixes", () => {
     const literalFile = "src/literal.ts";
-    write(literalFile, 'export const value = "old";\n');
+    write("src/old.ts", "export const value = 1;");
+    write("src/catalog.ts", "export const value = 2;");
+    write(literalFile, 'export { value } from "./old.ts";\n');
     write(
       "literal-plugin.ts",
       `
-      import { defineRule, type Plugin } from "@oxlint/plugins";
-      import { definePlugin, defineRules } from "bretelles/plugin";
-      const rename = defineRule({
+      import { defineRule as defineOxlintRule, type Plugin } from "@oxlint/plugins";
+      import { definePlugin, defineRules, onImport } from "bretelles/plugin";
+      const rename = defineOxlintRule({
         meta: {
           type: "suggestion",
           schema: [{ type: "string" }],
@@ -524,7 +613,7 @@ await test("Oxlint integration", async (t) => {
             before() { active = true; },
             after() { active = false; },
             Literal(node) {
-              if (!active || node.value !== "old") return;
+              if (!active || node.value !== "./old.ts") return;
               const name = String(context.options[0]);
               context.report({
                 node, messageId: "rename", data: { name },
@@ -538,7 +627,11 @@ await test("Oxlint integration", async (t) => {
       const plugin = definePlugin({
         name: "shop",
         rules: defineRules({
-          rename: { guideline: "Use the catalog name.", native: rename },
+          legacy: {
+            guideline: "Use the public entry.",
+            rule: onImport(({ to }) => to === "src/old.ts" ? "Legacy import." : undefined),
+          },
+          rename: { guideline: "Use the catalog name.", rule: rename },
         }),
       });
       const checked: Plugin = plugin;
@@ -551,7 +644,7 @@ await test("Oxlint integration", async (t) => {
       export default {
         categories: { correctness: "off" },
         jsPlugins: ["./literal-plugin.ts"],
-        rules: { "shop/rename": ["error", "catalog"] },
+        rules: { "shop/legacy": "warn", "shop/rename": ["error", "./catalog.ts"] },
       };
     `,
     );
@@ -566,12 +659,21 @@ await test("Oxlint integration", async (t) => {
     success(types());
     const report = checkJson(app, { files: [literalFile], status: 1 });
     assert.deepEqual(
+      report.warnings.map(({ rule, message, guideline }) => [rule, message, guideline]),
+      [["shop/legacy", "Legacy import.", "Use the public entry."]],
+    );
+    assert.deepEqual(
       report.issues.map(({ rule, message, guideline }) => [rule, message, guideline]),
-      [["shop/rename", "Rename to catalog.", "Use the catalog name."]],
+      [["shop/rename", "Rename to ./catalog.ts.", "Use the catalog name."]],
     );
     success(app.run(["node_modules/oxlint/bin/oxlint", "--fix", literalFile]));
-    assert.equal(readFileSync(join(cwd, literalFile), "utf8"), 'export const value = "catalog";\n');
-    assert.deepEqual(checkJson(app, { files: [literalFile] }).issues, []);
+    assert.equal(
+      readFileSync(join(cwd, literalFile), "utf8"),
+      'export { value } from "./catalog.ts";\n',
+    );
+    const fixed = checkJson(app, { files: [literalFile] });
+    assert.deepEqual(fixed.issues, []);
+    assert.deepEqual(fixed.warnings, []);
   });
 
   await t.test("finds incoming violations from nested configs and respects native ignores", () => {

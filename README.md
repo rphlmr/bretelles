@@ -25,15 +25,15 @@ Bretelles requires Node.js 24.24+ and uses the linter installed in your project.
 
 ## Give a rule a guideline
 
-With Oxlint, write the instruction next to the setting in `oxlint.config.ts`.
+Use `configureRules` to put the instruction next to the Oxlint setting in `oxlint.config.ts`.
 
 ```ts
 // oxlint.config.ts
 import { defineConfig } from "oxlint";
 import { defineBretelles } from "bretelles";
-import { defineRules, oxlint } from "bretelles/oxlint";
+import { configureRules, oxlint } from "bretelles/oxlint";
 
-const { rules, guidelines } = defineRules({
+const configured = configureRules({
   "max-params": {
     rule: ["error", { max: 2 }],
     guideline: "Pass one object with named properties and update all callers.",
@@ -41,12 +41,13 @@ const { rules, guidelines } = defineRules({
   "no-debugger": "error",
 });
 
-export default defineConfig({ rules });
-export const bretelles = defineBretelles({ linters: [oxlint(guidelines)] });
+export default defineConfig({ rules: configured.rules });
+export const bretelles = defineBretelles({ linters: [oxlint(configured)] });
 ```
 
 Oxlint and your editor read the default export. Bretelles reads the named `bretelles` export
-from the same file.
+from the same file. Passing `configured` to `oxlint()` also gives you completion and type checking
+for [`reviewWarnings`](./LINTERS.md#keep-reviews-separate-from-violations).
 
 You can also [annotate existing rules](./LINTERS.md#annotate-an-existing-config) in any
 supported linter, including a project using JSON. Bretelles retains native findings even when they have no guideline.
@@ -76,8 +77,8 @@ JSON keeps the original diagnostic, the guideline and the source location togeth
 ## Check a convention specific to your project
 
 Suppose a view imports the database directly. Your team wants data to come from a route
-loader. If a built-in rule already detects the import, attach a guideline to it. Otherwise,
-write the rule in a native plugin.
+loader. Use `defineRules` to write the check and its guideline together. A plugin groups
+the rules under one name, such as `shop`.
 
 ```ts
 // lint/shop.ts
@@ -86,7 +87,7 @@ import { definePlugin, defineRules, noImports } from "bretelles/plugin";
 const rules = defineRules({
   "view-database": {
     guideline: "Load data in the route loader and pass the result to the view.",
-    create: noImports({ from: "src/views/**", to: "src/server/db.ts" }),
+    rule: noImports({ from: "src/views/**", to: "src/server/db.ts" }),
   },
 });
 
@@ -97,22 +98,32 @@ export default definePlugin({
 });
 ```
 
-Register the plugin in `oxlint.config.ts` and enable the rule. Keep the existing
-`export const bretelles = defineBretelles({ linters: [oxlint(guidelines)] })`.
+Register the plugin in `oxlint.config.ts`. To enable all of its rules by default, pass it
+to `configureRules`. Keep your existing native settings in the first argument and the
+named `bretelles` export from above.
 
 ```ts
+import shop from "./lint/shop.ts";
+
+const configured = configureRules({}, { plugins: [shop], defaultSeverity: "error" });
+
 export default defineConfig({
   jsPlugins: ["./lint/shop.ts"],
-  rules: { ...rules, "shop/view-database": "error" },
+  rules: configured.rules,
 });
 ```
 
-Bretelles finds the guideline through `jsPlugins`. With only plugin rules, use `oxlint()`.
+Bretelles finds the guideline through `jsPlugins`. You can also enable an individual rule
+with `configureRules({ "shop/view-database": "error" })` or
+[select rules for review](./LINTERS.md#keep-reviews-separate-from-violations) across plugins.
 The same plugin works with [`eslint()` and `bun()`](./LINTERS.md#register-a-plugin-once).
 `sources: {}` lets Bretelles follow imports across files. Checking `src/server/db.ts`
 also checks the views that import it. Each view keeps its native overrides. [See how Bretelles selects files](./PROJECT.md#check-a-path)
 and when it needs a full lint pass.
-For a rule with options, hooks or autofixes, [keep the complete native rule](./PLUGINS.md#use-a-native-rule).
+Use [callback and call order helpers](./PLUGINS.md#check-callbacks-and-call-order) for local
+checks such as keeping XState selectors read-only or using a Drizzle transaction handle.
+The same `rule` field accepts [a complete linter rule](./PLUGINS.md#use-a-native-rule)
+with its options, hooks or autofixes.
 
 ## Test your guidelines
 

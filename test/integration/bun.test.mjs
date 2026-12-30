@@ -1,4 +1,4 @@
-import { checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
+import { checkCalls, checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { renameSync } from "node:fs";
@@ -137,6 +137,10 @@ await test("Bun integration", { skip }, async (t) => {
       assert.equal(data.linters[0].checked, 1);
     }
   });
+  await t.test("checks calls and lexical bindings with the native parser", () => {
+    checkCalls(app, "bun");
+  });
+
   await t.test("loads the project plugin directly from bunfig.toml", () => {
     write(
       "bunfig.toml",

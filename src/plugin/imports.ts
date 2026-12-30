@@ -1,7 +1,7 @@
 import { importers, withRelatedFiles } from "./scope.public.ts";
 import { assertVisitor } from "../engine/config/sync.public.ts";
 import type { Dependency } from "../engine/model/contract.public.ts";
-import type { NativeContext, PluginRule, SyntaxNode } from "./contract.ts";
+import type { NativeContext, RuleFactory, SyntaxNode } from "./contract.ts";
 import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
 
@@ -43,14 +43,14 @@ function typeOnly(node: SyntaxNode) {
  * also visits importers of the selected modules under their own native configuration.
  * @example onImport(site => crossesBoundary(site, ["a/**", "b/**"]) ? "Private import." : undefined)
  */
-export function onImport(visit: (site: ImportSite) => string | undefined): PluginRule["create"] {
+export function onImport(visit: (site: ImportSite) => string | undefined): RuleFactory {
   assertVisitor(visit);
   function inspectSite(site: ImportSite) {
     const message = visit(site);
     return message === undefined ? undefined : diagnosticMessage(message);
   }
 
-  const create: PluginRule["create"] = (context, input) => {
+  const create: RuleFactory = (context, input) => {
     const from = input.file;
     function inspect({
       node,
@@ -58,7 +58,7 @@ export function onImport(visit: (site: ImportSite) => string | undefined): Plugi
       kind,
     }: {
       node: SyntaxNode;
-      source?: SyntaxNode | undefined;
+      source?: SyntaxNode | null | undefined;
       kind: Dependency["kind"];
     }) {
       if (!source) return;

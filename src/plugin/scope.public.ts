@@ -1,6 +1,6 @@
 import { ProjectPathSchema } from "../definitions/contract.public.ts";
 import { assertVisitor } from "../engine/config/sync.public.ts";
-import type { PluginRule, RelatedFiles } from "./contract.ts";
+import type { PluginRule, RelatedFiles, RuleFactory } from "./contract.ts";
 import type { PluginProject } from "./modules.public.ts";
 import { yielded } from "./yielded.ts";
 
@@ -13,13 +13,10 @@ export interface ScopedPlugin {
   readonly relatedFiles: (project: PluginProject) => ReadonlySet<string> | undefined;
 }
 
-const selectors = new WeakMap<PluginRule["create"], RelatedFiles>();
+const selectors = new WeakMap<RuleFactory, RelatedFiles>();
 
 // Keep the factory's exact visitor type. Wrapping a factory loses its guarantee by default.
-export function withRelatedFiles<T extends PluginRule["create"]>(
-  create: T,
-  files: RelatedFiles,
-): T {
+export function withRelatedFiles<T extends RuleFactory>(create: T, files: RelatedFiles): T {
   selectors.set(create, files);
   return create;
 }
@@ -30,22 +27,20 @@ export function validateRelatedFiles(files: RelatedFiles) {
   } else assertVisitor(files, { allowGenerator: true });
 }
 
-type Rule = Pick<PluginRule, "relatedFiles"> & Partial<Pick<PluginRule, "create">>;
-
 export function pluginScope(
-  rules: readonly Rule[],
+  rules: readonly PluginRule[],
   indexed: boolean,
 ): ScopedPlugin["relatedFiles"] {
   const plans = new Set<RelatedFiles>();
 
-  for (const rule of rules) {
-    const known = rule.create && selectors.get(rule.create);
+  for (const { rule, relatedFiles } of rules) {
+    const known = typeof rule === "function" && selectors.get(rule);
 
-    if (!indexed || (!known && !rule.relatedFiles)) return () => undefined;
+    if (!indexed || (!known && !relatedFiles)) return () => undefined;
 
     if (known) plans.add(known);
 
-    if (rule.relatedFiles) plans.add(rule.relatedFiles);
+    if (relatedFiles) plans.add(relatedFiles);
   }
 
   return (project) => {

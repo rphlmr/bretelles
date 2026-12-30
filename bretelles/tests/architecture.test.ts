@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { pluginRules, bretelles } from "../../oxlint.config.ts";
+import config, { bretelles } from "../../oxlint.config.ts";
 import { runLint } from "../../src/testing.ts";
 
 const [lint] = bretelles.linters;
+const pluginRules = Object.fromEntries(
+  Object.entries(config.rules).filter(([id]) => id.startsWith("bretelles/")),
+);
 const entry = "src/adapters/sample.ts";
 const unit = "src/adapters/sample.test.ts";
 const integration = "test/integration/sample.test.mjs";
@@ -24,7 +27,7 @@ function check(files: Record<string, string>, scope: string[] = []) {
     files: {
       ".oxlintrc.json": JSON.stringify({
         categories: { correctness: "off" },
-        jsPlugins: [join(import.meta.dirname, "../plugin/index.ts")],
+        jsPlugins: [join(import.meta.dirname, "../index.ts")],
         rules: pluginRules,
       }),
       ...files,

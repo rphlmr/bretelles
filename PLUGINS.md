@@ -1,25 +1,27 @@
 # Write a native linter plugin
 
-Start with a built-in lint rule and attach a guideline if it already detects the problem.
-When the project needs its own check, `bretelles/plugin` helps write a native plugin. The
-linter activates the rule, visits files, assigns severity and emits the diagnostic.
-The project keeps the decision and the guideline in one place.
+Use `defineRules` to give each check a short name. Put the check in `rule` and the
+instructions for fixing a violation in `guideline`. Use `definePlugin` once to group
+the rules under a shared name. The linter activates each rule and sets its severity.
+
+For a check your linter already provides, [add a guideline in the linter config](./LINTERS.md#annotate-an-existing-config).
 
 ```ts
 // lint/shop.ts
-import { crossesBoundary, definePlugin, defineRule, onImport } from "bretelles/plugin";
+import { crossesBoundary, definePlugin, defineRules, onImport } from "bretelles/plugin";
 
-const boundary = defineRule({
-  name: "boundary",
-  guideline: "Move shared types to contracts/ and call the public API.",
-  create: onImport((site) =>
-    crossesBoundary(site, ["ui/**", "storage/**"])
-      ? `${site.from} imports ${site.to}.`
-      : undefined,
-  ),
+const boundaries = defineRules({
+  boundary: {
+    guideline: "Move shared types to contracts/ and call the public API.",
+    rule: onImport((site) =>
+      crossesBoundary(site, ["ui/**", "storage/**"])
+        ? `${site.from} imports ${site.to}.`
+        : undefined,
+    ),
+  },
 });
 
-export default definePlugin({ name: "shop", rules: [boundary] });
+export default definePlugin({ name: "shop", rules: boundaries });
 ```
 
 ```ts
@@ -42,8 +44,7 @@ guidelines require no project scan. ESLint flat config accepts the same plugin u
 `plugins: { shop }`. Bun can load it from `[lint].plugins` in `bunfig.toml`.
 
 Return a message from `onImport` to flag the import. Return `undefined` to allow it.
-The helper points the linter at the exact specifier. For other AST checks, write a native
-`create(context)` that returns listeners and calls `context.report` directly.
+The helper points the linter at the exact specifier.
 
 `onImport` visits literal imports, type imports, re-exports, dynamic imports and unshadowed
 `require` calls. The default resolver uses Node's `createRequire` and skips external packages.
@@ -51,18 +52,120 @@ Use `resolve: ({ root, from, specifier, kind, phase }) => ...` for a custom reso
 For TypeScript paths or cross-file rules, add `sources: {}` to `definePlugin`.
 The same plugin factory works with ESLint, Oxlint and Bun.
 
-## Use a native rule
+## Check callbacks and call order
 
-When you need the linter's own types, hooks, options, suggestions or fixes, give
-`native` the complete rule. Bretelles passes the same object to the host. You can mix
-`native` entries and `create` helpers in one plugin. Each entry takes one or the other.
+These checks use the linter's syntax tree and scope information for the current file.
+They work without `sources` or a dependency on the libraries being checked.
 
 ```ts
 // lint/shop.ts
-import { defineRule } from "@oxlint/plugins";
+import {
+  definePlugin, defineRules, noCallsInCallback, noReceiverInCallback, requireCallOrder,
+} from "bretelles/plugin";
+
+const rules = defineRules({
+  "explicit-retry": {
+    guideline: "Let the workflow decide when to retry. Keep manual retries in event handlers.",
+    rule: noCallsInCallback({
+      of: { from: "react", names: ["useEffect", "useLayoutEffect"] },
+      methods: ["retry"],
+    }),
+  },
+  "read-only-selector": {
+    guideline: "Read the XState snapshot here. Send events from a handler.",
+    rule: noCallsInCallback({
+      of: { from: "@xstate/react", names: ["useSelector"] },
+      argumentIndex: 1,
+      methods: ["send"],
+    }),
+  },
+  "transaction-handle": {
+    guideline: "Pass the Drizzle transaction to every query and repository in this callback.",
+    rule: noReceiverInCallback({ method: "transaction" }),
+  },
+  "server-before-router": {
+    guideline: "Install the Hono server before React Router in Vite.",
+    rule: requireCallOrder({
+      property: "plugins",
+      before: { from: "react-router-hono-server/dev", name: "reactRouterHonoServer" },
+      after: { from: "@react-router/dev/vite", name: "reactRouter" },
+    }),
+  },
+});
+
+export default definePlugin({ name: "shop", rules });
+```
+
+Use native overrides to enable each check where its guideline applies, for example
+`shop/transaction-handle` in your Drizzle repositories and `shop/server-before-router`
+in `**/vite.config.ts`. Start with a [review warning](./LINTERS.md#keep-reviews-separate-from-violations)
+when the same method name has other meanings.
+
+- `noCallsInCallback` flags `useEffect(() => op.retry(), [])` and `useEffect(op.retry, [])`.
+  It follows direct calls to local functions and `const` functions. A function passed to an
+  event listener stays separate. Methods match by static name on any object. Use
+  `argumentIndex: 1` for the second argument. Both callback helpers default to index zero.
+- `noReceiverInCallback` flags `db.transaction(tx => db.insert(table))` and allows
+  `db.transaction(tx => tx.insert(table))`. It checks references to the original binding in
+  an inline callback, including nested closures. It also recognizes one static property
+  such as `ctx.db` and follows `this.db` through arrows.
+  It does not infer database types or follow aliases of the receiver.
+- `requireCallOrder` compares direct calls in the same literal array when both are present.
+  Omit `from` for a local function such as `{ name: "serveEmbedBuild" }`. Spreads and
+  dynamically assembled arrays are opaque.
+
+Use the module specifier and original export name for imports. Local aliases and namespace
+members work. You can [share these checks as a preset](#share-an-architecture-preset).
+
+## Check parameter limits
+
+Use `maxParameters` when some signatures need a caller's contract checked before a refactor.
+It returns two rules with one shared limit. The project decides which signatures may be external.
+
+```ts
+// lint/app.ts
+import { definePlugin, defineRules, maxParameters } from "bretelles/plugin";
+
+const parameters = maxParameters({
+  max: 2,
+  isExternal: ({ callback, decorated }) => callback || decorated,
+});
+
+export default definePlugin({
+  name: "app",
+  sources: {},
+  rules: defineRules({
+    "named-parameters": {
+      guideline: "Pass one object with named properties and update callers.",
+      rule: parameters.internal,
+    },
+    "external-signature": {
+      guideline: "Check whether the caller requires this positional signature.",
+      rule: parameters.external,
+    },
+  }),
+});
+```
+
+With this policy, `function save(a, b, c) {}` is internal and an inline callback passed to
+`items.map((value, index, list) => ...)` is external. Both exceed the limit. TypeScript's
+`this` parameter is excluded. Enable each rule independently in the native config and
+[mark external signatures for review](./LINTERS.md#keep-reviews-separate-from-violations).
+
+For broader hints, pass `mayHaveExternalSignature` from `bretelles/signatures` as `isExternal`.
+It also recognizes patterns such as `typeof handler`, indexed type annotations and stream hooks.
+
+## Use a native rule
+
+For an autofix, put the entire linter rule in `rule`. This preserves the metadata that
+allows the linter to apply the fix. You can use helpers and complete rules in the same plugin.
+
+```ts
+// lint/shop.ts
+import { defineRule as defineOxlintRule } from "@oxlint/plugins";
 import { definePlugin, defineRules } from "bretelles/plugin";
 
-const rename = defineRule({
+const rename = defineOxlintRule({
   meta: { type: "suggestion", fixable: "code", schema: [] },
   create({ report }) {
     return {
@@ -82,7 +185,7 @@ const rename = defineRule({
 export default definePlugin({
   name: "shop",
   rules: defineRules({
-    rename: { guideline: "Use the catalog name.", native: rename },
+    rename: { guideline: "Use the catalog name.", rule: rename },
   }),
 });
 ```
@@ -105,14 +208,13 @@ export const bretelles = defineBretelles({ linters: [oxlint()] });
 ```
 
 Run `oxlint --fix src` to apply the fix. The host calls `create` or `createOnce` itself.
-Where supported, its lifecycle callbacks, schema, defaults, suggestions and metadata
-stay intact. The optional Bretelles project loader is available through the `create`
-helpers. Native rules use the host context.
+The linter receives the original rule object, including its schema, defaults and
+suggestions. Bretelles helpers can also use the plugin's project index.
 
 ## Share a project index
 
 ```ts
-// In lint/shop.ts, keep the boundary rule and replace the plugin export.
+// In the first example, keep boundaries and replace the plugin export.
 import { findReferenceIssues, onProject, referenceFiles } from "bretelles/plugin";
 
 const pages = {
@@ -122,16 +224,17 @@ const pages = {
   count: 1,
 };
 
-const routes = defineRule({
-  name: "routes",
-  guideline: "Register each page once in the application router.",
-  relatedFiles: (project) => referenceFiles(project, pages),
-  create: onProject(({ project }) => findReferenceIssues(project, pages)),
+const registrations = defineRules({
+  routes: {
+    guideline: "Register each page once in the application router.",
+    relatedFiles: (project) => referenceFiles(project, pages),
+    rule: onProject(({ project }) => findReferenceIssues(project, pages)),
+  },
 });
 
 export default definePlugin({
   name: "shop",
-  rules: [boundary, routes],
+  rules: [...boundaries, ...registrations],
   sources: {},
 });
 ```
@@ -199,8 +302,8 @@ automatically. Native ignores still apply to the reporting file.
 Built-in helpers such as `noImports`, `noCycles`,
 `referencedOnce` and `exportsUsedOnlyBy` already tell Bretelles which files could
 report. For custom visitors, wrappers and `onProject`, use `relatedFiles` on the rule
-to do the same **before** the linter starts. Only the linter executes `create` and the
-query. The returned paths never change `project.selected`.
+to do the same **before** the linter starts. Only the linter executes the visitors
+and queries. The returned paths never change `project.selected`.
 
 | Where could a finding appear outside the selection? | `relatedFiles` |
 | --- | --- |
@@ -232,11 +335,11 @@ export function modules(options: Parameters<typeof publicEntries>[0]) {
   return defineRules({
     "private-module-file": {
       guideline: "Use the module's public entry for values and types. Keep private helpers local.",
-      create: publicEntries(options),
+      rule: publicEntries(options),
     },
     "no-file-cycles": {
       guideline: "Move shared types or values into an independent module.",
-      create: noCycles({ includeTypes: true }),
+      rule: noCycles({ includeTypes: true }),
     },
   });
 }
@@ -264,9 +367,8 @@ cycles, keep a single owner for that rule.
 
 ## Check resolved dependencies
 
-`defineRules` takes short names. `definePlugin` adds the namespace. Each rule has a
-single `guideline` and either a `create` helper or a complete `native` rule. This example
-gives precedence to the more specific correction when both checks match the same import.
+When both checks match the same import, `firstMatchingImport` gives precedence
+to the more specific correction listed first.
 
 ```ts
 // lint/shop.ts
@@ -275,11 +377,11 @@ import { definePlugin, defineRules, firstMatchingImport, noImports } from "brete
 const boundaries = defineRules({
   "view-database": {
     guideline: "Load data in the route loader and pass the result to the view.",
-    create: noImports({ from: "src/views/**", to: "src/server/db.ts" }),
+    rule: noImports({ from: "src/views/**", to: "src/server/db.ts" }),
   },
   "view-server": {
     guideline: "Move shared view contracts to src/contracts/.",
-    create: noImports({ from: "src/views/**", to: "src/server/**" }),
+    rule: noImports({ from: "src/views/**", to: "src/server/**" }),
   },
 });
 
@@ -305,6 +407,10 @@ are also native listener factories. All work with `firstMatchingImport`.
 
 | Need | Use |
 | --- | --- |
+| Restrict methods called by a callback | [`noCallsInCallback`](#check-callbacks-and-call-order) |
+| Flag reuse of the outer handle inside a transaction | [`noReceiverInCallback`](#check-callbacks-and-call-order) |
+| Order plugin calls in a configuration array | [`requireCallOrder`](#check-callbacks-and-call-order) |
+| Separate long local signatures from possible caller contracts | [`maxParameters`](#check-parameter-limits) |
 | Inspect a path or a signature | `onFile(check)` or `onEach("signatures", check)` |
 | Check host globals or forwarded exports | `noGlobals` or `noForwarding` |
 | Read an import or re-export, including mixed type and value imports | `getImports(project, query)` or `matchesImport(edge, query)` |
@@ -316,7 +422,7 @@ are also native listener factories. All work with `firstMatchingImport`.
 | Flag exports used exclusively by tests | `exportsUsedOnlyBy({ from: "src/**", by: "tests/**" })` |
 | Inspect the callers behind that finding | `findExclusiveConsumers(project, { from: "src/**", by: "tests/**" })` |
 | Build a lookup once per snapshot | `perProject(project => ...)` |
-| Inspect syntax specific to the linter | Native `create(context)` visitors |
+| Inspect syntax specific to the linter | [A complete linter rule](#use-a-native-rule) |
 
 `getConsumers` includes `importsOnly` callers by default. Set `includeImportsOnly: false`
 for production-only callers. `findExclusiveConsumers` requires positive evidence of use.

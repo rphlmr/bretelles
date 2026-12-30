@@ -5,7 +5,15 @@ import { isRecord } from "../engine/config/validation.public.ts";
 import { isSynchronous, assertVisitor } from "../engine/config/sync.public.ts";
 import { createRequire } from "node:module";
 import { isAbsolute, relative, sep } from "node:path";
-import type { NativeContext, PluginFile, PluginRule, RelatedFiles, Visitors } from "./contract.ts";
+import type {
+  HostRule,
+  NativeContext,
+  PluginFile,
+  PluginRule,
+  RuleFactory,
+  SyntaxNode,
+  Visitors,
+} from "./contract.ts";
 import {
   pluginMetadata,
   pluginScope,
@@ -15,26 +23,7 @@ import {
 import { resolveImport, type PluginProject, type ImportRequest } from "./modules.public.ts";
 import { readSnapshot } from "./snapshot.public.ts";
 
-// The host supplies the exact context, visitors, schema and fix types.
-// Bretelles never calls a native factory itself.
-type NativeFactory = (...args: never[]) => unknown;
-type HostRule = { readonly create: NativeFactory } | { readonly createOnce: NativeFactory };
-
-interface NativeEntry<Name extends string = string> {
-  readonly name: Name;
-  readonly guideline: string;
-  /** Set to [] for a native rule that reports only on the current file. */
-  readonly relatedFiles?: RelatedFiles;
-  /** A complete rule from the host linter. Passed through by identity, including its metadata. */
-  readonly native: HostRule;
-}
-
-type Entry<Name extends string = string> =
-  | (PluginRule<Name> & { readonly native?: never })
-  | (NativeEntry<Name> & { readonly create?: never });
-type Definition =
-  | (Omit<PluginRule, "name"> & { readonly native?: never })
-  | (Omit<NativeEntry, "name"> & { readonly create?: never });
+type Definition = Omit<PluginRule, "name">;
 
 function validNative(value: unknown) {
   if (typeof value !== "object" || value === null) return false;
@@ -45,29 +34,31 @@ function validNative(value: unknown) {
 }
 
 /** Give one helper or complete native rule a short name and a project guideline. */
-export function defineRule<const R extends Entry>(rule: R): R {
+export function defineRule<const R extends PluginRule>(entry: R): R {
   if (
-    typeof rule?.name !== "string" ||
-    !/^[\w.-]+$/.test(rule.name) ||
-    typeof rule.guideline !== "string" ||
-    !rule.guideline.trim()
+    typeof entry?.name !== "string" ||
+    !/^[\w.-]+$/.test(entry.name) ||
+    typeof entry.guideline !== "string" ||
+    !entry.guideline.trim()
   ) {
     throw new TypeError("Provide a short rule name and a non-empty guideline.");
   }
 
-  if (rule.relatedFiles !== undefined) validateRelatedFiles(rule.relatedFiles);
-
-  if ("native" in rule) {
-    if ("create" in rule || !validNative(rule.native)) {
+  for (const key of Object.keys(entry)) {
+    if (!["name", "guideline", "rule", "relatedFiles"].includes(key))
       throw new TypeError(
-        "Pass a native rule with create or createOnce, without a separate create.",
+        `Unknown "${key}" in rule "${entry.name}". Use guideline and rule, with optional relatedFiles.`,
       );
-    }
-  } else if (!isSynchronous(rule.create)) {
-    throw new TypeError("Provide a synchronous native create function.");
   }
 
-  return Object.freeze<R>({ ...rule });
+  if (entry.relatedFiles !== undefined) validateRelatedFiles(entry.relatedFiles);
+
+  if (!isSynchronous(entry.rule) && !validNative(entry.rule))
+    throw new TypeError(
+      `Provide a synchronous helper or a native rule with create or createOnce for "${entry.name}".`,
+    );
+
+  return Object.freeze<R>({ ...entry });
 }
 
 type NamedEntries<T> = {
@@ -75,24 +66,19 @@ type NamedEntries<T> = {
 }[keyof T & string];
 
 /**
- * Key rules by short name. Use `create` for Bretelles helpers or `native` for a complete host rule.
- * @example defineRules({ "no-debug": { guideline: "Use the logger.", create: noImports({ from: "src/**", to: { specifier: "debug" } }) } })
+ * Key rules by short name. Each rule accepts a Bretelles helper or a complete host rule.
+ * @example defineRules({ "no-debug": { guideline: "Use the logger.", rule: noImports({ from: "src/**", to: { specifier: "debug" } }) } })
  */
 export function defineRules<const T extends Readonly<Record<string, Definition>>>(
   rules: T,
 ): readonly NamedEntries<T>[];
-export function defineRules(rules: Readonly<Record<string, Definition>>): readonly Entry[] {
-  if (!isRecord(rules)) throw new TypeError("Expected native rules keyed by short name.");
+export function defineRules(rules: Readonly<Record<string, Definition>>): readonly PluginRule[] {
+  if (!isRecord(rules)) throw new TypeError("Expected rules keyed by short name.");
 
   return Object.entries(rules).map(([name, entry]) => {
-    if (
-      !isRecord(entry) ||
-      Object.keys(entry).some(
-        (key) => !["create", "native", "guideline", "relatedFiles"].includes(key),
-      )
-    ) {
+    if (!isRecord(entry) || "name" in entry) {
       throw new TypeError(
-        `Provide only guideline and create or native, with optional relatedFiles, for rule "${name}".`,
+        `Provide only guideline and rule, with optional relatedFiles, for rule "${name}".`,
       );
     }
 
@@ -120,7 +106,7 @@ export type PluginOptions<
   /** Namespace in the linter configuration. */
   readonly name: Namespace;
   /** Project-defined rules. Severity and activation stay in the native config. */
-  readonly rules: readonly Entry<Name>[];
+  readonly rules: readonly PluginRule<Name>[];
   /** Optional resolver for import-only plugins. Return a root-relative path or undefined. */
   readonly resolve?: (request: ImportRequest & { root: string }) => string | undefined;
 };
@@ -187,24 +173,27 @@ function session(root: string, options: PluginOptions) {
 
 interface NativeRule {
   readonly meta: { type: "problem"; schema: [] };
-  create(context: NativeContext): Visitors;
+  create<Node extends SyntaxNode = SyntaxNode>(context: NativeContext<Node>): Visitors<Node>;
 }
 
-type Plugin<Namespace extends string, Rules extends Entry> = ScopedPlugin & {
+type RegisteredRule<R> = R extends RuleFactory ? NativeRule : R;
+
+/** Native plugin with a typed catalog of the guidelines keyed by full rule ID. */
+export interface Plugin<Namespace extends string, Rules extends PluginRule> extends ScopedPlugin {
   meta: { name: Namespace };
-  rules: [Rules] extends [PluginRule]
+  rules: [Rules["rule"]] extends [RuleFactory]
     ? Record<Rules["name"], NativeRule>
-    : { [R in Rules as R["name"]]: R extends NativeEntry ? R["native"] : NativeRule };
+    : { [R in Rules as R["name"]]: RegisteredRule<R["rule"]> };
   guidelines: Record<`${Namespace}/${Rules["name"]}`, { guideline: string }>;
   reset(): void;
-};
+}
 
 /**
  * Register helpers and native rules in the same plugin. A native rule keeps all host capabilities.
  * Each CLI invocation loads a fresh instance. In persistent hosts call reset between runs.
  * Loading the plugin alone reads no project files.
  */
-export function definePlugin<const Namespace extends string, const R extends Entry>(
+export function definePlugin<const Namespace extends string, const R extends PluginRule>(
   options: PluginOptions<Namespace> & { readonly rules: readonly R[] },
 ): Plugin<Namespace, R>;
 export function definePlugin({ name, rules, ...options }: PluginOptions) {
@@ -227,20 +216,20 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
   const guidelines: Record<string, { guideline: string }> = Object.create(null);
 
   for (const entry of rules) {
-    const rule = defineRule(entry);
+    const { name: id, guideline, rule } = defineRule(entry);
 
-    if (native[rule.name]) throw new TypeError(`Duplicate plugin rule "${rule.name}".`);
+    if (native[id]) throw new TypeError(`Duplicate plugin rule "${id}".`);
 
-    guidelines[`${name}/${rule.name}`] = { guideline: rule.guideline };
+    guidelines[`${name}/${id}`] = { guideline };
 
-    if ("native" in rule) {
-      native[rule.name] = rule.native;
+    if (typeof rule !== "function") {
+      native[id] = rule;
       continue;
     }
 
-    native[rule.name] = {
+    native[id] = {
       meta: { type: "problem", schema: [] },
-      create(context: NativeContext) {
+      create<Node extends SyntaxNode>(context: NativeContext<Node>): Visitors<Node> {
         let lookup = sessions.get(context.cwd);
 
         if (!lookup) {
@@ -250,7 +239,7 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
 
         const file = lookup(context);
 
-        return file ? rule.create(context, file) : {};
+        return file ? rule(context, file) : {};
       },
     };
   }

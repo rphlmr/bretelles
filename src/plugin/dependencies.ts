@@ -6,7 +6,7 @@ import { publicEntries as entries } from "../checks/public-entries.public.ts";
 import { assertVisitor, handleInvalidPromise } from "../engine/config/sync.public.ts";
 import { booleanResult } from "../engine/config/validation.public.ts";
 import { importSite, type ImportSite } from "../checks/site.public.ts";
-import type { PluginFile, PluginRule, ProjectIssue, SyntaxNode } from "./contract.ts";
+import type { HelperRule, PluginFile, ProjectIssue, RuleFactory, SyntaxNode } from "./contract.ts";
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
 import { hasInventory } from "./modules.public.ts";
 
@@ -54,12 +54,12 @@ function inspectImport(test: ImportPredicate, site: ImportSite): ProjectIssue | 
   };
 }
 
-const predicates = new WeakMap<PluginRule["create"], ImportPredicate>();
+const predicates = new WeakMap<RuleFactory, ImportPredicate>();
 
 function native<Args extends unknown[]>(build: (...args: Args) => ImportPredicate) {
-  return (...args: Args): PluginRule["create"] => {
+  return (...args: Args): RuleFactory => {
     const inspect = build(...args);
-    const create: PluginRule["create"] = (context, input) => ({
+    const create: RuleFactory = (context, input) => ({
       Program() {
         for (const site of sites(input)) {
           const report = inspectImport(inspect, site);
@@ -74,7 +74,7 @@ function native<Args extends unknown[]>(build: (...args: Args) => ImportPredicat
   };
 }
 
-/** Forbid a runtime dependency, including aliases and opaque access. Use as a native rule's create. */
+/** Forbid a runtime dependency, including aliases and opaque access. */
 export const noRuntimeImport = native(checks.noRuntimeImport);
 /** Forbid selected imports or return one message per indexed dependency, including external targets. */
 export const noImports = native(checks.noImports);
@@ -103,9 +103,9 @@ interface Selection {
  * Unrelated rules and groups are independent. Requires indexed import helpers such as noImports.
  */
 export function firstMatchingImport<const Name extends string>(
-  rules: readonly (PluginRule<Name> | readonly PluginRule<Name>[])[],
+  rules: readonly (HelperRule<Name> | readonly HelperRule<Name>[])[],
   { include }: { readonly include?: (site: ImportSite) => boolean } = {},
-): readonly PluginRule<Name>[] {
+): readonly HelperRule<Name>[] {
   if (include) assertVisitor(include);
 
   const selections = new WeakMap<SyntaxNode, Selection>();
@@ -131,14 +131,14 @@ export function firstMatchingImport<const Name extends string>(
     return reports;
   }
 
-  return rules.flat().map((rule, rank) => {
-    const inspect = predicates.get(rule.create);
+  return rules.flat().map((entry, rank) => {
+    const inspect = predicates.get(entry.rule);
 
-    if (!inspect) throw new TypeError(`Use an indexed import helper for "${rule.name}".`);
+    if (!inspect) throw new TypeError(`Use an indexed import helper for "${entry.name}".`);
 
     return {
-      ...rule,
-      create: withRelatedFiles((context, input) => {
+      ...entry,
+      rule: withRelatedFiles((context, input) => {
         return {
           Program(node) {
             let selection = selections.get(node);

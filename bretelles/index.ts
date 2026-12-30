@@ -1,6 +1,6 @@
-import { definePlugin } from "../../src/plugin.ts";
-import { adapterRules } from "../rules/adapters.ts";
-import { sourceRules, testFiles } from "../rules/source.ts";
+import { definePlugin } from "../src/plugin.ts";
+import { adapterRules } from "./adapters.ts";
+import { sourceRules, testFiles } from "./source.ts";
 import { layoutRules } from "./layout.ts";
 
 export default definePlugin({

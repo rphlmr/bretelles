@@ -28,11 +28,11 @@ export const pluginOptions = z.strictObject({
 });
 
 /** Common execution flags. Native configurations still determine enabled rules and severity. */
-export interface PluginFlags {
+export interface PluginFlags<Name extends string = string> {
   /** Ask the linter to fail on warnings. Defaults to false. Configuration hints from Bretelles remain non-blocking. */
   readonly denyWarnings?: boolean;
   /** Treat warnings from these guided rule IDs as reviews. Native errors and failed exits always block. */
-  readonly reviewWarnings?: readonly string[];
+  readonly reviewWarnings?: readonly Name[];
 }
 
 /** Native warning limits are all-or-nothing. With review exceptions, check the decoded warnings. */

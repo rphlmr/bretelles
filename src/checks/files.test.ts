@@ -8,7 +8,7 @@ import { createFixture } from "../testing.ts";
 const rules = defineRules({
   pages: {
     guideline: "Add metadata and a post.",
-    create: requireFiles({ in: "topics/*", files: ["meta.yml", "{post.md,article.mdx}"] }),
+    rule: requireFiles({ in: "topics/*", files: ["meta.yml", "{post.md,article.mdx}"] }),
   },
 });
 const files = {

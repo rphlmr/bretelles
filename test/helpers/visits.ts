@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readProject, type Finding, type Project, type ScanOptions } from "../../src/index.ts";
-import { definePlugin, type PluginRule, type SyntaxNode } from "../../src/plugin.ts";
+import { definePlugin, type HelperRule, type SyntaxNode } from "../../src/plugin.ts";
 import { projectAdvice } from "../../src/plugin/diagnostics.public.ts";
 
 // Only simulate Program callbacks for indexed checks. Native parser, activation,
 // severity and location behavior are covered by the real linter fixtures.
-export function visitPrograms(project: Project, rules: readonly PluginRule[]) {
+export function visitPrograms(project: Project, rules: readonly HelperRule[]) {
   const plugin = definePlugin({ name: "app", rules, project: () => project });
   const findings: Finding[] = [];
 
@@ -41,6 +41,6 @@ export function visitPrograms(project: Project, rules: readonly PluginRule[]) {
   return findings;
 }
 
-export function visitFixture(rules: readonly PluginRule[], options: ScanOptions) {
+export function visitFixture(rules: readonly HelperRule[], options: ScanOptions) {
   return visitPrograms(readProject(options), rules);
 }

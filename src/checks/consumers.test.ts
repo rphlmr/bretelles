@@ -11,7 +11,7 @@ const usage = { from: "src/**", by, except: ["src/public.ts"] };
 const rules = defineRules({
   "test-only": {
     guideline: "Keep fixtures alongside tests.",
-    create: exportsUsedOnlyBy(usage),
+    rule: exportsUsedOnlyBy(usage),
   },
 });
 
@@ -85,7 +85,7 @@ await test("A config consumer protects an active declaration while test-only imp
   const custom = defineRules({
     check: {
       guideline: "Wire the declaration.",
-      create: onProject(function* ({ project }) {
+      rule: onProject(function* ({ project }) {
         for (const item of findExclusiveConsumers(project, usage))
           yield { at: item, message: item.name, guideline: item.consumers[0].file };
       }),

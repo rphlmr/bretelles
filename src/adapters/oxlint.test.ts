@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { defineBretelles } from "../index.ts";
-import { defineRules, oxlint, type OxlintRuleName } from "./oxlint.ts";
+import { configureRules, oxlint, type OxlintRuleName } from "./oxlint.ts";
 import { nativeFixture } from "../../test/helpers/native.ts";
 import { createFixture } from "../testing.ts";
 
@@ -23,7 +23,8 @@ await test("inline guidelines split from native settings without mutating config
     "no-console": "off",
     "shop/layer": { rule: "warn", guideline: "Import from the public entry." },
   } as const;
-  const { rules, guidelines } = defineRules(input);
+  const configured = configureRules(input);
+  const { rules, guidelines } = configured;
 
   assert.equal(rules["max-params"], limits);
   assert.equal(input["max-params"].rule, limits);
@@ -32,6 +33,7 @@ await test("inline guidelines split from native settings without mutating config
     "max-params": { guideline: "Use named parameters." },
     "shop/layer": { guideline: "Import from the public entry." },
   });
+  assert.deepEqual(oxlint(configured).guidance, oxlint(guidelines).guidance);
 
   for (const invalid of [
     { rule: "warn" },
@@ -40,13 +42,62 @@ await test("inline guidelines split from native settings without mutating config
     { rule: "error", guideline: "Help.", message: "Extra" },
   ]) {
     assert.throws(
-      () => Reflect.apply(defineRules, undefined, [{ "max-params": invalid }]),
+      () => Reflect.apply(configureRules, undefined, [{ "max-params": invalid }]),
       /rule and guideline/,
     );
   }
 });
 
+await test("plugin defaults cover each namespace, allow overrides and reject unknown or duplicate IDs", () => {
+  const shop = {
+    guidelines: {
+      "shop/internal": { guideline: "Use a named object." },
+      "shop/external": { guideline: "Check the caller." },
+    },
+  };
+  const routes = {
+    guidelines: {
+      "routes/load": { guideline: "Check the loader." },
+      "routes/path": { guideline: "Use a named path." },
+    },
+  };
+  const configured = configureRules(
+    { "routes/path": "off" },
+    { plugins: [shop, routes], defaultSeverity: "error", review: ["shop/external", "routes/load"] },
+  );
+  assert.deepEqual(configured.rules, {
+    "shop/internal": "error",
+    "shop/external": "warn",
+    "routes/load": "warn",
+    "routes/path": "off",
+  });
+  assert.deepEqual(configured.reviewWarnings, ["shop/external", "routes/load"]);
+  assert.deepEqual(configured.guidelines, {});
+  assert.throws(() => oxlint({ ...configured, reviewWarnings: [" "] }), /review|character/i);
+  assert.throws(
+    () => configureRules({}, { plugins: [shop, shop], defaultSeverity: "warn" }),
+    /Duplicate plugin rule "shop\/internal"/,
+  );
+  assert.throws(
+    () =>
+      Reflect.apply(configureRules, undefined, [
+        {},
+        { plugins: [shop], defaultSeverity: "error", review: ["routes/load"] },
+      ]),
+    /Unknown plugin rule "routes\/load"/,
+  );
+});
+
 await test("Oxlint guidance accepts stale names but rejects malformed entries, duplicate rules and severity changes", () => {
+  const direct = oxlint({
+    rules: { guideline: "A" },
+    guidelines: { guideline: "B" },
+    reviewWarnings: { guideline: "C" },
+  });
+  assert.deepEqual(
+    direct.guidance?.map(({ name }) => name),
+    ["rules", "guidelines", "reviewWarnings"],
+  );
   const name: OxlintRuleName<typeof native> = "no-eval";
   const rule = { name, guideline: "Use a parser." };
   assert.throws(() => oxlint({ "no-debugger": { guideline: " " } }), /guideline/);
@@ -160,7 +211,7 @@ await test("Oxlint a failed lookup for unresolved guidance warns once per name w
 function registration(name: string, files: string[]) {
   return `import {definePlugin, defineRule} from "${new URL("../plugin.ts", import.meta.url).href}";
   export default definePlugin({name:"${name}", sources:{}, rules:[
-    defineRule({name:"rule", guideline:"Check this.", relatedFiles:${JSON.stringify(files)}, create:() => ({})}),
+    defineRule({name:"rule", guideline:"Check this.", relatedFiles:${JSON.stringify(files)}, rule:() => ({})}),
   ]});`;
 }
 

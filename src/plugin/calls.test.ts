@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { oxlint } from "../adapters/oxlint.ts";
+import { runLint } from "../testing.ts";
+import {
+  definePlugin,
+  defineRules,
+  noCallsInCallback,
+  noReceiverInCallback,
+  requireCallOrder,
+} from "../plugin.ts";
+
+const sdk = new URL("../plugin.ts", import.meta.url).href;
+const plugin = `
+  import { definePlugin, defineRules, noCallsInCallback, noReceiverInCallback, requireCallOrder } from "${sdk}";
+  export default definePlugin({
+    name: "app",
+    rules: defineRules({
+      retry: {
+        guideline: "Let the workflow decide when to retry.",
+        rule: noCallsInCallback({
+          of: { from: "react", names: ["useEffect", "useLayoutEffect"] },
+          methods: ["retry"],
+        }),
+      },
+      selector: {
+        guideline: "Read the snapshot in the selector.",
+        rule: noCallsInCallback({
+          of: { from: "@xstate/react", names: ["useSelector"] },
+          argumentIndex: 1,
+          methods: ["send"],
+        }),
+      },
+      plugins: {
+        guideline: "Serve the embed assets before the worker handles requests.",
+        rule: requireCallOrder({
+          property: "plugins",
+          before: { name: "serveEmbedBuild" },
+          after: { from: "@cloudflare/vite-plugin", name: "cloudflare" },
+        }),
+      },
+      transaction: {
+        guideline: "Use the transaction passed to the callback.",
+        rule: noReceiverInCallback({ method: "transaction" }),
+      },
+    }),
+  });
+`;
+
+function lint(source: string) {
+  const result = runLint(oxlint({}, { reviewWarnings: ["app/retry", "app/transaction"] }), {
+    dependencies: ["oxlint"],
+    files: {
+      "plugin.ts": plugin,
+      ".oxlintrc.json": JSON.stringify({
+        categories: { correctness: "off" },
+        jsPlugins: ["./plugin.ts"],
+        rules: {
+          "app/retry": "warn",
+          "app/selector": "error",
+          "app/plugins": "error",
+          "app/transaction": "warn",
+        },
+      }),
+      "subject.tsx": source,
+    },
+    scope: ["subject.tsx"],
+  });
+  assert.equal(result.checked, 1);
+
+  return result.findings.toSorted((a, b) => a.at.line - b.at.line);
+}
+
+await test("effects reach direct calls and local helpers once, without following event handlers", () => {
+  const findings = lint(`import { useEffect as sync } from "react";
+import * as React from "react";
+import { useEffect as other } from "other";
+export function Dialog(op, subscribe) {
+  sync(() => { if (op.ready) op.retry(); }, [op]);
+  React.useLayoutEffect(again, [op]);
+  function again() { replay(); replay(); }
+  const replay = () => { op["retry"](); again(); };
+  sync(op.retry, [op]);
+  sync(() => subscribe(() => op.retry()), [op]);
+  sync(() => { const again = () => op.read(); again(); }, [op]);
+  other(() => op.retry());
+  return <button onClick={() => op.retry()}>Retry</button>;
+}
+export function shadow(sync, op) { sync(() => op.retry()); }`);
+  assert.deepEqual(
+    findings.map((item) => item.at.line),
+    [5, 8, 9],
+  );
+  assert.ok(findings.every((item) => item.rule === "app/retry" && item.review));
+  assert.match(findings[0]?.message ?? "", /useEffect.*retry/);
+});
+
+await test("only the chosen callback argument is checked, including aliased imports and typed calls", () => {
+  const findings = lint(`import { useSelector as select } from "@xstate/react";
+import React from "react";
+select(() => actor.send(1), () => state.matches("done"), () => actor.send(2));
+select(actor, () => actor?.send?.({ type: "RESET" }));
+React.useEffect((() => { (op as Operation).retry!(); }) satisfies Effect, []);
+select(actor, (run) => run());
+select(actor, () => { const send = () => actor.send(3); return send; });
+select(actor, () => actor[method]());
+import { default as Hooks, type useEffect } from "react";
+Hooks["useEffect"](() => op.retry());
+useEffect(() => op.retry());
+React[hook](() => op.retry());`);
+  assert.deepEqual(
+    findings.map((item) => [item.rule, item.at.line]),
+    [
+      ["app/selector", 4],
+      ["app/retry", 5],
+      ["app/retry", 10],
+    ],
+  );
+});
+
+await test("plugin order is local to one literal array and tolerates optional plugins", () => {
+  const findings = lint(`import { cloudflare as worker } from "@cloudflare/vite-plugin";
+function serveEmbedBuild() {}
+const good = { plugins: [serveEmbedBuild(), other(), worker()] };
+const bad = { plugins: [worker(), ...extras, serveEmbedBuild()] as const };
+const absent = { plugins: [worker()] };
+const otherConfig = { plugins: [serveEmbedBuild()] };
+const unrelated = { hooks: [worker(), serveEmbedBuild()] };
+function local(worker) { return { plugins: [worker(), serveEmbedBuild()] }; }
+function another(serveEmbedBuild) { return { plugins: [worker(), serveEmbedBuild()] }; }`);
+  assert.deepEqual(
+    findings.map((item) => [item.rule, item.at.line]),
+    [["app/plugins", 4]],
+  );
+  assert.match(findings[0]?.message ?? "", /cloudflare.*serveEmbedBuild/);
+});
+
+await test("a transaction uses its own binding, including savepoints and lexical this", () => {
+  const findings = lint(`import { db } from "./database";
+db.transaction(async (tx) => {
+  await db.insert(table);
+  await tx.update(table);
+  await tx.transaction(async (savepoint) => {
+    await tx.delete(table);
+    await savepoint.delete(table);
+  });
+  return build({ db: tx });
+});
+db.transaction(db => db.select());
+db.transaction(async (tx) => { const db = tx; return db.select(); });
+class Service {
+  save() {
+    this.db.transaction((tx) => this.db.insert(table));
+    this.db.transaction((tx) => new Repo(tx));
+    this.db.transaction(function (tx) { return this.db.insert(table); });
+    this.db.transaction((tx) => this.other.insert(table));
+    this.db.transaction((tx) => { this.db = tx; });
+  }
+}
+function save(fixture) {
+  fixture.database.transaction((tx) => fixture.repository(fixture.database).write());
+  fixture["database"].transaction((tx) => fixture.repository(tx).write());
+  fixture.database.transaction((fixture) => fixture.database.select());
+  fixture.database.transaction((tx) => (fixture as Fixture)["database"].select());
+  fixture.database.transaction((tx) => { fixture.database = tx; });
+  fixture.database.transaction((tx) => {
+    type Connection = typeof fixture.database;
+    return () => fixture.repository(tx);
+  });
+}
+db.transaction(tx => {
+  type Schema = typeof db.schema;
+  return tx as typeof db;
+});`);
+  assert.deepEqual(
+    findings.map((item) => item.at.line),
+    [3, 6, 15, 23, 26],
+  );
+  assert.ok(findings.every((item) => item.rule === "app/transaction" && item.review));
+});
+
+await test("call checks never expand a focused check to related files", () => {
+  const checks = definePlugin({
+    name: "app",
+    sources: {},
+    rules: defineRules({
+      effects: {
+        guideline: "Keep retries explicit.",
+        rule: noCallsInCallback({
+          of: { from: "react", names: ["useEffect"] },
+          methods: ["retry"],
+        }),
+      },
+      queries: {
+        guideline: "Use the transaction.",
+        rule: noReceiverInCallback({ method: "transaction" }),
+      },
+      order: {
+        guideline: "Install the server before the router.",
+        rule: requireCallOrder({
+          property: "plugins",
+          before: { name: "server" },
+          after: { name: "router" },
+        }),
+      },
+    }),
+  });
+  assert.deepEqual(
+    checks.relatedFiles({
+      selected: new Set(["a.ts"]),
+      modules: new Map(),
+      files: new Set(["a.ts", "b.ts"]),
+    }),
+    new Set(),
+  );
+});
+
+await test("invalid definitions fail before the linter starts", () => {
+  const of = { from: "react", names: ["useEffect"] };
+  assert.throws(() => noCallsInCallback({ of, methods: [] }), /methods/);
+  assert.throws(
+    () => noCallsInCallback({ of, methods: [" "], argumentIndex: -1 }),
+    /argumentIndex/,
+  );
+  assert.throws(() => noReceiverInCallback({ method: "" }), /method/);
+  const call = { name: "plugin" };
+  assert.throws(
+    () => requireCallOrder({ property: "plugins", before: call, after: call }),
+    /different/,
+  );
+});

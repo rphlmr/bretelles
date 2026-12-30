@@ -19,7 +19,7 @@ await test("A registry import covers one module, even with multiple matching edg
   const rules = defineRules({
     list: {
       guideline: "Import each widget at runtime from the registry.",
-      create: missingImports(
+      rule: missingImports(
         {
           from: registry,
           phase: "runtime",

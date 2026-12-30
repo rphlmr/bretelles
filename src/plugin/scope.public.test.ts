@@ -25,12 +25,12 @@ await test("an opaque rule or custom resolver keeps full discovery without runni
     name: "local",
     guideline: "Check the path.",
     relatedFiles: [],
-    create: unexpected,
+    rule: { create: unexpected },
   });
   const query = defineRule({
     name: "query",
     guideline: "Register the page.",
-    create: onProject(unexpected),
+    rule: onProject(unexpected),
   });
   const base = { name: "app", project: unexpected };
   const plugin = definePlugin({ ...base, rules: [local, query] });
@@ -39,7 +39,7 @@ await test("an opaque rule or custom resolver keeps full discovery without runni
     ...base,
     resolve: unexpected,
     rules: defineRules({
-      import: { guideline: "Check the caller.", create: onImport(unexpected) },
+      import: { guideline: "Check the caller.", rule: onImport(unexpected) },
     }),
   });
   assert.equal(custom.relatedFiles(empty), undefined);
@@ -53,7 +53,7 @@ await test("an opaque rule or custom resolver keeps full discovery without runni
 
 function plan(relatedFiles: RelatedFiles) {
   const rules = defineRules({
-    links: { guideline: "Check links.", create: unexpected, relatedFiles },
+    links: { guideline: "Check links.", rule: unexpected, relatedFiles },
   });
   return definePlugin({ name: "app", project: unexpected, rules }).relatedFiles(empty);
 }
@@ -95,11 +95,11 @@ await test("file requirements and missing imports include non-imported reporters
     rules: defineRules({
       files: {
         guideline: "Add metadata.",
-        create: requireFiles({ in: "pages/*", files: ["meta.ts"] }),
+        rule: requireFiles({ in: "pages/*", files: ["meta.ts"] }),
       },
       imports: {
         guideline: "Import pages.",
-        create: missingImports({ from: "app.ts", matching: { specifier: "page" } }, unexpected),
+        rule: missingImports({ from: "app.ts", matching: { specifier: "page" } }, unexpected),
       },
     }),
   });
@@ -113,7 +113,7 @@ await test("file requirements and missing imports include non-imported reporters
     rules: defineRules({
       cycles: {
         guideline: "Remove the cycle.",
-        create: noCycles({ groupBy: unexpected, includeTypes: true }),
+        rule: noCycles({ groupBy: unexpected, includeTypes: true }),
       },
     }),
   });

@@ -24,11 +24,11 @@ await test("Allowing local type aliases never permits explicit forwards or a ren
   const rules = defineRules({
     strict: {
       guideline: "Define the binding in the entry or import it directly.",
-      create: noForwarding({ from: "*.api.ts" }),
+      rule: noForwarding({ from: "*.api.ts" }),
     },
     values: {
       guideline: "Define the binding in the entry or import it directly.",
-      create: noForwarding({ from: "*.api.ts", allowTypeAliases: true, requireInline: true }),
+      rule: noForwarding({ from: "*.api.ts", allowTypeAliases: true, requireInline: true }),
     },
   });
   const findings = visitFixture(rules, { root: fixture.root });

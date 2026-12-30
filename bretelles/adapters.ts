@@ -1,4 +1,4 @@
-import { defineRules, noImports, onProject } from "../../src/plugin.ts";
+import { defineRules, noImports, onProject } from "../src/plugin.ts";
 
 const adapters = "src/adapters/";
 const shared = "src/linters/";
@@ -8,7 +8,7 @@ export const adapterRules = defineRules({
   "adapter-boundaries": {
     guideline:
       "Keep each adapter independent. Put shared decoding and process handling in src/linters. Load the project's linter only when its adapter runs.",
-    create: noImports(({ edge: { file, target, specifier, phase }, project }) => {
+    rule: noImports(({ edge: { file, target, specifier, phase }, project }) => {
       if (file.startsWith("bretelles/")) return;
 
       if (phase === "runtime" && native.test(specifier))
@@ -36,7 +36,7 @@ export const adapterRules = defineRules({
     guideline:
       "Test native arguments and report decoding beside the adapter. Run the packed CLI against the real tool in test/integration.",
     relatedFiles: [],
-    create: onProject(function* ({ project }) {
+    rule: onProject(function* ({ project }) {
       for (const file of project.selected) {
         const name = /^src\/adapters\/([^/]+)\.ts$/.exec(file)?.[1];
 

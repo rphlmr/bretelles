@@ -7,7 +7,7 @@ The terminal separates the native diagnostic from the project instruction, which
 JSON keeps the native `message`, the project `guideline` and the raw diagnostic in `original`.
 Rules without guidance pass through. The native CLI and editor output stay unchanged.
 
-For Oxlint alone, use `linters: [oxlint(guidelines)]`. During a migration, add
+For Oxlint alone, use `linters: [oxlint(configured)]` with the [configuration below](#oxlint). During a migration, add
 `eslint(remainingGuidelines)` for rules still handled by ESLint. Keep plugins in their
 linter's native configuration.
 
@@ -40,7 +40,7 @@ index just to list guidelines.
 ## Oxlint
 
 We recommend `oxlint.config.ts` for completion and shared configuration.
-`defineRules` from `bretelles/oxlint` splits each annotated entry into a native setting
+`configureRules` from `bretelles/oxlint` splits each annotated entry into a native setting
 and a guideline. A plain setting passes through unchanged. Options are typed by the
 project's installed Oxlint package.
 
@@ -48,9 +48,9 @@ project's installed Oxlint package.
 // oxlint.config.ts
 import { defineConfig } from "oxlint";
 import { defineBretelles } from "bretelles";
-import { defineRules, oxlint } from "bretelles/oxlint";
+import { configureRules, oxlint } from "bretelles/oxlint";
 
-const { rules, guidelines } = defineRules({
+const configured = configureRules({
   "max-params": {
     rule: ["error", { max: 2 }],
     guideline: "Pass one object with named properties and update all call sites.",
@@ -58,9 +58,9 @@ const { rules, guidelines } = defineRules({
   "no-alert": "off",
 });
 
-export default defineConfig({ rules });
+export default defineConfig({ rules: configured.rules });
 export const bretelles = defineBretelles({
-  linters: [oxlint(guidelines, { denyWarnings: true })],
+  linters: [oxlint(configured, { denyWarnings: true })],
 });
 ```
 
@@ -71,7 +71,7 @@ to discover plugins. `--root` changes the scan target and leaves this lookup in 
 calling directory.
 
 Oxlint reads the default export directly, including `extends`, `jsPlugins` and `overrides`.
-Keep relative plugin paths in the root config. You can spread `rules` into an override.
+Keep relative plugin paths in the root config. You can spread `configured.rules` into an override.
 Guidelines are keyed by rule ID across the project. Give an ID one instruction that
 applies wherever the native rule runs.
 
@@ -186,21 +186,47 @@ a second lint pass. Bretelles rejects a partial file list.
 
 ## Keep reviews separate from violations
 
-Some findings need human context. A third-party framework, for example, might require a
-callback with a particular signature. Give these cases their own rule ID in the plugin and
-set it to `warn` in the native config. Use a separate ID for the violations you can prove.
+Some findings need human context. A framework might require a callback with a particular
+signature. The [signature plugin](./PLUGINS.md#check-parameter-limits) has separate rules
+for internal functions and external signatures. Enable all its rules and request a review
+only for external signatures.
 
 ```ts
-import { oxlint } from "bretelles/oxlint";
+// oxlint.config.ts
+import { defineConfig } from "oxlint";
+import { defineBretelles } from "bretelles";
+import { configureRules, oxlint } from "bretelles/oxlint";
+import app from "./lint/app.ts";
 
-const linter = oxlint(
-  { "app/check-callback": { guideline: "Check the framework signature before changing callers." } },
-  { denyWarnings: true, reviewWarnings: ["app/check-callback"] },
-);
+const configured = configureRules({}, {
+  plugins: [app],
+  defaultSeverity: "error",
+  review: ["app/external-signature"],
+});
+
+export default defineConfig({
+  jsPlugins: ["./lint/app.ts"],
+  rules: configured.rules,
+});
+export const bretelles = defineBretelles({
+  linters: [oxlint(configured, { denyWarnings: true })],
+});
 ```
 
-`reviewWarnings` takes the same rule IDs as the guideline map. Only warnings with a listed ID
-move to `reviews`. A missing guideline is a configuration error. `bretelles check --details` and
+`plugins: [app, shop]` enables all current and future rules from both Bretelles plugins.
+Register each path in Oxlint's `jsPlugins` under the plugin's own namespace.
+`defaultSeverity` sets the default to `error` or `warn`. Each ID in `review` gets `warn`
+and its warnings go to review. TypeScript checks the IDs against the listed plugins.
+Explicit settings in the first argument take priority, so you can disable one rule with
+`{ "shop/view-database": "off" }`.
+
+To review additional warnings, pass `reviewWarnings` in the second argument of
+`oxlint(configured, flags)`. TypeScript checks those IDs against all of `configured.rules`,
+including native rules. For IDs supplied only by a preset or an override, pass a
+[guideline map](#annotate-an-existing-config) or use `oxlint({}, flags)` with a registered plugin.
+
+Oxlint determines severity for each file. Only warnings with a listed ID move to `reviews`.
+After plugin discovery, a missing guideline is a configuration error. `bretelles check --details` and
 `bretelles check --json` include all reviews. The ordinary terminal report shows their count.
 
 With `denyWarnings: true` and a review list, Bretelles checks the remaining warnings after the

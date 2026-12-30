@@ -27,7 +27,7 @@ await test("Host effects include aliases and static bindings and exclude local n
   const rules = defineRules({
     host: {
       guideline: "Inject host services through the calling adapter.",
-      create: noGlobals({
+      rule: noGlobals({
         from: (file, project) => project.files.has(file) && file.startsWith("core/"),
         except: "core/adapter.ts",
         names: ["fetch", "setTimeout", "navigator.sendBeacon"],

@@ -1,4 +1,4 @@
-import { checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
+import { checkCalls, checkImports, checkNested, checkProject } from "../helpers/plugin.mjs";
 import assert from "node:assert/strict";
 import { renameSync } from "node:fs";
 import { join } from "node:path";
@@ -139,6 +139,10 @@ await test("ESLint integration", async (t) => {
     );
     assert.match(warnings[0].message, /no-alert/);
   });
+  await t.test("checks calls and lexical bindings with the native parser", () => {
+    checkCalls(app, "eslint");
+  });
+
   await t.test("loads the project plugin in native ESLint flat config", () => {
     write(
       "eslint.config.mjs",
@@ -151,8 +155,11 @@ await test("ESLint integration", async (t) => {
     checkImports(app, { adapter: "eslint", alias: "store" });
     write(
       "eslint.config.ts",
-      `import { defineConfig } from "eslint/config";
+      `import type { ESLint, Rule } from "eslint";
+      import { defineConfig } from "eslint/config";
       import shop from "./shop.mjs";
+      shop satisfies ESLint.Plugin;
+      shop.rules.boundary satisfies Rule.RuleModule;
       export default defineConfig([{plugins:{shop},rules:{"shop/boundary":"error"}}]);`,
     );
     success(types());

@@ -33,7 +33,7 @@ await test("the native config controls activation, while guidelines are accessib
   const rule = defineRule({
     name: "separate",
     guideline: "Keep the parts separate.",
-    create: onImport(() => undefined),
+    rule: onImport(() => undefined),
   });
   assert.throws(() => definePlugin({ name: "app", rules: [rule, rule] }), /Duplicate/);
 
@@ -71,14 +71,14 @@ await test("native rules keep their host object, metadata and hooks alongside Br
       return { before: () => true };
     },
   };
-  const entry = defineRule({ name: "example", guideline: "Use the public API.", native });
+  const entry = defineRule({ name: "example", guideline: "Use the public API.", rule: native });
   const plugin = definePlugin({
     name: "app",
     rules: [
       entry,
       ...defineRules({
-        other: { guideline: "Read the declaration.", native },
-        helper: { guideline: "Import from the entry.", create: onImport(() => undefined) },
+        other: { guideline: "Read the declaration.", rule: native },
+        helper: { guideline: "Import from the entry.", rule: onImport(() => undefined) },
       }),
     ],
   });
@@ -92,15 +92,21 @@ await test("native rules keep their host object, metadata and hooks alongside Br
 
   for (const invalid of [{}, { create: 42 }, { createOnce: async () => ({}) }]) {
     assert.throws(
-      () => Reflect.apply(defineRule, undefined, [{ ...entry, native: invalid }]),
+      () => Reflect.apply(defineRule, undefined, [{ ...entry, rule: invalid }]),
       /native/,
     );
   }
 
-  assert.throws(
-    () => Reflect.apply(defineRule, undefined, [{ ...entry, create: onImport(() => undefined) }]),
-    /separate create/,
-  );
+  const { name, guideline } = entry;
+  const create = onImport(() => undefined);
+  // @ts-expect-error Complete host objects belong under rule.
+  assert.throws(() => defineRule({ name, guideline, native }), /Unknown "native"/);
+  // @ts-expect-error Helpers use the same key as host objects.
+  assert.throws(() => defineRules({ example: { guideline, create } }), /Unknown "create"/);
+
+  for (const extra of [{ create }, { native }]) {
+    assert.throws(() => defineRule({ ...entry, ...extra }), /Use guideline and rule/);
+  }
 });
 
 await test("loads one index per root and runs each query once, independent of file order and reset", () => {
@@ -111,7 +117,7 @@ await test("loads one index per root and runs each query once, independent of fi
   const check = defineRule({
     name: "probe",
     guideline: "Inspect the reference.",
-    create: onProject(function* () {
+    rule: onProject(function* () {
       queries++;
       const at = { file: "a.js", line: 2, column: 5 };
       yield* [{ at, message: "Duplicate." }];
@@ -127,7 +133,7 @@ await test("loads one index per root and runs each query once, independent of fi
       {
         ...check,
         name: "other",
-        create: onProject(() => {
+        rule: onProject(() => {
           queries++;
           return [];
         }),
@@ -173,7 +179,7 @@ await test("an import-only plugin can use its own resolver without creating a pr
       defineRule({
         name: "imports",
         guideline: "Use the entry.",
-        create: onImport(({ to, kind }) => {
+        rule: onImport(({ to, kind }) => {
           visited.push(`${kind}:${to}`);
           return kind === "type" ? undefined : "Private.";
         }),
@@ -214,12 +220,12 @@ await test("rejects malformed or asynchronous results without emitting or cachin
       {
         name: "project",
         guideline: "Check the registry.",
-        create: Reflect.apply(onProject, undefined, [() => result]),
+        rule: Reflect.apply(onProject, undefined, [() => result]),
       },
       {
         name: "imports",
         guideline: "Use the public API.",
-        create: Reflect.apply(onImport, undefined, [() => result]),
+        rule: Reflect.apply(onImport, undefined, [() => result]),
       },
     ],
   });
@@ -265,15 +271,14 @@ await test("rejects malformed or asynchronous results without emitting or cachin
 });
 
 await test("native rule groups keep short IDs and reject ambiguous or asynchronous definitions", () => {
-  const local = { guideline: "Check.", create: onFile(() => undefined) };
+  const local = { guideline: "Check.", rule: onFile(() => undefined) };
   assert.throws(() => defineRules({ "app/nested": local }), /short rule name/);
   const ambiguous = { ...local, name: "duplicate" };
-  assert.throws(() => defineRules({ local: ambiguous }), /only guideline and create/);
+  assert.throws(() => defineRules({ local: ambiguous }), /only guideline and rule/);
   assert.throws(() => firstMatchingImport(defineRules({ local })), /indexed import/);
   assert.throws(
-    () =>
-      Reflect.apply(defineRules, undefined, [{ local: { ...local, create: async () => ({}) } }]),
-    /native create/,
+    () => Reflect.apply(defineRules, undefined, [{ local: { ...local, rule: async () => ({}) } }]),
+    /synchronous helper/,
   );
   assert.throws(
     () => Reflect.apply(onEach, undefined, ["signatures", function* () {}]),
@@ -293,9 +298,9 @@ await test("only active import rules compete, in policy order and independently 
     defineRules({
       specific: {
         guideline: "Choose the public API.",
-        create: noImports({ from: "view.ts", to: "private.ts" }),
+        rule: noImports({ from: "view.ts", to: "private.ts" }),
       },
-      general: { guideline: "Check the boundary.", create: noImports(() => true) },
+      general: { guideline: "Check the boundary.", rule: noImports(() => true) },
     }),
   );
   const plugin = definePlugin({ name: "shop", rules, project: () => project });

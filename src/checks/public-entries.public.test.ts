@@ -10,7 +10,7 @@ const rules = firstMatchingImport(
   defineRules({
     public: {
       guideline: "Keep private helpers behind the public API.",
-      create: publicEntries({ groupBy, entries }),
+      rule: publicEntries({ groupBy, entries }),
     },
   }),
 );
@@ -103,7 +103,7 @@ await test("An exception applies only to a resolved crossing, and cannot silentl
   const allowed = defineRules({
     allow: {
       guideline: "Use the public API.",
-      create: publicEntries({
+      rule: publicEntries({
         groupBy,
         entries,
         except: ({ from, to }) => {
@@ -119,7 +119,7 @@ await test("An exception applies only to a resolved crossing, and cannot silentl
     allow: {
       guideline: "Use the public API.",
       // @ts-expect-error An async result must never authorize a private import.
-      create: publicEntries({ groupBy, entries, except: () => Promise.resolve(false) }),
+      rule: publicEntries({ groupBy, entries, except: () => Promise.resolve(false) }),
     },
   });
   assert.throws(() => visitFixture(broken, { root: fixture.root }), /boolean/);
@@ -138,7 +138,7 @@ await test("Owner callbacks see the full project and cannot turn an invalid retu
   const boundary = defineRules({
     entry: {
       guideline: "Use the public API.",
-      create: publicEntries({
+      rule: publicEntries({
         groupBy: (file, project) =>
           project.sources.has("pkg/test.api.ts") && file.startsWith("pkg/") ? "pkg" : undefined,
         entries,
@@ -156,7 +156,7 @@ await test("Owner callbacks see the full project and cannot turn an invalid retu
     entry: {
       guideline: "Use the public API.",
       // @ts-expect-error Async results cannot serve as group keys.
-      create: publicEntries({ groupBy: () => Promise.resolve("same"), entries }),
+      rule: publicEntries({ groupBy: () => Promise.resolve("same"), entries }),
     },
   });
   assert.throws(() => visitFixture(broken, { root: fixture.root }), /owner name/);

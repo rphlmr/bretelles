@@ -19,7 +19,7 @@ await test("Runtime selections retain original names, type-only members, and opa
   const rules = defineRules({
     host: {
       guideline: "Use the public API.",
-      create: noImports((site) => {
+      rule: noImports((site) => {
         const { edge } = site;
         assert.equal(site.imports(edge.specifier), true);
         assert.equal(site.imports("src/host.ts"), edge.specifier === "./host.js");

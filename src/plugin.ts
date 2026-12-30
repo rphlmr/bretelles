@@ -1,4 +1,10 @@
-export { definePlugin, defineRule, defineRules, type PluginOptions } from "./plugin/define.ts";
+export {
+  definePlugin,
+  defineRule,
+  defineRules,
+  type Plugin,
+  type PluginOptions,
+} from "./plugin/define.ts";
 export { onImport, type ImportSite } from "./plugin/imports.ts";
 export { onProject } from "./plugin/project.public.ts";
 export { importers } from "./plugin/scope.public.ts";
@@ -41,9 +47,11 @@ export {
   type Value,
 } from "./engine/model/contract.public.ts";
 export type {
+  HelperRule,
   NativeContext,
   PluginFile,
   PluginRule,
+  RuleFactory,
   RelatedFiles,
   ProjectContext,
   ProjectIssue,
@@ -72,7 +80,22 @@ export {
   publicEntries,
   firstMatchingImport,
 } from "./plugin/dependencies.ts";
-export { onFile, onEach, noGlobals, noForwarding } from "./plugin/local.ts";
+export {
+  onFile,
+  onEach,
+  maxParameters,
+  type ParameterLimit,
+  type ParameterRules,
+  noGlobals,
+  noForwarding,
+} from "./plugin/local.ts";
+export {
+  noCallsInCallback,
+  noReceiverInCallback,
+  type CallbackRestriction,
+  type ReceiverRestriction,
+} from "./plugin/callbacks.ts";
+export { requireCallOrder, type CallOrder } from "./plugin/call-order.ts";
 export type {
   Source,
   DirectExport,

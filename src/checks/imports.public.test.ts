@@ -26,7 +26,7 @@ await test("A target-only scan reports inbound type queries and forwards, respec
   const rules = defineRules({
     host: {
       guideline: "Use the public API.",
-      create: onlyImportedBy("src/host.ts", "src/main.ts"),
+      rule: onlyImportedBy("src/host.ts", "src/main.ts"),
     },
   });
   const findings = visitFixture(rules, {
@@ -62,7 +62,7 @@ await test("Filter by the imported member's phase, report opaque selections, and
   const rules = defineRules({
     kit: {
       guideline: "Use the public API.",
-      create: noImports({
+      rule: noImports({
         from: "src/**",
         phase: "runtime",
         to: [{ specifier: "kit", member: "Secret" }, { packages: "renderer" }],
@@ -101,14 +101,14 @@ await test("A runtime boundary matches exact paths and names, excluding allowed 
     defineRules({
       write: {
         guideline: "Write from actions.",
-        create: noRuntimeImport({
+        rule: noRuntimeImport({
           from: "src/ui/**",
           to: ["store", "src/store.ts"],
           member: ["save", "remove", "Key"],
           except: ["src/ui/actions/**", "src/ui/allowed.ts"],
         }),
       },
-      store: { guideline: "Use the loader.", create: noRuntimeImport({ to: "store" }) },
+      store: { guideline: "Use the loader.", rule: noRuntimeImport({ to: "store" }) },
     }),
   );
   const findings = visitFixture(rules, { root: app.root });
@@ -153,7 +153,7 @@ await test("A portable group allows its own files and exact dependencies, never 
     defineRules({
       core: {
         guideline: "Inject effects.",
-        create: onlyImports({
+        rule: onlyImports({
           from: ["modules/**", "entry.ts"],
           allowWithin: "modules/*",
           to: [{ specifier: "xstate" }, { packages: "@shop/contracts" }, "modules/*/contract.ts"],
@@ -161,7 +161,7 @@ await test("A portable group allows its own files and exact dependencies, never 
       },
       crossing: {
         guideline: "Keep private helpers local.",
-        create: importsAcross("modules/*", ({ to }) => to.file.endsWith("/line.ts")),
+        rule: importsAcross("modules/*", ({ to }) => to.file.endsWith("/line.ts")),
       },
     }),
   );
@@ -190,7 +190,7 @@ await test("A custom file predicate receives the indexed file, including for ali
   const rules = defineRules({
     port: {
       guideline: "Use the public API.",
-      create: onlyImportedBy(
+      rule: onlyImportedBy(
         [
           (file, project) => project.files.has(file) && file.startsWith("src/data/"),
           { specifier: "outside" },
@@ -200,7 +200,7 @@ await test("A custom file predicate receives the indexed file, including for ali
     },
     driver: {
       guideline: "Use the public API.",
-      create: noImports({
+      rule: noImports({
         from: (file) => file.endsWith("page.ts"),
         to: (file) => file.endsWith("driver.ts"),
       }),
@@ -219,7 +219,7 @@ await test("A custom file predicate receives the indexed file, including for ali
     port: {
       guideline: "Use the public API.",
       // @ts-expect-error Untyped clients must not silently turn a promise into an exemption.
-      create: onlyImportedBy("src/data/**", () => Promise.resolve(true)),
+      rule: onlyImportedBy("src/data/**", () => Promise.resolve(true)),
     },
   });
   assert.throws(() => visitFixture(invalid, { root: fixture.root }), /boolean/);
@@ -239,11 +239,11 @@ await test("Use the original specifier as a fallback only for explicit resolved 
   const rules = defineRules({
     file: {
       guideline: "Use the public API.",
-      create: onlyImportedBy("client/**", "src/allowed.ts"),
+      rule: onlyImportedBy("client/**", "src/allowed.ts"),
     },
     path: {
       guideline: "Use the public API.",
-      create: onlyImportedBy({ resolved: "client/**" }, "src/allowed.ts"),
+      rule: onlyImportedBy({ resolved: "client/**" }, "src/allowed.ts"),
     },
   });
   const findings = visitFixture(rules, { root: fixture.root });
@@ -276,7 +276,7 @@ await test("An import exception can allow just a type edge and never sees unrela
     defineRules({
       transport: {
         guideline: "Call the gateway.",
-        create: noImports({
+        rule: noImports({
           from: "src/view.ts",
           to: "src/transport.ts",
           except: ({ edge }) => {
@@ -287,7 +287,7 @@ await test("An import exception can allow just a type edge and never sees unrela
       },
       host: {
         guideline: "Use the typed transport.",
-        create: noRuntimeImport({ to: "host", member: "ipc", except: "src/ipc.ts" }),
+        rule: noRuntimeImport({ to: "host", member: "ipc", except: "src/ipc.ts" }),
       },
     }),
   );

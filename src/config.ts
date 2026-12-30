@@ -8,7 +8,7 @@ export interface ConfigInput {
   readonly strict?: boolean;
   /** Optional file discovery and workspace settings for plugins sharing an index. */
   readonly sources?: SourceOptions;
-  /** One or more distinct adapters, for example linters: [oxlint(guidelines)]. */
+  /** One or more distinct adapters, for example linters: [oxlint(configured)]. */
   readonly linters: readonly [Linter, ...Linter[]];
 }
 
@@ -20,7 +20,7 @@ export interface Config extends ConfigInput {
 /**
  * Configure how Bretelles launches native linters and applies project guidance.
  * Use the default export of bretelles.config.ts or the named bretelles export of oxlint.config.ts.
- * @example export const bretelles = defineBretelles({ linters: [oxlint(guidelines)] })
+ * @example export const bretelles = defineBretelles({ linters: [oxlint(configured)] })
  */
 export function defineBretelles<const List extends ConfigInput["linters"]>(
   config: ConfigInput & { readonly linters: List },

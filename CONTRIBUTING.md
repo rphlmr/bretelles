@@ -24,10 +24,13 @@ and review the diff. Run `npm run lint` for the full check.
 
 ## Change a convention
 
-Edit the guideline where the check is defined. Start in [oxlint.config.ts](./oxlint.config.ts)
-for activation and built-in rules. [The Oxlint plugin](./bretelles/plugin/index.ts) combines
-[architecture rules](./bretelles/rules/) with [layout checks](./bretelles/plugin/layout.ts). Cover an allowed case and a
-violation in [the repository tests](./bretelles/tests/). Verify the instruction with `node src/cli.ts rules <id>`.
+Edit `rule` and `guideline` together in [adapters.ts](./bretelles/adapters.ts),
+[source.ts](./bretelles/source.ts) or [layout.ts](./bretelles/layout.ts).
+[One plugin](./bretelles/index.ts) collects all three groups. [oxlint.config.ts](./oxlint.config.ts)
+enables new rules as errors by default. Add a rule ID to `review` if a person needs to
+check each finding. Cover an allowed case and
+a violation in [the repository tests](./bretelles/tests/). Verify the instruction
+with `node src/cli.ts rules <id>`.
 
 These conventions belong to this checkout. [package.json](./package.json) defines the SDK
 entry points available to consumers.
@@ -48,6 +51,9 @@ reports a skip when unavailable. Set `BRETELLES_TEST_BUN=1` to require it.
 
 For repository lint and formatting run
 `npm --prefix quality ci`, `npm --prefix quality run lint` and `npm --prefix quality run format:check`.
+Use `npm --prefix quality run format` to apply Oxfmt. The Stylistic rule for blank lines
+around control flow uses Oxlint's `--fix`.
+When changing Node versions in CI, update the required check names for `main` on GitHub.
 See [PARSER.md](./PARSER.md) for what the scanner can prove.
 
 ## Releasing Bretelles
