@@ -72,7 +72,8 @@ Once the path is known, `rules --file` checks the native configuration for that 
 including nested configs and overrides. Look for the severity and the config path.
 A `[warning · review]` label means Bretelles routes this warning to the review list.
 An `unknown` status means the host did not provide enough evidence to decide.
-For a rule that uses the project index, `bretelles explain` shows which sources the index covers.
+For rules that follow imports across files, [`bretelles explain <path>`](./PROJECT.md#inspect-data-without-running-the-linter)
+shows which files belong to the shared index. A projection only previews source settings.
 
 ```sh
 npx --no-install bretelles rules oxlint/max-params
@@ -84,6 +85,8 @@ npx --no-install bretelles check --json
 In CI, run `bretelles check` from a package script to check the whole project. A violation
 exits with code 1. An invalid configuration or incomplete check exits with code 2.
 JSON keeps the original diagnostic, the guideline and the source location together.
+If the check fails with zero errors, look at [`linters[].failure`](./LINTERS.md#keep-reviews-separate-from-violations)
+for a warning limit or an unexplained native exit.
 
 ## Check a convention specific to your project
 

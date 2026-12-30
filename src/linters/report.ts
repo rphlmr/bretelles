@@ -30,7 +30,7 @@ interface Selection {
   trace: string | undefined;
   accepts: ((file: string) => boolean) | undefined;
   warningLimit: number | undefined;
-  failed: boolean;
+  exitCode: number;
 }
 
 const Incoming = z.object({
@@ -58,7 +58,7 @@ function incomingReports(trace: string | undefined) {
 
 /** Keep host diagnostics in scope, plus cross-file findings marked by the native plugin. */
 export function focusReport(input: Selection) {
-  const { report, strict, token, warningLimit, failed } = input;
+  const { report, strict, token, warningLimit, exitCode } = input;
   const { accepts } = input;
   const inventory = accepts ? input.inventory.filter(accepts) : input.inventory;
   const checkedFiles = selectedFiles({ ...input, inventory, requireAll: !accepts });
@@ -121,6 +121,7 @@ export function focusReport(input: Selection) {
     ],
     // Drop a native failure only if removing unrelated findings explains it.
     // Native warning limits count reviews before Bretelles applies its own policy.
-    failed: failed && (blocks(relevant) || !blocks(report.findings)),
+    exitCode: exitCode !== 0 && !blocks(relevant) && blocks(report.findings) ? 0 : exitCode,
+    warningLimit,
   };
 }

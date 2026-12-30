@@ -218,6 +218,7 @@ export function checkNested(app, { adapter, flavor = adapter }) {
   const { write, cli } = app;
   const target = "layers/db.js";
   const caller = "layers/views/cart.js";
+  const outside = "layers/views/script.js";
   const ox = flavor === "oxlint";
   const flags = adapter === "bun" ? { flavor } : {};
   function configure(options) {
@@ -230,13 +231,14 @@ export function checkNested(app, { adapter, flavor = adapter }) {
 
   write(target, "export const db = 1;");
   write(caller, 'import "../db.js";');
+  write(outside, 'import "../db.js";');
   write("layers/extra.js", "export {};");
   write(
     "layers/plugin.mjs",
     `
     import {definePlugin, defineRules, noImports} from "bretelles/plugin";
     export default definePlugin({
-      name:"cart", sources:{include:["layers/**"]},
+      name:"cart", sources:{include:["layers/db.js","layers/views/cart.js"]},
       rules: defineRules({
         database:{guideline:"Load data in a route.",rule:noImports({from:"layers/views/**",to:"layers/db.js"})},
       }),
@@ -276,6 +278,16 @@ export function checkNested(app, { adapter, flavor = adapter }) {
   ]);
   const broken = checkJson(app, { files: [target], status: 1 });
   assert.equal(broken.linters[0].checked, 2);
+  const explain = (file) => JSON.parse(success(cli("explain", "--json", file)));
+  assert.deepEqual(explain(target).index, { ...broken.index, basis: "shared" });
+  const excluded = checkJson(app, { files: [outside] });
+  assert.equal(excluded.index.selected, 0);
+  const inspection = explain(outside);
+  assert.deepEqual(inspection.index, { ...excluded.index, basis: "shared" });
+  assert.deepEqual(inspection.sources, []);
+  const trace = JSON.parse(success(cli("--trace-imports", "--json", outside)));
+  assert.deepEqual(trace.index, inspection.index);
+  assert.deepEqual(trace.dependencies, []);
   assert.deepEqual(
     broken.issues.map(({ rule, at, guideline }) => [rule, at.file, guideline]),
     [["cart/database", caller, "Load data in a route."]],
@@ -284,6 +296,7 @@ export function checkNested(app, { adapter, flavor = adapter }) {
   if (adapter === "oxlint") {
     configure({ disableNestedConfig: true });
     assert.equal(checkJson(app, { files: [target] }).index, null);
+    assert.equal(explain(target).index.basis, "projection");
     configure(flags);
   }
 
@@ -310,5 +323,6 @@ export function checkNested(app, { adapter, flavor = adapter }) {
   const ignored = checkJson(app, { files: [target] });
   assert.equal(ignored.index, null);
   assert.deepEqual(ignored.issues, []);
+  assert.equal(explain(target).index.basis, "projection");
   write(".gitignore", "node_modules/\n");
 }

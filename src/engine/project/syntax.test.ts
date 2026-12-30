@@ -89,6 +89,60 @@ await test("signature facts preserve caller, import origins, typed contracts and
   assert.ok(signatures.find((s) => s.name === "constructor")?.decorated);
 });
 
+await test("a destructuring default resolves its own binding independently of the shorthand target", () => {
+  using fixture = makeProject({
+    "lib.ts": "export const version = 1;",
+    "a.ts": [
+      'import * as fallback from "./lib.js";',
+      "let value: unknown; export const local = 1;",
+      "({ value = fetch } = input);",
+      "({ value = local } = input);",
+      "({ value = fallback } = input);",
+      "function f(fetch: unknown, fallback: unknown) {",
+      "  ({ value = fetch } = input); ({ value = fallback } = input);",
+      "}",
+    ].join("\n"),
+  });
+  const facts = fixture.scan().modules.get("a.ts");
+  assert.ok(facts);
+  assert.deepEqual(
+    facts.globals.filter((g) => g.path[0] !== "input").map((g) => [g.line, ...g.path]),
+    [[3, "fetch"]],
+  );
+  assert.equal(facts.directExports[0]?.usedLocally, true);
+  assert.deepEqual(facts.dependencies[0]?.selections, [{ name: null, phase: "runtime" }]);
+});
+
+await test("large shorthand lists preserve local, namespace and unresolved symbols in source order", () => {
+  const lines = Array.from(
+    { length: 259 },
+    (_, index) => `void { local, api, missing${index}, ordinary: other${index} };`,
+  );
+  using fixture = makeProject({
+    "lib.ts": "export const version = 1;",
+    "a.ts": [
+      'import * as api from "./lib.js";',
+      "export const local = 0, shadow = 1;",
+      ...lines,
+      "function f(shadow: number, api: unknown) { return { shadow, api }; }",
+    ].join("\n"),
+  });
+  const facts = fixture.scan().modules.get("a.ts");
+  assert.ok(facts);
+  assert.deepEqual(
+    facts.globals.map((g) => g.path.join(".")),
+    lines.flatMap((_, i) => [`missing${i}`, `other${i}`]),
+  );
+  assert.deepEqual(
+    facts.directExports.map(({ usedLocally }) => usedLocally),
+    [true, false],
+  );
+  assert.deepEqual(
+    facts.dependencies[0]?.selections,
+    lines.map(() => ({ name: null, phase: "runtime" })),
+  );
+});
+
 await test("comments, object keys and global accesses retain source locations without judging them", () => {
   using fixture = makeProject({
     "component.tsx": [

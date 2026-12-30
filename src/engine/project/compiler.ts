@@ -8,6 +8,7 @@ import type { Project } from "./adapter.ts";
 import { createExportLookup, createResolver } from "./resolution.ts";
 import { readModule, readDependencies } from "./imports.ts";
 import { assertValid, compilerSettings } from "./tsconfig.ts";
+import { createValueLookup } from "./symbols.ts";
 
 export function openCompiler(options: ConstructorParameters<typeof API>[0]) {
   // The synchronous TypeScript channel needs Node's native child-process pipe handles.
@@ -76,6 +77,7 @@ export function readModules({ project, api, sources, signal, tsconfig }: ReadInp
       runtime,
     };
     const checker = program.getProject().checker;
+    const valueSymbols = createValueLookup(api, checker);
 
     for (const file of files) {
       signal?.throwIfAborted();
@@ -88,7 +90,7 @@ export function readModules({ project, api, sources, signal, tsconfig }: ReadInp
       }
 
       const resolve = createResolver(compiler, file);
-      const input = { file, source, checker, resolve, sources };
+      const input = { file, source, checker, valueSymbols, resolve, sources };
 
       if (sources.get(file)?.importsOnly) additionalImports.push(...readDependencies(input));
       else modules.set(file, readModule(input));

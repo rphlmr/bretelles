@@ -18,6 +18,17 @@ export interface LinterFinding extends Finding {
   readonly original: { readonly message: string; readonly help?: string | null | undefined };
 }
 
+/** Why a check failed without a blocking diagnostic. Counts apply to the requested scope. */
+export type LinterFailure =
+  | {
+      readonly kind: "warning-limit";
+      readonly limit: number;
+      readonly count: number;
+      /** True when the native limit counts warnings routed to reviews. */
+      readonly includesReviews: boolean;
+    }
+  | { readonly kind: "native-exit"; readonly exitCode: number };
+
 /** The complete result of one native check, including unmapped findings. */
 export interface LinterReport {
   /** Number of files inspected by the native linter. */
@@ -34,6 +45,8 @@ export interface LinterReport {
   readonly suppressions?: readonly Finding[];
   /** Whether the command, warning policy or strict check failed. Throw when a check cannot complete. */
   readonly failed: boolean;
+  /** Present when a native check fails without a visible error or strict suppression. */
+  readonly failure?: LinterFailure;
 }
 
 /** Project advice for a native rule. An annotation never turns a rule on or changes severity. */
@@ -55,7 +68,12 @@ export interface Guidance {
 /** Resolve plugins in the trusted checkout. Inspect reads source settings only. */
 export type PrepareInput = { readonly root: string; readonly sources?: SourceOptions } & (
   | { readonly mode: "rules"; readonly file?: string; readonly scope?: never }
-  | { readonly mode: "inspect"; readonly file?: never; readonly scope?: never }
+  | {
+      readonly mode: "inspect";
+      readonly file?: never;
+      /** Use check discovery for a local scope, including []. Omitted for an external source root. */
+      readonly scope?: readonly string[];
+    }
   | ({
       readonly scope: readonly string[];
       readonly file?: never;

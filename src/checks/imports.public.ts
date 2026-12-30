@@ -36,7 +36,7 @@ export interface ImportRestriction {
   readonly to: ImportTarget | readonly ImportTarget[];
   /** Allowed importer globs or an exception for a particular import. */
   readonly except?: ImportException;
-  /** Omit to include both value and type dependencies. */
+  /** Match the declaration's phase, or the selected member's phase for a named target. Omit for both. */
   readonly phase?: Phase;
 }
 

@@ -1,8 +1,8 @@
-import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
 import type { GlobalAccess, Location } from "../model/contract.public.ts";
 import { getPropertyKey } from "./origins.ts";
+import type { ValueLookup } from "./symbols.ts";
 
 interface Access {
   readonly root: ts.Identifier;
@@ -127,19 +127,17 @@ function isAmbientGlobal(node: ts.VariableDeclaration) {
 }
 
 // Resolve only candidate roots and their initializers. A local binding, even a hoisted one, hides a global.
-function resolveRoots(accesses: readonly Access[], checker: Checker) {
+function resolveRoots(accesses: readonly Access[], valueSymbols: ValueLookup) {
   const aliases = new Map<ts.Identifier, ReturnType<typeof readPath>>();
   let pending = new Set(accesses.map((access) => access.root));
 
   while (pending.size) {
     const identifiers = [...pending];
-    const symbols = checker.getSymbolAtLocation(identifiers);
+    const symbols = valueSymbols(identifiers);
     pending = new Set();
 
     for (const [index, root] of identifiers.entries()) {
-      const symbol = ts.isShorthandPropertyAssignment(root.parent)
-        ? checker.getShorthandAssignmentValueSymbol(root.parent)
-        : symbols[index];
+      const symbol = symbols[index];
       const declaration = symbol?.declarations.find((item) => !/\.d\.[cm]?ts$/.test(item.path));
 
       if (!declaration) {
@@ -199,10 +197,10 @@ function getGlobalName(access: Access, aliases: ReturnType<typeof resolveRoots>)
 
 /** Collect statically named accesses using the same program and checker as the import graph. */
 export function createGlobalReader({
-  checker,
+  valueSymbols,
   locate,
 }: {
-  readonly checker: Checker;
+  readonly valueSymbols: ValueLookup;
   readonly locate: (node: ts.Node) => Location;
 }) {
   const accesses: Access[] = [];
@@ -249,7 +247,7 @@ export function createGlobalReader({
   }
 
   function finish() {
-    const aliases = resolveRoots(accesses, checker);
+    const aliases = resolveRoots(accesses, valueSymbols);
 
     for (const access of accesses) {
       const name = getGlobalName(access, aliases);

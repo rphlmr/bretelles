@@ -6,7 +6,10 @@ import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
 import { stringLiteral } from "./call-target.ts";
 
-/** One resolved import, including type imports and re-exports. */
+/**
+ * One visit per declaration and resolved target. The declaration determines the phase.
+ * `import { type T }` can retain a runtime side effect. For individual members use `noImports`.
+ */
 export type ImportSite = ImportPaths & Required<ImportRequest>;
 
 function shadowed(context: NativeContext, node: SyntaxNode) {

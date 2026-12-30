@@ -1,6 +1,6 @@
 import * as ts from "typescript/ast";
-import type { Checker } from "typescript/sync";
 import type { DirectExport, Location } from "../model/contract.public.ts";
+import type { ValueLookup } from "./symbols.ts";
 
 function exportedNames(source: ts.SourceFile) {
   const names = new Map<string, ts.Identifier>();
@@ -37,11 +37,11 @@ function exportedNames(source: ts.SourceFile) {
 /** Keep an exported implementation when its own module also uses the binding. */
 export function createLocalUseReader({
   source,
-  checker,
+  valueSymbols,
   locate,
 }: {
   source: ts.SourceFile;
-  checker: Checker;
+  valueSymbols: ValueLookup;
   locate: (node: ts.Node) => Location;
 }) {
   const names = exportedNames(source);
@@ -57,15 +57,13 @@ export function createLocalUseReader({
     const local = new Set<string>();
 
     if (uses.length) {
-      // Check symbol identity in one batch. A parameter can shadow an export of the same name.
+      // Check symbol identity. A parameter can shadow an export of the same name.
       const ids = [...names.values()];
-      const symbols = checker.getSymbolAtLocation([...ids, ...uses]);
+      const symbols = valueSymbols([...ids, ...uses]);
       const declarations = new Map(ids.map((id, i) => [id.text, symbols[i]?.id]));
 
       for (const [i, use] of uses.entries()) {
-        const symbol = ts.isShorthandPropertyAssignment(use.parent)
-          ? checker.getShorthandAssignmentValueSymbol(use.parent)
-          : symbols[ids.length + i];
+        const symbol = symbols[ids.length + i];
 
         if (!symbol || symbol.id === declarations.get(use.text)) local.add(use.text);
       }

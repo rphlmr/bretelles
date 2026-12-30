@@ -107,7 +107,9 @@ test("a default factory keeps missing registrations visible in full and targeted
     assert.match(result.findings[0].message, /cart occurs 0 times in pages/);
   }
 
-  project["routes.ts"] = 'import { cart } from "./pages/cart.js"; export const pages = [cart];';
+  project["pages/cart.ts"] = 'import make from "../api.js"; export const cart = (make)();';
+  assert.deepEqual(findings(check(["routes.ts"])), ["shop/register"]);
+  project["routes.ts"] = 'import * as p from "./pages/cart.js"; export const pages = [p["cart"]];';
   assert.equal(check(["routes.ts"]).failed, false);
 });
 
@@ -837,7 +839,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 });
 
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
-registerWarningTests({ fixture, cli, installed, oxlint, runLint });
+registerWarningTests({ fixture, cli, command, installed, oxlint, runLint });
 registerActivationTests({ fixture, cli });
 registerStrictTests({ fixture, cli });
 
@@ -867,7 +869,7 @@ test("the installed adapter contract narrows every preparation mode and keeps in
           assert.equal(input.root,process.cwd());
           switch(input.mode){
             case "rules": calls.push([input.mode,input.file]);break;
-            case "inspect": calls.push([input.mode]);break;
+            case "inspect": calls.push([input.mode,input.scope]);break;
             default: calls.push([input.mode,input.scope]);
           }
           return adapter;
@@ -879,13 +881,13 @@ test("the installed adapter contract narrows every preparation mode and keeps in
         assert.equal(code,0);
       }
       assert.deepEqual(calls,[
-        ["rules",undefined],["rules",file],["inspect"],["inspect"],["check",[file]],["discover",[]],
+        ["rules",undefined],["rules",file],["inspect",undefined],["inspect",[file]],["check",[file]],["discover",[]],
       ]);
       const extra={root:".",mode:"rules",scope:[]} as const;
       const check:Extract<PrepareInput,{mode:"check"}>={root:".",mode:"check",scope:[file]};
       assert.deepEqual(check.scope,[file]);
       const native=eslint({},{reviewWarnings:["disabled/rule"]});
-      // @ts-expect-error Only checks have a scope. Runtime behavior still follows the mode.
+      // @ts-expect-error Rules mode only accepts a single file. Runtime behavior still follows the mode.
       assert.deepEqual(native.prepare?.(extra)?.guidance,[]);
       // @ts-expect-error A check must specify its scope.
       const missing:PrepareInput={root:".",mode:"check"};

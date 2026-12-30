@@ -122,7 +122,7 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
   const { root, mode } = context;
   const file = mode === "rules" && context.file ? pathIn(root, context.file) : undefined;
   const { engine, flavor } = host;
-  const native = mode !== "inspect" && (mode !== "rules" || !!file);
+  const native = mode === "rules" ? !!file : context.scope !== undefined;
 
   if (native) host.checkRuntime?.(context);
 
@@ -131,8 +131,7 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
 
   if (!native) return { configs, format };
 
-  const scope =
-    mode === "check" || mode === "discover" ? context.scope.map((path) => pathIn(root, path)) : [];
+  const scope = context.scope?.map((path) => pathIn(root, path)) ?? [];
   const names = format ? filenames[format] : [...filenames.oxlint, ...filenames.eslint];
   const matches = host.disableNestedConfig ? [] : directories({ root, names, file });
   const checkPaths = !base && engine === "eslint" ? eslintBoundary(root, matches) : undefined;

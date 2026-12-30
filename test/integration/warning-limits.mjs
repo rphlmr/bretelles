@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { bunTests } from "../helpers/consumer.mjs";
 
-export function registerWarningTests({ fixture, cli, installed, oxlint, runLint }) {
+export function registerWarningTests({ fixture, cli, command, installed, oxlint, runLint }) {
   const db = "src/server/db.js";
   const caller = "src/loaders/cart.js";
+  const limit = { kind: "warning-limit", limit: 0, count: 1, includesReviews: true };
   const warningFiles = {
     [db]: "export const db = {}; debugger;",
     [caller]: 'import "../server/db.js"; alert("loading");',
@@ -31,9 +32,11 @@ export function registerWarningTests({ fixture, cli, installed, oxlint, runLint 
       ["no-debugger"],
     );
     assert.equal(selected.failed, true);
+    assert.deepEqual(selected.failure, limit);
     const full = runLint(oxlint(), config);
     assert.deepEqual(full.findings.map(({ rule }) => rule).toSorted(), ["no-alert", "no-debugger"]);
     assert.equal(full.failed, true);
+    assert.equal(full.failure, undefined);
   });
 
   for (const host of ["oxlint", "bun"]) {
@@ -64,8 +67,18 @@ export function registerWarningTests({ fixture, cli, installed, oxlint, runLint 
           assert.deepEqual(data.warnings, []);
           assert.equal(data.reviews.length, reviews);
           assert.equal(data.linters[0].failed, !!expected);
+          assert.deepEqual(data.linters[0].failure, expected ? limit : undefined);
         }
         check(1, 1);
+        const human = command({ root: app.root, args: ["check", db] });
+        assert.equal(human.status, 1);
+        assert.match(
+          human.stdout,
+          new RegExp(`${host}.*1 warning.*limit.*0.*1 review.*--details`, "i"),
+        );
+        const discovery = cli(app.root, ["discover", db]);
+        assert.equal(discovery.status, 0, discovery.stderr);
+        assert.deepEqual(JSON.parse(discovery.stdout).linters[0].failure, limit);
         writeFileSync(join(app.root, caller), 'import "../server/db.js"; debugger;');
         writeFileSync(join(app.root, db), "export const db = {};");
         check(0, 0);
@@ -94,6 +107,7 @@ export function registerWarningTests({ fixture, cli, installed, oxlint, runLint 
     assert.equal(result.status, 1, result.stderr + result.stdout);
     const data = JSON.parse(result.stdout);
     assert.deepEqual(data.issues, []);
+    assert.deepEqual(data.linters[0].failure, limit);
     assert.deepEqual(
       data.warnings.map(({ rule }) => rule),
       ["no-debugger"],

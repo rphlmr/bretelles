@@ -444,6 +444,10 @@ export default defineBretelles({linters: [eslint()] });
       assert.equal(JSON.parse(success(cli("explain", "--json", "src/cart"))).sources.length, 2);
       const trace = JSON.parse(success(cli("--trace-imports", "--json", "src/cart/contract.ts")));
       assert.equal(trace.dependencies[0].target, "src/catalog/contract.ts");
+      write("src/oxlint.config.ts", 'throw new Error("Never execute the scan target.");');
+      const external = JSON.parse(success(cli("explain", "--json", "--root", "src")));
+      assert.equal(external.index.basis, "projection");
+      assert.match(success(cli("--trace-imports", "--root", "src")), /projection/i);
     },
   );
 });

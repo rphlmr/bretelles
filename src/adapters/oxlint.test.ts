@@ -408,17 +408,27 @@ await test("review warnings preserve native failures, original evidence and the 
   const clean = run([audit]);
   const [review] = clean.findings;
   assert.equal(clean.failed, false);
+  assert.equal(clean.failure, undefined);
   assert.equal(review?.review, true);
   assert.equal(review?.severity, "warning");
   assert.equal(review?.message, "Unknown caller.");
   assert.equal(review?.guideline, "Check the public contract.\nCheck the webhook.");
   assert.deepEqual(review?.original, audit);
-  assert.ok(run([audit], 1).failed);
+  const unexplained = run([audit], 1);
+  assert.ok(unexplained.failed);
+  assert.deepEqual(unexplained.failure, { kind: "native-exit", exitCode: 1 });
   const mixed = run([audit, { ...audit, code: "eslint(no-debugger)" }]);
   assert.ok(mixed.failed);
+  assert.deepEqual(mixed.failure, {
+    kind: "warning-limit",
+    limit: 0,
+    count: 1,
+    includesReviews: false,
+  });
   assert.equal(mixed.findings[1]?.message, audit.message);
   assert.ok(!mixed.findings[1]?.review);
   const promoted = run([{ ...audit, severity: "error" }], 1);
   assert.ok(promoted.failed);
+  assert.equal(promoted.failure, undefined);
   assert.ok(!promoted.findings[0]?.review);
 });

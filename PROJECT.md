@@ -202,9 +202,19 @@ source selection. Both configs can still be checked by the linter.
 ## Inspect data without running the linter
 
 `bretelles explain` lists selected paths, workspace ownership and import counts.
-`bretelles --trace-imports` shows import targets and resolution. These commands accept
-`--root` for another source tree. The configuration always comes from the current,
-trusted directory. Lint commands only run in the current checkout.
+`bretelles --trace-imports` shows import targets and resolution. Both commands describe
+the source index. Use `bretelles rules --file <path>` for native activation and severity.
+A file ignored by the linter can still be a dependency in the index.
+
+Look at the first line or `index.basis` in JSON.
+
+- `shared` uses the same source selection as `check` for these paths. Bretelles discovers
+  nested plugins and may ask the host to list files, without running lint rules. An existing
+  file outside that selection gives `selected: 0`. The host can still lint it directly.
+- `projection` previews the checkout's source settings or the defaults when no adapter
+  requests an index. A plugin with its own project loader can use a different selection.
+  Pointing `--root` at another tree always gives a projection. Only the current checkout's
+  root configuration supplies settings. Bretelles never loads the other tree's lint config.
 
 ```ts
 import { readProject } from "bretelles";

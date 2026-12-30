@@ -9,6 +9,7 @@ import {
   type Guidance,
   type Linter,
   type LinterFinding,
+  type LinterReport,
   type SharedProject,
   type PrepareInput,
 } from "../linters.ts";
@@ -139,6 +140,57 @@ function ruleNames({
   return { canonical, explicit, review, isReview };
 }
 
+/** Only the host's own threshold counts warnings routed to review. */
+function outcome({
+  exitCode,
+  warningLimit,
+  denyWarnings,
+  findings,
+  suppressions,
+}: {
+  exitCode: number;
+  warningLimit: number | undefined;
+  denyWarnings: boolean;
+} & Pick<LinterReport, "findings" | "suppressions">): Pick<LinterReport, "failed" | "failure"> {
+  if (suppressions?.length) return { failed: true };
+
+  if (!exitCode && !denyWarnings) return { failed: false };
+
+  let warnings = 0;
+  let reviews = 0;
+  let error = false;
+
+  for (const finding of findings) {
+    if (finding.severity === "error") error = true;
+
+    if (finding.severity === "warning") {
+      warnings++;
+
+      if (finding.review) reviews++;
+    }
+  }
+
+  const denied = denyWarnings && warnings > reviews;
+  const failed = exitCode !== 0 || denied;
+
+  if (!failed || error) return { failed };
+
+  const includesReviews = exitCode !== 0 && warningLimit !== undefined && warnings > warningLimit;
+
+  if (includesReviews || denied)
+    return {
+      failed: true,
+      failure: {
+        kind: "warning-limit",
+        limit: includesReviews ? warningLimit : 0,
+        count: includesReviews ? warnings : warnings - reviews,
+        includesReviews,
+      },
+    };
+
+  return { failed: true, failure: { kind: "native-exit", exitCode } };
+}
+
 /** Run the native linter once and retain the diagnostics and failures relevant to the requested paths. */
 export function createLinter(adapter: Adapter): Linter {
   const { label } = adapter;
@@ -153,7 +205,8 @@ export function createLinter(adapter: Adapter): Linter {
   function summarize(
     {
       report,
-      failed,
+      exitCode,
+      warningLimit,
       files,
       checkedFiles,
       inspected,
@@ -269,13 +322,13 @@ export function createLinter(adapter: Adapter): Linter {
       findings: diagnostics,
       ...(suppressions.length && { suppressions }),
       ...(configWarnings.length && { configWarnings }),
-      // With an explicit review list, a blanket native warning limit would also
-      // reject reviews. Enforce the remaining warnings here, never swallowing a failed exit.
-      failed:
-        failed ||
-        suppressions.length > 0 ||
-        (adapter.warnings.denyWarnings &&
-          mapped.some((finding) => finding.severity === "warning" && !finding.review)),
+      ...outcome({
+        exitCode,
+        warningLimit,
+        denyWarnings: adapter.warnings.denyWarnings,
+        findings: diagnostics,
+        suppressions,
+      }),
     };
   }
 

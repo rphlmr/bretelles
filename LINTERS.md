@@ -318,7 +318,7 @@ a second lint pass. Bretelles rejects a partial file list.
   Bun checks its Oxlint config or the settings for a single file in ESLint format.
   A diagnostic always confirms activation.
 - `bretelles check --json` separates optional `configWarnings` from native `warnings`,
-  blocking `issues` and non-blocking `reviews`. `bretelles discover` shows the same results
+  blocking `issues` and `reviews`. `bretelles discover` shows the same results
   and lists guided rules without failing on violations. Invalid input still exits with code 2.
 - Run lint commands in the trusted checkout. Use `bretelles explain --root <path>`
   or `bretelles --trace-imports --root <path>` to inspect another source tree without linting.
@@ -342,7 +342,7 @@ Its `PrepareInput` includes the trusted `root`, optional `sources` and a mode.
 | Mode | Work |
 | --- | --- |
 | `rules` | List guidelines. For a requested `file`, return effective guidance or `undefined` if this adapter does not cover it. |
-| `inspect` | Resolve source settings for `explain` and `--trace-imports` from the trusted checkout. |
+| `inspect` | Resolve source settings without linting. When `scope` is present, use the same discovery as `check`, including nested configs. When absent, use only the trusted root's settings for a projection. |
 | `check`, `discover` | Prepare the adapter for `scope`. An empty array selects the full project. Include effective `guidance` in the report for `discover`. |
 
 Return a prepared `Linter` with `sources` when it needs the shared snapshot.
@@ -410,3 +410,14 @@ linter returns. An independent native limit still counts reviews. For example, w
 only warnings on selected paths and related incoming reports count toward that limit.
 Bretelles reads inherited Oxlint options and Bun's `[lint]` limits. A failure that
 the reported findings and limits cannot explain still fails the check.
+
+When a linter fails without a blocking diagnostic, the terminal shows the reason under
+that linter. Read `linters[i].failure` in CLI JSON or `result.failure` from `runLint`.
+
+| `failure.kind` | What to check |
+| --- | --- |
+| `warning-limit` | Compare `count` with `limit`. When `includesReviews` is true, the native limit counts reviews. Run `check --details` to see them. |
+| `native-exit` | The tool returned `exitCode` with diagnostics that do not explain its failure. Run the native command to investigate. |
+
+A tool that fails without returning any diagnostics leaves the check incomplete.
+The CLI exits with code 2 and `runLint` throws.

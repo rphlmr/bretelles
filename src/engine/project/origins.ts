@@ -26,6 +26,42 @@ export function getPropertyKey(key: ts.Node): string | null {
   return ts.isIdentifier(key) || ts.isStringLiteralLikeNode(key) ? key.text : null;
 }
 
+/** Only unwrap syntax erased before execution. Calls and dynamic keys stay opaque. */
+export function unwrapExpression(expression: ts.Expression) {
+  let node = expression;
+
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertion(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isExpressionWithTypeArguments(node)
+  ) {
+    node = node.expression;
+  }
+
+  return node;
+}
+
+export function getAccess(expression: ts.Expression) {
+  const node = unwrapExpression(expression);
+
+  if (ts.isPropertyAccessExpression(node)) {
+    return { base: unwrapExpression(node.expression), key: node.name.text, at: node.name };
+  }
+
+  if (ts.isElementAccessExpression(node)) {
+    const key = unwrapExpression(node.argumentExpression);
+
+    if (ts.isStringLiteralLikeNode(key)) {
+      return { base: unwrapExpression(node.expression), key: key.text, at: key };
+    }
+  }
+
+  return null;
+}
+
 function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
   const types = new Map<string, ts.TypeNode | null>();
   const values = new Map<string, ts.Expression | null>();

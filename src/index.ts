@@ -26,5 +26,12 @@ export type {
 export type { Cycle, Grouping } from "./engine/graph.public.ts";
 export type { Arc } from "./engine/cycles/contract.ts";
 export { runChecker } from "./command.ts";
-export type { Linter, LinterReport, LinterFinding, Guidance, PrepareInput } from "./linters.ts";
+export type {
+  Linter,
+  LinterReport,
+  LinterFailure,
+  LinterFinding,
+  Guidance,
+  PrepareInput,
+} from "./linters.ts";
 export { directories, childFolder } from "./directories.ts";

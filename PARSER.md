@@ -38,7 +38,8 @@ References outside the checkout do not add project owners.
 - Imports include static declarations, reexports, literal dynamic imports, CommonJS `require`,
   import assignments and type queries. A computed specifier is recorded separately. Type and
   runtime destinations can differ for conditional exports. Inline type members preserve their
-  own phase, even when the statement retains runtime side effects.
+  own phase, even when the statement retains runtime side effects. These phases describe
+  the written syntax. Bretelles does not predict whether a compiler removes an unused import.
 - A dependency records its original specifier, location, kind, requested bindings, phase,
   canonical target when known, and resolution. A workspace subpath can resolve to a file while
   remaining `undeclared`. If the inventory confirms that target, boundary rules see it
@@ -58,12 +59,14 @@ A scoped scan retains the full graph and selects cycles touching the requested o
 The same dependency represents a cycle in full and focused checks so native overrides stay stable.
 
 Exported values describe direct top-level variable initializers. Static named imports, namespace
-property access, object literals, arrays and common TypeScript wrappers preserve binding identity.
+property access with a fixed key, object literals, arrays and common TypeScript wrappers
+preserve binding identity. Method chains and their arguments also accept parentheses,
+type arguments, assertions and literal keys, including templates without substitutions.
 Spreads, duplicate object keys and unsupported expressions are opaque. Matching a factory uses its
 direct source binding. Default declarations export `default`. A call in the same file uses
 the binding's own name if exported, otherwise its unique public alias. Multiple aliases
 without an exported local name are ambiguous. A registry containing that reference is
-unverifiable. Wrappers and arbitrary reexport chains require an explicit project decision.
+unverifiable. Wrapper functions and arbitrary reexport chains require an explicit project decision.
 The scanner never evaluates an initializer or infers whether a runtime branch executes.
 
 Direct exports include named functions with bodies, classes, enums and initialized variables.

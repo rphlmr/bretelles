@@ -2,7 +2,13 @@ import * as ts from "typescript/ast";
 
 import type { Forward, ModuleFacts } from "../model/contract.public.ts";
 import type { ExportsInput } from "./adapter.ts";
-import { createOriginResolver, getNames, getPropertyKey } from "./origins.ts";
+import {
+  createOriginResolver,
+  getAccess,
+  getNames,
+  getPropertyKey,
+  unwrapExpression,
+} from "./origins.ts";
 
 function getReexports({
   statement,
@@ -56,18 +62,6 @@ function getReexports({
   return { forwards, direct };
 }
 
-function getAccess(node: ts.Expression) {
-  if (ts.isPropertyAccessExpression(node)) {
-    return { base: node.expression, key: node.name.text };
-  }
-
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression)) {
-    return { base: node.expression, key: node.argumentExpression.text };
-  }
-
-  return null;
-}
-
 function isModuleExports(node: ts.Expression) {
   const access = getAccess(node);
 
@@ -88,22 +82,6 @@ function getCommonJsName(node: ts.Expression): string | null {
   const { base, key } = access;
 
   return (ts.isIdentifier(base) && base.text === "exports") || isModuleExports(base) ? key : null;
-}
-
-function unwrap(expression: ts.Expression) {
-  let value = expression;
-
-  while (
-    ts.isParenthesizedExpression(value) ||
-    ts.isAsExpression(value) ||
-    ts.isTypeAssertion(value) ||
-    ts.isSatisfiesExpression(value) ||
-    ts.isNonNullExpression(value)
-  ) {
-    value = value.expression;
-  }
-
-  return value;
 }
 
 /** A CommonJS object literal defines named exports, including shorthand properties. */
@@ -171,7 +149,7 @@ export function readExports(input: ExportsInput) {
     assignment: { name: string; expression: ts.Expression },
   ) {
     const origin = resolveOrigin(assignment.expression, "runtime");
-    const value = unwrap(assignment.expression);
+    const value = unwrapExpression(assignment.expression);
     declare(assignment.name, ts.isIdentifier(value) ? value.text : undefined);
 
     if (origin) {
@@ -238,7 +216,7 @@ export function readExports(input: ExportsInput) {
     }
 
     if (ts.isExportAssignment(statement)) {
-      const object = statement.isExportEquals && unwrap(statement.expression);
+      const object = statement.isExportEquals && unwrapExpression(statement.expression);
 
       if (object && ts.isObjectLiteralExpression(object)) {
         recordCommonJsObject(statement, object);
@@ -256,7 +234,7 @@ export function readExports(input: ExportsInput) {
     ) {
       const { left, right } = statement.expression;
       const name = getCommonJsName(left);
-      const object = isModuleExports(left) && unwrap(right);
+      const object = isModuleExports(left) && unwrapExpression(right);
 
       if (object && ts.isObjectLiteralExpression(object)) {
         recordCommonJsObject(statement, object);

@@ -78,6 +78,39 @@ await test("Filter by the imported member's phase, report opaque selections, and
   assert.match(findings[3]?.message ?? "", /Cannot exclude/);
 });
 
+await test("Type-only members can belong to a declaration that still loads the module", () => {
+  const file = "src/server/db.ts";
+  const from = "src/views/**";
+  using app = createFixture({
+    files: {
+      [file]: "export type DB = {}; export const open = 1;",
+      "src/views/cart.ts": [
+        'import type { DB as First } from "../server/db.js";',
+        'import { type DB as Second } from "../server/db.js";',
+        'import { type DB as Third, open } from "../server/db.js";',
+        'export { type DB } from "../server/db.js";',
+        'export type { DB as Fourth } from "../server/db.js";',
+        'export { open } from "../server/db.js";',
+      ].join("\n"),
+    },
+  });
+  const rules = defineRules({
+    declaration: {
+      guideline: "Move type imports.",
+      rule: noImports({ from, to: file, phase: "type" }),
+    },
+    member: {
+      guideline: "Use the public contract.",
+      rule: noImports({ from, to: { file, member: "DB" }, phase: "type" }),
+    },
+  });
+  const findings = visitFixture(rules, { root: app.root, scope: [file] });
+  const lines = (name: string) =>
+    findings.filter((item) => item.rule === name).map((item) => item.at.line);
+  assert.deepEqual(lines("declaration"), [1, 5]);
+  assert.deepEqual(lines("member"), [1, 2, 3, 4, 5]);
+});
+
 await test("A runtime boundary matches exact paths and names, excluding allowed callers even in incoming scans", () => {
   using app = createFixture({
     files: {

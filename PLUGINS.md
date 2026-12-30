@@ -52,6 +52,12 @@ Use `resolve: ({ root, from, specifier, kind, phase }) => ...` for a custom reso
 For TypeScript paths or cross-file rules, add `sources: {}` to `definePlugin`.
 The same plugin factory works with ESLint, Oxlint and Bun.
 
+`onImport` visits each distinct resolved target of a declaration once. Its `phase`
+describes the declaration. `import type { DB }` is `"type"`. `import { type DB }` can
+still load the module for side effects, so its phase is `"runtime"`. If a mixed import
+resolves types and values to different files, the type target gets a separate visit.
+Use [a member check](#check-type-imports) for individual bindings.
+
 ## Check callbacks and call order
 
 These checks use the linter's syntax tree and scope information for the current file.
@@ -539,6 +545,25 @@ the package export map. External or unknown targets provide no local file.
 `onlyImports`, `onlyImportedBy`, `noRuntimeImport`, `importsAcross` and `publicEntries`
 are also native listener factories. All work with `firstMatchingImport`.
 
+### Check type imports
+
+To keep a database type out of views, name the member. This covers `import type`,
+inline types mixed with values and re-exports. A whole-module target applies `phase`
+to the declaration instead.
+
+```ts
+import { noImports } from "bretelles/plugin";
+
+const noDatabaseType = noImports({
+  from: "src/views/**",
+  to: { file: "src/server/db.ts", member: "DB" },
+  phase: "type",
+});
+```
+
+To match any explicit type dependency in a custom condition, test
+`edge.phase === "type" || edge.selections.some(s => s.phase === "type")`.
+
 ## Choose a helper
 
 | Need | Use |
@@ -574,6 +599,9 @@ Use the public export name in `createdBy` and `initializedBy`. For
 `export default function definePage() {}`, pass `{ file: "api.ts", name: "default" }`.
 Both `import make from "./api.js"` and `import { default as make } from "./api.js"`
 refer to that factory. A missing factory export fails the check.
+Parentheses, type arguments and assertions preserve identity. `(make<Page>)()`
+and `api["default"]()` work, as does a registry chain such as `(router.add(a) as Router).add(b)`.
+Dynamic keys and user-defined wrappers require a project-specific check.
 
 A custom index can be smaller than the one from `readProject`. Supply `sources` for indexed
 import checks and `directExports` for export consumers. `onEach` reads the requested field

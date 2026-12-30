@@ -7,7 +7,7 @@ import {
   type MethodChain,
 } from "../model/contract.public.ts";
 import type { ExportsInput, ModuleInput } from "./adapter.ts";
-import { getPropertyKey } from "./origins.ts";
+import { getAccess, getPropertyKey, unwrapExpression } from "./origins.ts";
 
 // Syntax facts only. Never invoke user code or assume the value of a spread.
 export function readValues(
@@ -17,7 +17,9 @@ export function readValues(
     },
 ) {
   const { source, locate, bindings } = input;
-  function resolve(node: ts.Node): Binding | null {
+  function resolve(expression: ts.Expression): Binding | null {
+    const node = unwrapExpression(expression);
+
     if (ts.isIdentifier(node)) {
       const ref = bindings.get(node.text);
 
@@ -33,29 +35,23 @@ export function readValues(
         : null;
     }
 
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
-      const ref = bindings.get(node.expression.text);
+    const access = getAccess(node);
+
+    if (access && ts.isIdentifier(access.base)) {
+      const ref = bindings.get(access.base.text);
 
       if (ref?.member.name === null && ref.member.phase === "runtime") {
         const target = localTarget(input, ref.dependency);
 
-        if (target) return { file: target, name: node.name.text };
+        if (target) return { file: target, name: access.key };
       }
     }
 
     return null;
   }
 
-  function read(node: ts.Node): Value {
-    if (
-      ts.isParenthesizedExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isSatisfiesExpression(node) ||
-      ts.isTypeAssertion(node) ||
-      ts.isNonNullExpression(node)
-    )
-      return read(node.expression);
-
+  function read(expression: ts.Expression): Value {
+    const node = unwrapExpression(expression);
     const at = locate(node);
 
     if (ts.isCallExpression(node)) return { ...at, kind: "call", callee: resolve(node.expression) };
@@ -70,11 +66,13 @@ export function readValues(
         if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop))
           return { ...locate(prop), kind: "unknown" };
 
+        const value = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
         const key = getPropertyKey(prop.name);
 
-        if (key === null || properties.has(key)) return { ...locate(prop), kind: "unknown" };
+        if (key === null || properties.has(key) || ts.isComputedPropertyName(value))
+          return { ...locate(prop), kind: "unknown" };
 
-        properties.set(key, read(ts.isPropertyAssignment(prop) ? prop.initializer : prop.name));
+        properties.set(key, read(value));
       }
 
       return { ...at, kind: "object", properties };
@@ -87,16 +85,20 @@ export function readValues(
 
   function chainFor(item: ts.VariableDeclaration, name: string) {
     const calls: Array<MethodChain["calls"][number]> = [];
-    let node = item.initializer;
+    let node = item.initializer && unwrapExpression(item.initializer);
 
-    while (node && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    while (node && ts.isCallExpression(node)) {
+      const access = getAccess(node.expression);
+
+      if (!access) break;
+
       const first = node.arguments[0];
       calls.push({
-        ...locate(first ?? node.expression.name),
-        method: node.expression.name.text,
+        ...locate(first ?? access.at),
+        method: access.key,
         argument: first && node.arguments.length === 1 ? resolve(first) : null,
       });
-      node = node.expression.expression;
+      node = access.base;
     }
 
     if (calls.length) chains.push({ ...locate(item.name), name, calls: calls.toReversed() });

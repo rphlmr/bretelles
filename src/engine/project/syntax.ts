@@ -1,5 +1,5 @@
 import * as ts from "typescript/ast";
-import type { Checker } from "typescript/sync";
+import type { ModuleInput } from "./adapter.ts";
 
 import type { Location, ObjectField, ObjectLiteral, Signature } from "../model/contract.public.ts";
 import { readComments } from "./comments.public.ts";
@@ -39,15 +39,11 @@ export function createSyntaxReader({
   file,
   source,
   checker,
+  valueSymbols,
   locate,
-}: {
-  file: string;
-  source: ts.SourceFile;
-  checker: Checker;
-  locate: Locate;
-}) {
-  const localUses = createLocalUseReader({ source, checker, locate });
-  const globals = createGlobalReader({ checker, locate });
+}: Pick<ModuleInput, "file" | "source" | "checker" | "valueSymbols"> & { locate: Locate }) {
+  const localUses = createLocalUseReader({ source, valueSymbols, locate });
+  const globals = createGlobalReader({ valueSymbols, locate });
   const signatures: Signature[] = [];
   const objects: ObjectLiteral[] = [];
   function visit(node: ts.Node) {

@@ -267,7 +267,8 @@ export function runNative(
         : undefined;
     return {
       report,
-      failed: result.status === 1,
+      exitCode: result.status,
+      warningLimit,
       files: strict ? (inspected ?? []) : [],
       hidden: [],
       checkedFiles: direct ?? (discover ? inspected : undefined),
@@ -285,6 +286,6 @@ export function runNative(
     trace,
     accepts,
     warningLimit,
-    failed: result.status === 1,
+    exitCode: result.status,
   });
 }

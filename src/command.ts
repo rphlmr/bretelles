@@ -29,7 +29,7 @@ Paths limit the selection, keeping the full graph.
   --file FILE        Inspect native rule settings for one checkout file without linting it.
   --root DIRECTORY   Inspect another source root with explain or --trace-imports.
   --json             Print results as JSON.
-  --details          Include non-blocking reviews in terminal output.
+  --details          Include individual reviews in terminal output.
   --trace-imports    List resolutions from selected sources.
   -h, --help         Print help without loading any config.
 
@@ -41,6 +41,26 @@ function count(value: number, label: string) {
 
 function indent(value: string) {
   return value.replaceAll("\n", "\n  ");
+}
+
+function printFailure(report: LinterReport & { name: string }, details = false) {
+  const { name, failure } = report;
+
+  if (!failure) return;
+
+  if (failure.kind === "native-exit") {
+    console.log(
+      `${name} exited with code ${failure.exitCode}. The diagnostics do not explain this failure.`,
+    );
+    return;
+  }
+
+  const reviews = failure.includesReviews ? report.findings.filter((f) => f.review).length : 0;
+  const included = reviews ? `, including ${count(reviews, "review")}` : "";
+  const hint = reviews && !details ? " Use --details to see the reviews." : "";
+  console.log(
+    `${name} failed. ${count(failure.count, "warning")} exceeded the limit of ${failure.limit}${included}.${hint}`,
+  );
 }
 
 function format(finding: Finding | LinterFinding) {
@@ -246,9 +266,11 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
 
     const config = defineBretelles(await load());
     const root = realpathSync(options.root);
+    const checkout = realpathSync(".");
+    const local = root === checkout;
     const inspect = options.explain || options.trace;
 
-    if (!inspect && root !== realpathSync(".")) {
+    if (!inspect && !local) {
       throw new Error(
         "Run linters from the trusted checkout. Use explain or --trace-imports to inspect another --root.",
       );
@@ -257,7 +279,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
     const linters = prepareLinters(
       config,
       inspect
-        ? { root: realpathSync("."), mode: "inspect" }
+        ? { root: checkout, mode: "inspect", ...(local && { scope: options.scope }) }
         : { root, mode: options.discover ? "discover" : "check", scope: options.scope },
     );
     const requested = sharedSources(config.sources, linters);
@@ -267,7 +289,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
             ...(requested ?? config.sources),
             root,
             scope: options.scope,
-            allowTargetScope: !inspect,
+            allowTargetScope: !inspect || (local && !!requested),
           })
         : undefined;
     const imports = project?.imports().filter((edge) => project.selected.has(edge.file)) ?? [];
@@ -286,15 +308,24 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
 
     if (project && (options.explain || options.trace)) {
       const dependencies = [...imports, ...extra];
+      const basis = local && requested ? "shared" : "projection";
 
-      if (options.json)
+      if (options.json) {
         console.log(
           JSON.stringify({
-            index: stats,
+            index: { ...stats, basis },
             ...(options.trace ? { dependencies } : { sources }),
           }),
         );
-      else if (options.trace) {
+        return 0;
+      }
+
+      const description =
+        basis === "shared" ? "Shared project index" : "Source projection from the current checkout";
+      const callers = importsOnly ? ` Read imports from ${count(importsOnly, "file")}.` : "";
+      console.log(`${description}. Selected ${analyzed}/${stats.total} files.${callers}`);
+
+      if (options.trace) {
         for (const edge of dependencies)
           console.log(
             `${edge.file}:${edge.line} [${edge.phase}] ${edge.specifier} → ${edge.target ?? "?"} (${edge.resolution})`,
@@ -325,7 +356,6 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       }),
     }));
     assertCoverage({ root, scope: options.scope, reports });
-    const summaries = reports.map(({ name, checked, failed }) => ({ name, checked, failed }));
     const configWarnings = reports.flatMap((report) =>
       (report.configWarnings ?? []).map((message) => ({ linter: report.name, message })),
     );
@@ -357,7 +387,12 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
           issues: blocking,
           reviews,
           warnings,
-          linters: summaries,
+          linters: reports.map((report) => ({
+            name: report.name,
+            checked: report.checked,
+            failed: report.failed,
+            failure: report.failure,
+          })),
           ...(infos.length && { infos }),
           ...(configWarnings.length && { configWarnings }),
         }),
@@ -380,8 +415,10 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       ])
         console.log(format(finding));
 
-      for (const report of summaries)
+      for (const report of reports) {
         console.log(`${report.name} checked ${count(report.checked, "file")}.`);
+        printFailure(report, options.details);
+      }
 
       const coverage =
         project && (analyzed || !importsOnly) ? `Selected ${analyzed}/${stats.total} files. ` : "";

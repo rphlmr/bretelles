@@ -4,6 +4,7 @@ import type { Checker } from "typescript/sync";
 import * as z from "zod";
 
 import type { Dependency, Location, Phase, Selection, Source } from "../model/contract.public.ts";
+import type { ValueLookup } from "./symbols.ts";
 
 export const PatternsSchema = z.array(z.string());
 
@@ -77,6 +78,7 @@ export interface ModuleInput {
   readonly file: string;
   readonly source: ts.SourceFile;
   readonly checker: Checker;
+  readonly valueSymbols: ValueLookup;
 
   readonly resolve: (requests: readonly ImportRequest[]) => readonly ResolvePhase[];
 }

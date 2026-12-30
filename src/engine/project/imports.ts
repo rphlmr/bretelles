@@ -1,6 +1,6 @@
 import { createSyntaxReader } from "./syntax.ts";
 import { readValues } from "./values.ts";
-import type { Checker } from "typescript/sync";
+import type { ValueLookup } from "./symbols.ts";
 import * as ts from "typescript/ast";
 
 import type {
@@ -94,9 +94,9 @@ interface Namespace {
 
 function readNamespaceUses(
   source: ts.SourceFile,
-  context: { namespaces: Map<string, Namespace>; checker: Checker },
+  context: { namespaces: Map<string, Namespace>; valueSymbols: ValueLookup },
 ) {
-  const { namespaces, checker } = context;
+  const { namespaces, valueSymbols } = context;
 
   if (namespaces.size === 0) {
     return;
@@ -115,7 +115,7 @@ function readNamespaceUses(
   visit(source);
 
   // Symbol identity ignores shadowing parameters, labels and unrelated property names.
-  const symbols = checker.getSymbolAtLocation(uses);
+  const symbols = valueSymbols(uses);
   const owners = new Map<number, Namespace>();
 
   for (const [index, use] of uses.entries()) {
@@ -128,9 +128,7 @@ function readNamespaceUses(
   }
 
   for (const [index, use] of uses.entries()) {
-    const symbol = ts.isShorthandPropertyAssignment(use.parent)
-      ? checker.getShorthandAssignmentValueSymbol(use.parent)
-      : symbols[index];
+    const symbol = symbols[index];
     const namespace = symbol && owners.get(symbol.id);
 
     if (namespace && namespace.name !== use && !ts.isExportSpecifier(use.parent)) {
@@ -353,7 +351,7 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
     record(site, destination);
   }
 
-  readNamespaceUses(source, { namespaces, checker });
+  readNamespaceUses(source, { namespaces, valueSymbols: input.valueSymbols });
 
   const { exports, publicName } = readExports({ source, locate, bindings, edges });
 
@@ -388,8 +386,8 @@ export function readDependencies(input: ModuleInput) {
 
 /** Collect syntax and resolve in the importing file's compiler context without evaluating the module. */
 export function readModule(input: ModuleInput): ModuleFacts {
-  const { file, source, checker } = input;
-  const syntax = createSyntaxReader({ file, source, checker, locate: location(input) });
+  const { file, source } = input;
+  const syntax = createSyntaxReader({ ...input, locate: location(input) });
   const { dependencies, computed, exports, publicName, bindings, locate } = collectDependencies(
     input,
     syntax.visit,

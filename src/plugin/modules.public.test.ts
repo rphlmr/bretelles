@@ -131,6 +131,59 @@ await test("factory queries use the public default name for direct and namespace
   }
 });
 
+await test("factory queries see through TypeScript syntax but never evaluate a callee", () => {
+  const initializedBy = { file: "api.ts", name: "default" };
+  using app = createFixture({
+    files: {
+      "api.ts": "export default function make<T>() { return {}; }",
+      "pages.ts": [
+        'import make from "./api.js"; import * as api from "./api.js";',
+        "export const generic = (make<string>)(), cast = (<typeof make>make)();",
+        "export const namespace = (api as typeof api).default!();",
+        "export const asserted = (api.default satisfies typeof make)();",
+        'export const element = (api)["default"](), template = api[`default`]();',
+        'const key = "default"; const wrap = <F,>(fn: F) => fn;',
+        "export const computed = api[key](), dynamic = api[`${key}`](), wrapped = wrap(make)();",
+      ].join("\n"),
+    },
+  });
+  const project = readProject({ root: app.root });
+  const entries = getExports(project, { initializedBy });
+  assert.deepEqual(
+    entries.map(({ name }) => name),
+    ["generic", "cast", "namespace", "asserted", "element", "template"],
+  );
+});
+
+await test("method registries retain wrapped links and report unresolved arguments", () => {
+  using app = createFixture({
+    files: {
+      "pages.ts": "export const cart = {};",
+      "routes.ts": [
+        'import { cart } from "./pages.js"; import * as pages from "./pages.js";',
+        "interface Chain { add(value: unknown): Chain } declare const router: Chain;",
+        'export const chain = (router["add"]((cart)!) as Chain)',
+        '  .add((pages)["cart"] as typeof cart) satisfies Chain;',
+        'const key = "cart";',
+        "export const computed = router.add(pages[key]);",
+        "export const wrapped = router.add(Object(cart));",
+      ].join("\n"),
+    },
+  });
+  const project = readProject({ root: app.root });
+  const lookup = (name: string) =>
+    getReferences(project, { file: "routes.ts", name, method: "add" });
+  const chain = lookup("chain");
+  assert.ok("get" in chain);
+  const found = chain.get({ file: "pages.ts", name: "cart" });
+  assert.deepEqual(
+    found.map(({ line }) => line),
+    [3, 4],
+  );
+  assert.ok("error" in lookup("computed"));
+  assert.ok("error" in lookup("wrapped"));
+});
+
 await test("local calls use an unambiguous export and never an unrelated namesake", () => {
   using app = createFixture({
     files: {
