@@ -1,8 +1,10 @@
 import { join, matchesGlob, relative, resolve, sep } from "node:path";
+import { isSeq, parseDocument } from "yaml";
+import { sourceGlobs } from "./source-globs.public.ts";
 
 import type { Project, ProjectInput, ProjectServiceDependencies, Workspace } from "./adapter.ts";
 import { isOutsideRoot, isSource, parent } from "../ownership/contract.public.ts";
-import { ManifestSchema } from "./adapter.ts";
+import { ManifestSchema, PatternsSchema } from "./adapter.ts";
 
 const generated = new Set([".cache", "coverage", "dist", "build", "out", ".next"]);
 
@@ -55,6 +57,27 @@ function matchesWorkspace(folder: string, patterns: readonly string[]) {
   }
 
   return matches;
+}
+
+function pnpmWorkspaces(path: string, text: string) {
+  try {
+    const doc = parseDocument(text);
+
+    if (doc.errors[0]) throw doc.errors[0];
+
+    if (!doc.has("packages")) return;
+
+    const node = doc.get("packages", true);
+
+    if (!isSeq(node)) throw new TypeError("Expected workspace directory globs.");
+
+    const packages = PatternsSchema.parse(node.toJS(doc));
+    sourceGlobs({ workspaces: packages });
+
+    return packages;
+  } catch (cause) {
+    throw new Error(`Invalid ${path} packages. ${String(cause)}`, { cause });
+  }
 }
 
 function readPackages({
@@ -134,6 +157,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
     scope = [],
     signal,
     treatRootAsPackage = true,
+    workspaces: explicit,
     include,
     pathsOnly,
     importsOnly,
@@ -145,8 +169,19 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
     const canonicalPaths = new Map<string, string>();
     const manifests = new Set<string>();
     const rootManifest = readManifest(join(base, "package.json"));
-    const workspaces = rootManifest?.workspaces;
-    const patterns = Array.isArray(workspaces) ? workspaces : (workspaces?.packages ?? []);
+    const manifest = rootManifest?.workspaces;
+    const yaml = join(base, "pnpm-workspace.yaml");
+    const workspaces =
+      explicit ??
+      (fileSystem.existsSync(yaml)
+        ? pnpmWorkspaces(yaml, fileSystem.readFileSync(yaml, "utf8"))
+        : undefined);
+    // pnpm exclusions win regardless of order. Preserve existing npm pattern ordering.
+    const patterns = workspaces
+      ? workspaces.toSorted((a, b) => Number(a.startsWith("!")) - Number(b.startsWith("!")))
+      : Array.isArray(manifest)
+        ? manifest
+        : (manifest?.packages ?? []);
 
     function getLocalPath(file: string) {
       return relative(base, file).split(sep).join("/");

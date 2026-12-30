@@ -37,6 +37,48 @@ Keep config and plugin imports free of side effects. Discovery loads these modul
 before linting, including for `bretelles rules`. It never calls a visitor or builds an
 index just to list guidelines.
 
+### Look up one file
+
+```sh
+npx --no-install bretelles rules --file src/views/cart.ts --json
+npx --no-install bretelles rules oxlint/shop/routes --file src/views/cart.ts
+npx --no-install bretelles discover src/views --json
+```
+
+`rules --file` takes one existing checkout-relative file. It asks the native host about
+the file without running visitors or building a project index. A file ignored by every
+configured adapter fails the lookup. The unfiltered `rules` command stays a root catalog.
+It can list guidance even when the plugins require incompatible source selections.
+Use `check` to validate the shared index and review policy.
+
+An explicit path follows the host's own lookup. For example, ESLint can load a child
+config for an explicit file in a directory that `eslint .` skips. Bretelles keeps that
+directory out of automatic searches for callers. For a targeted `discover`, the status
+covers the requested files and any callers that actually report a related violation.
+
+In JSON, `rules` contains the ID in `name`, the `guideline` and, for a targeted lookup or
+`discover`, a `status`.
+
+| Status | Meaning |
+| --- | --- |
+| `enabled` | At least one inspected file enables this rule. `severity` is `error` or `warning` when known and uniform. |
+| `disabled` | The rule is off throughout the inspected selection. |
+| `unknown` | The host's settings are inconclusive. Run `check` to see actual findings. |
+
+`configFile` identifies the selected native config when unique. A preset or a base config
+may supply the actual setting. Different packages may use different guidelines for the
+same ID. The reporting file chooses the instruction, including for an incoming import.
+ESLint also resolves aliases in separate file groups of a single flat config. Bun
+cannot always identify the plugin behind a reused alias. When the guidelines conflict,
+use distinct aliases or set an explicit guideline for the shared ID.
+
+File lookup describes configuration before inline directives. ESLint resolves its flat
+config per file. Oxlint exposes ordered overrides. Bretelles applies common file globs
+and leaves ambiguous extended glob syntax unresolved. Bun can omit JS plugin settings
+from its printed config, so Bretelles also reads registered settings. For a multi-file
+Bun run, `discover` avoids a separate process for each file. A native finding always
+confirms activation. The root catalog makes no claim about activation.
+
 ## Oxlint
 
 We recommend `oxlint.config.ts` for completion and shared configuration.
@@ -64,7 +106,7 @@ export const bretelles = defineBretelles({
 });
 ```
 
-Bretelles reads the named `bretelles` export from `oxlint.config.ts` in the directory where you
+Bretelles reads the named `bretelles` export from `oxlint.config.ts` or `oxlint.config.mts` in the directory where you
 run the CLI. If you also have a `bretelles.config.ts`, its default export takes precedence.
 This selects the Bretelles settings. The Oxlint adapter still reads its native config
 to discover plugins. `--root` changes the scan target and leaves this lookup in the
@@ -72,8 +114,37 @@ calling directory.
 
 Oxlint reads the default export directly, including `extends`, `jsPlugins` and `overrides`.
 Keep relative plugin paths in the root config. You can spread `configured.rules` into an override.
-Guidelines are keyed by rule ID across the project. Give an ID one instruction that
-applies wherever the native rule runs.
+Within one native config, give an ID one guideline. Separate nested configs can
+provide different instructions.
+
+### Package names and aliases
+
+The keys in `plugin.rules` and `plugin.guidelines` are local, such as `"no-retry"`.
+Use the ID the linter reports in native settings, `review` and `reviewWarnings`.
+Oxlint shortens `@acme/eslint-plugin-guard` to `@acme/guard`. An explicit alias
+replaces that namespace. ESLint always uses the flat config key.
+
+```ts
+import { defineConfig } from "oxlint";
+import { defineBretelles } from "bretelles";
+import { configureRules, oxlint } from "bretelles/oxlint";
+import guard from "@acme/eslint-plugin-guard";
+
+const name = "policy";
+const configured = configureRules(
+  { "policy/no-raw-db": "off" },
+  { plugins: [{ name, plugin: guard }], defaultSeverity: "error", review: ["policy/no-retry"] },
+);
+export default defineConfig({
+  jsPlugins: [{ name, specifier: "@acme/eslint-plugin-guard" }],
+  rules: configured.rules,
+});
+export const bretelles = defineBretelles({ linters: [oxlint(configured)] });
+```
+
+The CLI ID for this review is `oxlint/policy/no-retry`. Each plugin needs a distinct
+namespace. A typo in a managed namespace fails configuration. Other native rule IDs
+remain available to third-party plugins.
 
 ### Annotate an existing config
 
@@ -141,6 +212,34 @@ const runtime = bun({ "no-console": { guideline: "Use the request logger." } });
   running a package script named `lint`. The Bretelles CLI still requires Node.js 24.24+ on `PATH`
   when launched by `bun run`.
 
+## Split targeted checks between linters
+
+During a migration, set `files` on each adapter that owns part of a targeted check.
+Use nonempty, positive POSIX globs relative to the checkout.
+
+```ts
+// bretelles.config.ts
+import { defineBretelles } from "bretelles";
+import { eslint } from "bretelles/eslint";
+import { oxlint } from "bretelles/oxlint";
+
+export default defineBretelles({
+  linters: [
+    eslint({}, { files: ["**/*.js", "**/*.jsx"] }),
+    oxlint({}, { files: ["**/*.ts", "**/*.tsx"] }),
+  ],
+});
+```
+
+For `check src/server/db.ts`, Oxlint checks the target. An ESLint rule can still
+report a forbidden import from `src/views/cart.js` through the shared project index.
+The host skips a pass when it has no candidates. Every requested file, or at least one
+descendant per requested directory, must be checked directly by a host. Related
+reporters do not satisfy that requirement. This applies even with `strict: false`.
+
+An adapter without `files` keeps responsibility for the whole request. For a full
+`bretelles check` without paths, each host uses its own native file selection.
+
 ## Strict mode
 
 `bretelles check` and `runLint` reject inline lint suppressions by default. This includes
@@ -168,10 +267,11 @@ a second lint pass. Bretelles rejects a partial file list.
 - Each adapter runs one lint pass from the trusted checkout. Set `denyWarnings: true` in the
   second argument to fail on native lint warnings.
 - `bretelles rules` lists guidance declared by the project. Run `bretelles check` to verify activation.
-  A stale annotation can produce a non-blocking configuration warning even with `denyWarnings`.
+  A stale manual annotation can produce a non-blocking configuration warning even with `denyWarnings`.
+  Rules left off in a shared plugin do not produce these warnings.
   Empty guidelines, conflicting annotations and missing linters fail the check.
-- ESLint uses one native config loader to check the reported file paths until every annotation
-  is accounted for. Bun checks its Oxlint config or the settings for a single file in ESLint format.
+- ESLint resolves plugin registrations for the files reporting guided diagnostics.
+  Bun checks its Oxlint config or the settings for a single file in ESLint format.
   A diagnostic always confirms activation.
 - `bretelles check --json` separates optional `configWarnings` from native `warnings`,
   blocking `issues` and non-blocking `reviews`. `bretelles discover` shows the same results
@@ -183,6 +283,23 @@ a second lint pass. Bretelles rejects a partial file list.
   includes files that can report an incoming violation. The host applies overrides at
   the diagnostic's original location. Unrelated findings outside the requested paths
   do not count toward the warning limit.
+
+### Write a custom adapter
+
+Implement `Linter` from `bretelles`. A static adapter can supply `name`, `guidance`
+and a synchronous `run` function. Use `prepare(input)` for project-specific settings.
+Its `PrepareInput` includes the trusted `root`, optional `sources` and a mode.
+
+| Mode | Work |
+| --- | --- |
+| `rules` | List guidelines. For a requested `file`, return effective guidance or `undefined` if this adapter does not cover it. |
+| `inspect` | Resolve source settings for `explain` and `--trace-imports` from the trusted checkout. |
+| `check`, `discover` | Prepare the adapter for `scope`. An empty array selects the full project. Include effective `guidance` in the report for `discover`. |
+
+Return a prepared `Linter` with `sources` when it needs the shared snapshot.
+Report the native visit count in `checked`. For targeted routing, include the requested
+paths actually checked in `checkedFiles`. Omit additional callers from that array.
+The CLI uses it for coverage and keeps it out of the JSON output.
 
 ## Keep reviews separate from violations
 
@@ -217,16 +334,19 @@ export const bretelles = defineBretelles({
 Register each path in Oxlint's `jsPlugins` under the plugin's own namespace.
 `defaultSeverity` sets the default to `error` or `warn`. Each ID in `review` gets `warn`
 and its warnings go to review. TypeScript checks the IDs against the listed plugins.
-Explicit settings in the first argument take priority, so you can disable one rule with
-`{ "shop/view-database": "off" }`.
+Explicit settings in the first argument override the default severity. To keep the setting
+explicit, remove that ID from `review`. Listing the same rule in both places is an error.
+Use `reviewWarnings` if an override can turn the explicit setting into a warning.
 
 To review additional warnings, pass `reviewWarnings` in the second argument of
 `oxlint(configured, flags)`. TypeScript checks those IDs against all of `configured.rules`,
 including native rules. For IDs supplied only by a preset or an override, pass a
 [guideline map](#annotate-an-existing-config) or use `oxlint({}, flags)` with a registered plugin.
 
-Oxlint determines severity for each file. Only warnings with a listed ID move to `reviews`.
-After plugin discovery, a missing guideline is a configuration error. `bretelles check --details` and
+Oxlint determines severity for each file. A warning moves to `reviews` when its ID is
+listed and the reporting file has a guideline for that rule. An ordinary warning that
+shares an ID with a plugin in another package still counts toward `denyWarnings`.
+An ID with no known guideline is a configuration error. `bretelles check --details` and
 `bretelles check --json` include all reviews. The ordinary terminal report shows their count.
 
 With `denyWarnings: true` and a review list, Bretelles checks the remaining warnings after the

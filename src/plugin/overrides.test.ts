@@ -193,9 +193,19 @@ await test("registry, group cycles and importsOnly preserve the reporter even wi
   };
   const full = runLint(oxlint(), {
     ...options,
+    files: {
+      ...files,
+      "plugin.ts": plugin("unbounded"),
+      ".oxlintrc.json": files[".oxlintrc.json"].replace(
+        '"app/features":"off"',
+        '"app/features":"off","app/opaque":"error"',
+      ),
+    },
+  });
+  const fast = runLint(oxlint(), {
+    ...options,
     files: { ...files, "plugin.ts": plugin("unbounded") },
   });
-  const fast = runLint(oxlint(), options);
   const findings = (input: typeof fast) =>
     input.findings.toSorted((a, b) => a.at.file.localeCompare(b.at.file));
   assert.ok(full.checked > fast.checked);
@@ -281,11 +291,38 @@ await test("incompatible plugin sources cannot silently share the first index", 
     () =>
       runLint(oxlint(), {
         files: {
-          ".oxlintrc.json": JSON.stringify({ jsPlugins: ["./shop.ts", "./app.ts"] }),
+          ".oxlintrc.json": JSON.stringify({
+            jsPlugins: ["./shop.ts", "./app.ts"],
+            rules: { "shop/direct": "error", "app/register": "error" },
+          }),
           "shop.ts": plugin("imports"),
           "app.ts": plugin("architecture"),
         },
       }),
-    /same sources/,
+    /same sources.*shop.*include.*app.*importsOnly/,
   );
+});
+
+await test("disabled rules leave the active plugin's source selection and reporting scope alone", () => {
+  const report = runLint(oxlint(), {
+    dependencies: ["oxlint"],
+    scope: [target],
+    files: {
+      ".oxlintrc.json": JSON.stringify({
+        jsPlugins: ["./shop.ts", "./app.ts"],
+        rules: { "shop/direct": "error", "app/register": "off" },
+      }),
+      "shop.ts": plugin("imports"),
+      "app.ts": plugin("architecture"),
+      [caller]: 'import "../store/private.ts";',
+      [target]: "export {};",
+      "fixtures/broken.ts": "const = ;",
+    },
+  });
+  assert.deepEqual(
+    report.findings.map((issue) => issue.rule),
+    ["shop/direct"],
+  );
+  assert.equal(report.configWarnings, undefined);
+  assert.equal(report.checked, 2);
 });

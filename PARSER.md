@@ -1,9 +1,22 @@
 # Source analysis
 
 `readProject` uses the pinned TypeScript compiler and its synchronous program, resolver and AST APIs.
-One program is created per nearest `tsconfig.json` or `jsconfig.json`. With neither present, the
-scanner uses NodeNext resolution. Native plugins receive plain facts and collections after the
+The nearest `tsconfig.json` or `jsconfig.json` supplies the starting point. With neither present,
+the scanner uses NodeNext resolution. Native plugins receive plain facts and collections after the
 programs have been disposed. The linter still parses the files it visits.
+
+## TypeScript project references
+
+For a solution config with `files: []`, Bretelles follows local `references` recursively.
+TypeScript's file lists determine which project owns an importer. A referenced project's
+settings take precedence over a parent's broad include. The scanner groups files by
+compiler settings and uses each group's aliases and module resolution.
+
+If two sibling configs claim the same file with different options, the scan names the
+file and both configs. Narrow their include lists or set `sources.tsconfig` to choose
+a single compiler config for this checkout. This explicit choice still honors `extends`
+and skips reference discovery. Missing local references and reference cycles fail the scan.
+References outside the checkout do not add project owners.
 
 ## Inventory and resolution
 
@@ -27,7 +40,8 @@ programs have been disposed. The linter still parses the files it visits.
   own phase, even when the statement retains runtime side effects.
 - A dependency records its original specifier, location, kind, requested bindings, phase,
   canonical target when known, and resolution. A workspace subpath can resolve to a file while
-  remaining `undeclared`. A package linked through `node_modules` from a separate checkout
+  remaining `undeclared`. If the inventory confirms that target, boundary rules see it
+  and selecting it also checks its importers. A package linked through `node_modules` from a separate checkout
   stays `external`. A relative import that reaches source code outside the root remains `outside`.
   The index skips `require` calls when the TypeScript checker resolves the identifier to a
   local implementation or parameter.

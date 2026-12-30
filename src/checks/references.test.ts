@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { defineRules, referencedOnce } from "../plugin.ts";
+import { defineRules, missingImports, referencedOnce } from "../plugin.ts";
 import { visitFixture } from "../../test/helpers/visits.ts";
 import { createFixture } from "../testing.ts";
 
@@ -75,4 +75,70 @@ await test("Only calls on the named chain count and computed arguments stay unkn
   assert.match(inspectChain("")[0]?.message ?? "", /more occurs 0 times/);
   assert.equal(inspectChain(".add(extra).add(extra)")[0]?.at.file, registry);
   assert.match(inspectChain(".add(resolve())")[0]?.message ?? "", /Cannot verify ui.add/);
+});
+
+await test("an indexed private workspace path keeps factory and registry identity for both forms of import", () => {
+  const entry = "packages/cart/entry.ts";
+  const factory = "packages/db/private.ts";
+  const options = {
+    from: "packages/cart/**",
+    createdBy: { file: factory, name: "page" },
+    in: { file: registry, name: "pages" },
+  };
+  using app = createFixture({
+    files: {
+      "package.json": JSON.stringify({ private: true, workspaces: ["packages/*"] }),
+      "packages/cart/package.json": JSON.stringify({
+        name: "@acme/cart",
+        exports: { ".": "./index.ts" },
+      }),
+      "packages/db/package.json": JSON.stringify({
+        name: "@acme/db",
+        exports: { ".": "./index.ts" },
+      }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          module: "ESNext",
+          moduleResolution: "bundler",
+          paths: {
+            "@acme/db/*": ["./packages/db/*"],
+            "@acme/cart/*": ["./packages/cart/*"],
+          },
+        },
+      }),
+      [factory]: "export function page() {}",
+      [entry]: 'import {page as make} from "@acme/db/private"; export const cart=make();',
+      [registry]: "export const pages=[];",
+    },
+  });
+  const rules = defineRules({
+    registered: { guideline: "Register every page.", rule: referencedOnce(options) },
+    imported: {
+      guideline: "Import every page.",
+      rule: missingImports(
+        {
+          from: registry,
+          phase: "runtime",
+          matching: { specifier: "@acme/db/private" },
+        },
+        () => "Import required.",
+      ),
+    },
+  });
+
+  for (const file of [entry, registry]) {
+    const found = visitFixture(rules, { root: app.root, scope: [file] });
+    assert.deepEqual(found.map((f) => f.rule).toSorted(), ["imported", "registered"]);
+  }
+
+  const edits = {
+    [entry]: 'import * as db from "@acme/db/private"; export const cart=db.page();',
+    [registry]: 'import * as catalog from "@acme/cart/entry"; export const pages=[catalog.cart];',
+  };
+  assert.deepEqual(visitFixture(rules, { root: app.root, edits }), []);
+  const empty = { ...edits, [registry]: 'import "@acme/cart/entry"; export const pages=[];' };
+  assert.deepEqual(
+    visitFixture(rules, { root: app.root, edits: empty }).map((f) => f.rule),
+    ["registered"],
+  );
 });

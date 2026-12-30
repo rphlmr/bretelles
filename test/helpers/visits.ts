@@ -13,7 +13,7 @@ export function visitPrograms(project: Project, rules: readonly HelperRule[]) {
   for (const file of project.files) {
     const node: SyntaxNode = { type: "Program" };
     const visitors = Object.entries(plugin.rules).map(([rule, definition]) => {
-      const guide = plugin.guidelines[`app/${rule}`];
+      const guide = plugin.guidelines[rule];
       assert.ok(guide);
 
       return definition.create({

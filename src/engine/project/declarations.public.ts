@@ -3,7 +3,8 @@ import * as ts from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
 import { JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript/sync";
 
-import { openCompiler, assertValid } from "./compiler.ts";
+import { openCompiler } from "./compiler.ts";
+import { assertValid } from "./tsconfig.ts";
 
 function references(source: ts.SourceFile) {
   const names = new Set(source.typeReferenceDirectives.map((ref) => ref.fileName));

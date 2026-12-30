@@ -12,6 +12,18 @@ import { dirname, join } from "node:path";
 
 export const config = "bretelles.config.ts";
 
+export function bunTests() {
+  const version = spawnSync("bun", ["--no-install", "--version"], { encoding: "utf8" });
+  const [major, minor] = (version.stdout ?? "").split(".").map(Number);
+  const available = version.status === 0 && (major > 1 || (major === 1 && minor >= 5));
+  const skip =
+    !available && process.env.BRETELLES_TEST_BUN !== "1" && "Bun 1.5+ is required for native lint.";
+
+  if (!skip) assert.ok(available, "Install Bun 1.5+ to run the Bun integration suite.");
+
+  return { skip };
+}
+
 export function success(result) {
   assert.equal(result.status, 0, result.stderr + result.stdout);
   return result.stdout;
@@ -60,6 +72,15 @@ export function createConsumer(packages = []) {
       ]),
     );
     const pkg = JSON.parse(readFileSync(join(cwd, "node_modules/bretelles/package.json"), "utf8"));
+    function example(guide, fragment) {
+      const markdown = readFileSync(join(cwd, "node_modules/bretelles", guide), "utf8");
+      const samples = [...markdown.matchAll(/```ts\n([\s\S]*?)\n```/g)]
+        .map((match) => match[1])
+        .filter((code) => code.includes(fragment));
+      assert.equal(samples.length, 1, `Expected one ${guide} example with ${fragment}`);
+
+      return samples[0];
+    }
     const bin = join("node_modules/bretelles", pkg.bin.bretelles);
     const cli = (...args) => run([bin, ...args]);
     const types = () => run(["node_modules/typescript/bin/tsc", "-p", "tsconfig.json"]);
@@ -82,7 +103,7 @@ export function createConsumer(packages = []) {
         include: ["*.ts", "src/**/*.ts"],
       }),
     );
-    return { cwd, pkg, run, write, cli, types, [Symbol.dispose]: () => sandbox.remove() };
+    return { cwd, pkg, run, write, cli, types, example, [Symbol.dispose]: () => sandbox.remove() };
   } catch (error) {
     sandbox.remove();
     throw error;

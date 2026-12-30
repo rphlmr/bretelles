@@ -6,7 +6,7 @@ import type { ModuleFacts, Signature } from "../engine/model/contract.public.ts"
 import type { PluginFile, RuleFactory } from "./contract.ts";
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
 import { readModule } from "./modules.public.ts";
-import { withRelatedFiles } from "./scope.public.ts";
+import { indexed, withRelatedFiles } from "./scope.public.ts";
 
 /** Check each selected source path once. Return a message to report at the start of the file. */
 export function onFile(
@@ -29,7 +29,7 @@ export function onFile(
     },
   });
 
-  return withRelatedFiles(create, []);
+  return withRelatedFiles(indexed(create), []);
 }
 
 type Facts = Pick<ModuleFacts, "aliases" | "globals" | "signatures" | "directExports">;
@@ -66,7 +66,7 @@ export function onEach<Key extends keyof Facts>(
     },
   });
 
-  return withRelatedFiles(create, []);
+  return withRelatedFiles(indexed(create), []);
 }
 
 /** A shared parameter limit with a project-specific test for caller-owned signatures. */

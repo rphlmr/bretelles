@@ -8,7 +8,47 @@ import { makeProject, makeWorkspace } from "../../../test/project/fixture.ts";
 const peerConfig = (file: string) =>
   JSON.stringify({ compilerOptions: { paths: { peer: [file] } } });
 
+const folderConfig = (folder: string) =>
+  JSON.stringify({
+    compilerOptions: { paths: { peer: [`./${folder}/value.ts`] } },
+    include: [folder],
+  });
+const solution = (...paths: string[]) =>
+  JSON.stringify({ files: [], references: paths.map((path) => ({ path })) });
+
 await describe("TypeScript project adapter", async () => {
+  await it("uses the config owning each source through nested references, independent of order", () => {
+    using project = makeProject({
+      "tsconfig.json": solution("./shared", "./web.json"),
+      "shared/tsconfig.json": solution("../web.json", "../api.json"),
+      "api.json": folderConfig("api"),
+      "web.json": folderConfig("web"),
+      "api/use.ts": 'import "peer";',
+      "api/value.ts": "export {};",
+      "web/use.ts": 'import "peer";',
+      "web/value.ts": "export {};",
+    });
+    const imports = () =>
+      project
+        .scan()
+        .imports()
+        .map(({ target }) => target);
+    assert.deepEqual(imports(), ["api/value.ts", "web/value.ts"]);
+    project.write("test.json", folderConfig("web"));
+    project.write("tsconfig.json", solution("./test.json", "./shared"));
+    assert.deepEqual(imports(), ["api/value.ts", "web/value.ts"]);
+    project.write("test.json", folderConfig("web").replace("web/value", "api/value"));
+    assert.throws(imports, /web\/.*\.ts.*test\.json.*web\.json/);
+    assert.equal(
+      project.scan({ tsconfig: "web.json" }).imports({ from: "web/use.ts" })[0]?.target,
+      "web/value.ts",
+    );
+    project.write("tsconfig.json", solution("./missing.json"));
+    assert.throws(imports, /tsconfig\.json.*missing\.json/);
+    project.write("tsconfig.json", solution("./tsconfig.json"));
+    assert.throws(imports, /[Cc]ircular.*tsconfig\.json/);
+  });
+
   await it("should resolve inherited path aliases for every static form including require and dynamic import", () => {
     using project = makeProject({
       "config/shared.json": JSON.stringify({

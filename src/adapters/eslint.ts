@@ -43,9 +43,11 @@ export function eslint<C extends readonly object[] = readonly object[]>(
 
   return createLinter({
     label,
+    files: parsed.files,
     warnings,
     rules: rules === undefined ? {} : rules,
     engine: "eslint",
+    eslintFlags: loader,
     unconfirmed(context) {
       const { files } = context.report;
 

@@ -378,7 +378,7 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
     Object.freeze(dependency);
   }
 
-  return { dependencies, computed, exports, bindings, edges, locate };
+  return { dependencies, computed, exports, bindings, locate };
 }
 
 /** Observe dependencies in the caller's compiler context without evaluating its other syntax. */
@@ -390,7 +390,7 @@ export function readDependencies(input: ModuleInput) {
 export function readModule(input: ModuleInput): ModuleFacts {
   const { file, source, checker } = input;
   const syntax = createSyntaxReader({ file, source, checker, locate: location(input) });
-  const { dependencies, computed, exports, bindings, edges, locate } = collectDependencies(
+  const { dependencies, computed, exports, bindings, locate } = collectDependencies(
     input,
     syntax.visit,
   );
@@ -401,6 +401,6 @@ export function readModule(input: ModuleInput): ModuleFacts {
     computed,
     ...exports,
     ...syntax.finish(),
-    ...readValues({ source, locate, bindings, edges }),
+    ...readValues({ source, locate, bindings, sources: input.sources }),
   };
 }

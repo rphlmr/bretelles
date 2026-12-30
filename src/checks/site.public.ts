@@ -9,7 +9,7 @@ function includes(names: Names, name: string) {
   return typeof names === "string" ? names === name : names.includes(name);
 }
 
-/** Resolved endpoints of an import. Only declared package exports can supply package targets. */
+/** Indexed endpoints, including private workspace files. Check edge.resolution for export visibility. */
 export interface ImportSite {
   /** Snapshot shared by all imports, including files outside the selected scope. */
   readonly project: IndexedProject;

@@ -1,4 +1,4 @@
-import { importers, withRelatedFiles } from "./scope.public.ts";
+import { importers, indexed, withRelatedFiles } from "./scope.public.ts";
 import { importsAcross as across } from "../checks/across.public.ts";
 import type { ImportPredicate } from "../checks/import-check.public.ts";
 import * as checks from "../checks/imports.public.ts";
@@ -8,6 +8,7 @@ import { booleanResult } from "../engine/config/validation.public.ts";
 import { importSite, type ImportSite } from "../checks/site.public.ts";
 import type { HelperRule, PluginFile, ProjectIssue, RuleFactory, SyntaxNode } from "./contract.ts";
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
+import { localTarget } from "../engine/model/contract.public.ts";
 import { hasInventory } from "./modules.public.ts";
 
 // Always visit the importer so the host applies its overrides and inline directives.
@@ -21,8 +22,8 @@ function* sites({ file, project }: PluginFile) {
   if (!from) throw new Error(`Unindexed importer "${file}".`);
 
   for (const edge of project.modules.get(file)?.dependencies ?? []) {
-    const local = edge.resolution === "source" || edge.resolution === "package_export";
-    const to = local && edge.target ? project.sources.get(edge.target) : undefined;
+    const target = localTarget(project, edge);
+    const to = target ? project.sources.get(target) : undefined;
 
     if (selected || (to && project.selected.has(to.file)))
       yield importSite(project, { from, edge, to });
@@ -54,7 +55,10 @@ function inspectImport(test: ImportPredicate, site: ImportSite): ProjectIssue | 
   };
 }
 
-const predicates = new WeakMap<RuleFactory, ImportPredicate>();
+// A rule package can have its own installation of the SDK. Only share the
+// immutable predicate. Active rules and reports belong to this visitor's run.
+const predicate = Symbol.for("bretelles.importPredicate.v1");
+type ImportFactory = RuleFactory & { readonly [predicate]?: ImportPredicate };
 
 function native<Args extends unknown[]>(build: (...args: Args) => ImportPredicate) {
   return (...args: Args): RuleFactory => {
@@ -68,9 +72,9 @@ function native<Args extends unknown[]>(build: (...args: Args) => ImportPredicat
         }
       },
     });
-    predicates.set(create, inspect);
+    Object.defineProperty(create, predicate, { value: inspect });
 
-    return withRelatedFiles(create, importers);
+    return withRelatedFiles(indexed(create), importers);
   };
 }
 
@@ -108,7 +112,7 @@ export function firstMatchingImport<const Name extends string>(
 ): readonly HelperRule<Name>[] {
   if (include) assertVisitor(include);
 
-  const selections = new WeakMap<SyntaxNode, Selection>();
+  const registrations = new WeakMap<SyntaxNode, Map<string | object, Selection>>();
   function choose(input: PluginFile, selection: Selection) {
     const reports = new Map<number, ProjectIssue[]>();
     const ordered = [...selection.active].toSorted(([a], [b]) => a - b);
@@ -132,35 +136,41 @@ export function firstMatchingImport<const Name extends string>(
   }
 
   return rules.flat().map((entry, rank) => {
-    const inspect = predicates.get(entry.rule);
+    const inspect = (entry.rule as ImportFactory)[predicate];
 
     if (!inspect) throw new TypeError(`Use an indexed import helper for "${entry.name}".`);
 
     return {
       ...entry,
-      rule: withRelatedFiles((context, input) => {
-        return {
-          Program(node) {
-            let selection = selections.get(node);
+      rule: withRelatedFiles(
+        indexed((context, input) => {
+          // A single Program can run the same plugin under multiple aliases.
+          const namespace = context.id?.includes("/")
+            ? context.id.slice(0, context.id.lastIndexOf("/"))
+            : input.session;
+          return {
+            Program(node) {
+              const groups = registrations.get(node) ?? new Map<string | object, Selection>();
+              const selection = groups.get(namespace) ?? {
+                active: new Map<number, ImportPredicate>(),
+              };
+              selection.active.set(rank, inspect);
+              groups.set(namespace, selection);
+              registrations.set(node, groups);
+            },
+            "Program:exit"(node) {
+              const selection = registrations.get(node)?.get(namespace);
 
-            if (!selection) {
-              selection = { active: new Map() };
-              selections.set(node, selection);
-            }
+              if (!selection) throw new Error("Missing Program visit for ordered import checks.");
 
-            selection.active.set(rank, inspect);
-          },
-          "Program:exit"(node) {
-            const selection = selections.get(node);
+              selection.reports ??= choose(input, selection);
 
-            if (!selection) throw new Error("Missing Program visit for ordered import checks.");
-
-            selection.reports ??= choose(input, selection);
-
-            for (const issue of selection.reports.get(rank) ?? []) reportAt(context, issue);
-          },
-        };
-      }, importers),
+              for (const issue of selection.reports.get(rank) ?? []) reportAt(context, issue);
+            },
+          };
+        }),
+        importers,
+      ),
     };
   });
 }

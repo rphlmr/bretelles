@@ -1,15 +1,25 @@
 import { realpathSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import * as z from "zod";
 
 import { isRecord } from "../engine/config/validation.public.ts";
-import { sharedSources, type Guidance, type Linter, type LinterFinding } from "../linters.ts";
+import { assertCoverage } from "../definitions/selection.public.ts";
+import {
+  sharedSources,
+  type Guidance,
+  type Linter,
+  type LinterFinding,
+  type SharedProject,
+  type PrepareInput,
+} from "../linters.ts";
 import { projectAdvice } from "../plugin/diagnostics.public.ts";
 import { readProject } from "../project.ts";
 import { discover, type Host } from "./catalog.ts";
-import { shareSnapshot, type SharedProject } from "../plugin/snapshot.public.ts";
+import { inspectGuidance } from "./activation.ts";
+import { guidanceFor, type Catalog } from "./guidance.ts";
+import { shareSnapshot } from "../plugin/snapshot.public.ts";
 import { runNative, type Context } from "./native.ts";
-import type { NativeFinding, NativeReport } from "./report.ts";
+import type { NativeReport } from "./report.ts";
 import { checkSuppressions } from "./suppressions.ts";
 
 export { localCommand, pathIn, type Context } from "./native.ts";
@@ -23,12 +33,28 @@ export type Rules<Name extends string> = Readonly<
 >;
 
 export const pluginOptions = z.strictObject({
+  files: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .refine(
+          (pattern) =>
+            !/^(?:!|\/|[A-Za-z]:)|\\|\0/.test(pattern) && !pattern.split("/").includes(".."),
+          "Use positive, root-relative globs in files.",
+        ),
+    )
+    .min(1)
+    .exactOptional(),
   denyWarnings: z.boolean().exactOptional(),
   reviewWarnings: z.array(z.string().trim().min(1)).exactOptional(),
 });
 
 /** Common execution flags. Native configurations still determine enabled rules and severity. */
 export interface PluginFlags<Name extends string = string> {
+  /** Root-relative POSIX globs owned by this adapter for targeted checks. Full lint uses the native config. */
+  readonly files?: readonly string[];
   /** Ask the linter to fail on warnings. Defaults to false. Configuration hints from Bretelles remain non-blocking. */
   readonly denyWarnings?: boolean;
   /** Treat warnings from these guided rule IDs as reviews. Native errors and failed exits always block. */
@@ -75,6 +101,7 @@ function annotations(label: string, input: Rules<string>): Guidance[] {
 }
 
 interface Adapter extends Host {
+  files?: readonly string[] | undefined;
   warnings: ReturnType<typeof warningPolicy>;
   rules: Rules<string>;
   unconfirmed: (
@@ -87,6 +114,9 @@ interface Adapter extends Host {
 export function createLinter(adapter: Adapter): Linter {
   const { label, canonical = (key) => key } = adapter;
   const linter = adapter.engine;
+  const patterns = adapter.files?.map((pattern) => pattern.replace(/^\.\//, ""));
+  const accepts =
+    patterns && ((file: string) => patterns.some((pattern) => posix.matchesGlob(file, pattern)));
   const explicit = new Map<string, Guidance>();
 
   for (const checked of annotations(label, adapter.rules)) {
@@ -99,25 +129,47 @@ export function createLinter(adapter: Adapter): Linter {
 
   const review = new Set(adapter.warnings.reviewWarnings.map(canonical));
 
-  function isReview({ rule, severity }: Pick<NativeFinding, "rule" | "severity">) {
-    return severity === "warning" && rule !== null && review.has(canonical(rule));
-  }
-
   function summarize(
-    { report, failed, files }: ReturnType<typeof runNative>,
+    { report, failed, files, checkedFiles, inspected }: NonNullable<ReturnType<typeof runNative>>,
     {
       root,
       env,
       project,
       rules,
+      plugins,
+      discovery,
     }: Context & {
       project: SharedProject["project"] | undefined;
-      rules: ReadonlyMap<string, Guidance>;
+      rules: ReturnType<typeof guidanceFor>;
+      plugins: Catalog;
+      discovery: boolean;
     },
   ) {
     const { checked, findings } = report;
+    // ESLint permits different plugin objects under one alias in a single
+    // config. For checks, resolve only reporters that could receive advice.
+    const reporters = discovery
+      ? inspected
+      : adapter.engine === "eslint"
+        ? [
+            ...new Set(
+              findings
+                .filter(({ rule }) => rule && rules.fromPlugin(rule))
+                .map(({ at }) => at.file),
+            ),
+          ]
+        : undefined;
+    const resolved =
+      discovery || reporters?.length
+        ? inspectGuidance(
+            { root, env, host: adapter, plugins, rules, canonical, files: reporters ?? [] },
+            findings,
+          )
+        : undefined;
+    const guidance = discovery ? resolved?.guidance : undefined;
 
-    const unresolved = new Set(rules.keys());
+    // Installing a shared plugin does not opt into every rule it publishes.
+    const unresolved = new Set(explicit.keys());
 
     for (const finding of findings) {
       if (finding.rule) unresolved.delete(canonical(finding.rule));
@@ -126,7 +178,12 @@ export function createLinter(adapter: Adapter): Linter {
     // A diagnostic already proves activation. Only look up the remaining names, once per run.
     let unconfirmed: Iterable<string> = [];
 
-    if (unresolved.size) {
+    if (guidance) {
+      for (const entry of guidance)
+        if (entry.status === "enabled") unresolved.delete(canonical(entry.name));
+
+      unconfirmed = unresolved;
+    } else if (unresolved.size) {
       try {
         unconfirmed = adapter.unconfirmed({ root, env, report, unresolved });
       } catch {
@@ -142,7 +199,7 @@ export function createLinter(adapter: Adapter): Linter {
     );
 
     const mapped = findings.map(({ rule, at, severity, original }): LinterFinding => {
-      const extra = rule === null ? undefined : rules.get(canonical(rule));
+      const extra = rule === null ? undefined : (resolved ?? rules).at(rule, at.file);
       return {
         linter,
         rule: extra?.name ?? rule ?? linter,
@@ -151,7 +208,9 @@ export function createLinter(adapter: Adapter): Linter {
         ...(extra
           ? projectAdvice(original.message, extra.guideline)
           : { message: original.message }),
-        ...(isReview({ rule, severity }) && { review: true }),
+        ...(extra &&
+          severity === "warning" &&
+          review.has(canonical(extra.name)) && { review: true }),
         original,
       };
     });
@@ -165,6 +224,8 @@ export function createLinter(adapter: Adapter): Linter {
 
     return {
       checked,
+      ...(checkedFiles && { checkedFiles }),
+      ...(guidance && { guidance }),
       findings: diagnostics,
       ...(suppressions.length && { suppressions }),
       ...(configWarnings.length && { configWarnings }),
@@ -174,44 +235,51 @@ export function createLinter(adapter: Adapter): Linter {
         failed ||
         suppressions.length > 0 ||
         (adapter.warnings.denyWarnings &&
-          findings.some((finding) => finding.severity === "warning" && !isReview(finding))),
+          mapped.some((finding) => finding.severity === "warning" && !finding.review)),
     };
   }
 
-  function prepare(input: string, mode: "rules" | "check"): Linter {
-    const root = realpathSync(input);
+  function prepare(input: PrepareInput): Linter | undefined {
+    const root = realpathSync(input.root);
+    const file = input.mode === "rules" ? input.file : undefined;
+    const checking = input.mode === "check" || input.mode === "discover";
+
+    if (file && accepts && !accepts(file)) return;
+
     const env = {
       ...process.env,
       PATH: [join(root, "node_modules/.bin"), process.env.PATH].filter(Boolean).join(delimiter),
       BRETELLES_PLUGIN_SNAPSHOT: undefined,
     };
-    const plugins = discover({ root, env, mode }, adapter);
-    const sources = sharedSources(plugins.sources);
-    const rules = new Map(explicit);
+    const plugins = discover({ ...input, root, env }, adapter);
 
-    for (const entry of plugins.guidance) {
-      const key = canonical(entry.name);
+    if (file && plugins.inventory && !plugins.inventory.includes(file)) return;
 
-      if (explicit.has(key)) continue;
+    const sources =
+      input.mode === "rules" ? undefined : sharedSources(input.sources, plugins.sources);
+    const rules = guidanceFor({ plugins, explicit, canonical, label });
 
-      const previous = rules.get(key);
+    if (adapter.engine === "bun" && (file || checking)) rules.assertUnambiguous();
 
-      if (previous && previous.guideline !== entry.guideline)
-        throw new Error(`Conflicting ${label} plugin guidelines for "${key}".`);
+    const guidance = file
+      ? inspectGuidance({ root, env, host: adapter, plugins, rules, canonical, files: [file] })
+          ?.guidance
+      : rules.catalog;
 
-      rules.set(key, entry);
-    }
+    if (!guidance) return;
 
-    for (const id of review) {
-      if (!rules.has(id)) throw new TypeError(`Provide a guideline for review warning "${id}".`);
-    }
+    if (checking)
+      for (const id of review) {
+        if (!rules.keys.has(id))
+          throw new TypeError(`Provide a guideline for review warning "${id}".`);
+      }
 
     return {
       name: linter,
       supportsStrict: true,
-      guidance: Object.freeze([...rules.values()]),
+      guidance: Object.freeze(guidance),
       ...(sources && { sources }),
-      run({ root: checkout, scope, snapshot, strict = false }) {
+      run({ root: checkout, scope, snapshot, strict }) {
         if (realpathSync(checkout) !== root)
           throw new Error("Resolve plugins in the checkout being linted.");
 
@@ -227,7 +295,11 @@ export function createLinter(adapter: Adapter): Linter {
                 adapter.engine === "bun" ? "json" : "v8",
               )
             : undefined;
-        const nativeEnv = { ...env, ...shared?.env };
+        const nativeEnv = {
+          ...env,
+          ...shared?.env,
+          ...(!sources && { BRETELLES_PLUGIN_SNAPSHOT: "disabled" }),
+        };
         const project = shared?.project;
         const expand = !!(
           scope.length &&
@@ -237,14 +309,28 @@ export function createLinter(adapter: Adapter): Linter {
           root,
           env: nativeEnv,
           scope,
-          strict,
+          strict: strict ?? false,
+          verify: strict !== undefined,
+          discover: input.mode === "discover",
+          accepts: scope.length ? accepts : undefined,
           expand,
           relatedFiles: expand ? plugins.relatedFiles(nativeEnv) : undefined,
           inventory: plugins.inventory,
+          traversal: plugins.traversal,
           denyWarnings: adapter.warnings.args.length > 0,
         });
 
-        return summarize(result, { root, env: nativeEnv, rules, project: index });
+        if (!result)
+          return { checked: 0, checkedFiles: [], failed: false, findings: [], guidance: [] };
+
+        return summarize(result, {
+          root,
+          env: nativeEnv,
+          rules,
+          project: index,
+          plugins,
+          discovery: input.mode === "discover",
+        });
       },
     };
   }
@@ -255,7 +341,14 @@ export function createLinter(adapter: Adapter): Linter {
     guidance: Object.freeze([...explicit.values()]),
     prepare,
     run(input) {
-      return prepare(input.root, "check").run(input);
+      const prepared = prepare({ root: input.root, mode: "check", scope: input.scope });
+
+      if (!prepared) throw new Error(`${label} did not prepare a check.`);
+
+      const report = prepared.run(input);
+      assertCoverage({ root: input.root, scope: input.scope, reports: [report] });
+
+      return report;
     },
   };
 }

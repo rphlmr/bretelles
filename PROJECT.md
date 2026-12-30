@@ -6,9 +6,11 @@ a rule needs to follow imports, inspect related files or compare declarations wi
 
 ## Use the same selection in the editor and CLI
 
-Set `sources` on the plugin. With `sources: {}`, Bretelles uses the defaults described
-[below](#select-project-sources). Omit `sources` for local visitors that only need
-the linter's AST. For a cross-file check, the editor and CLI use the same source selection.
+Set `sources` on an indexed plugin. With `sources: {}`, the CLI and `runLint`
+use the checkout's selection or the [defaults](#select-project-sources).
+Omit `sources` for local visitors that only need the linter's AST. Direct native
+lint commands and editors load the plugin independently. Put explicit source
+settings on the plugin if those hosts should use the same selection.
 
 ```ts
 // lint/shop.ts
@@ -53,9 +55,55 @@ export const bretelles = defineBretelles({
 Running `bretelles rules` reads the guidelines without building the index. Running
 `bretelles check` launches the linter. The temporary index is removed when the linter exits.
 All plugins using the shared index must agree on `sources`, including across adapters.
-If you also set `defineBretelles({ sources, linters })` for `explain`, use the same options.
+A nonempty selection constrains the whole index. Declare the selection once in
+`defineBretelles({ sources, linters })` and let shared packages opt in with `sources: {}`.
+Without a checkout selection, a restrictive plugin cannot silently narrow another
+plugin's defaults. Conflicts report the participants and their options.
+
+An installed plugin can mix syntax checks and indexed checks. Oxlint can skip
+the index when only syntax checks are active. ESLint lets inline comments enable
+rules, including in an importer outside the requested paths. The index remains
+available when an indexed rule might run there. A project that disables inline
+configuration globally with `linterOptions: { noInlineConfig: true }` can skip the
+index when its ESLint settings activate only syntax checks.
+
 For an independent parser, provide a `project(root)` loader instead of `sources`.
 Bretelles still discovers the guidelines and leaves the loader in charge of its data.
+
+### Lint an unsaved editor buffer
+
+A persistent host owns the run boundary. Supply any open buffers through `edits`
+and call `reset()` once before the next batch. Keep the edits stable during a run.
+This example reuses one ESLint instance and a shared rule group.
+
+```ts
+import { resolve } from "node:path";
+import { ESLint } from "eslint";
+import { readProject } from "bretelles";
+import { definePlugin } from "bretelles/plugin";
+import { shared } from "@acme/eslint-plugin-guard";
+
+const edits: Record<string, string> = {};
+const policy = definePlugin({
+  name: "policy",
+  rules: shared,
+  project: (root) => readProject({ root, edits, include: ["src/**"] }),
+});
+const eslint = new ESLint({
+  overrideConfigFile: true,
+  overrideConfig: [{ plugins: { policy }, rules: { "policy/no-raw-db": "error" } }],
+});
+
+export function lintBuffer(file: string, text: string) {
+  edits[file] = text;
+  policy.reset();
+  return eslint.lintText(text, { filePath: resolve(file) });
+}
+```
+
+Use checkout-relative paths for existing files and delete an entry when its buffer
+closes. Without an overlay, indexed checks see saved files. Without a reset, a
+long-lived plugin can reuse stale facts. Each CLI invocation starts a fresh session.
 
 ## Check a path
 
@@ -83,9 +131,11 @@ All three run a single lint pass. A custom resolver or a rule with unknown
 native discovery. The results still contain only findings on requested paths and
 related plugin findings. Without paths, the native linter checks its full selection.
 
-In JSON, `checked` counts selected implementations in the shared index and
-`linters[].checked` counts files the native linters visited. Without an index,
-`checked` is zero. Direct calls such as `oxlint src/store/private.ts` only run
+In JSON, `index.selected` counts selected implementations, `index.total` counts all
+implementations and `index.imports` counts imports from the selected implementations.
+`index.importsOnly` reports additional callers when present. Without a shared index,
+`index` is `null`. Each `linters[].checked` counts files the native host visited,
+including extra reporting files. Direct calls such as `oxlint src/store/private.ts` only run
 listeners for native files that Oxlint visits.
 
 If all requested files fall outside the index or are retained only as targets,
@@ -113,6 +163,8 @@ These options control the index. Native lint selection remains in the linter con
 | `importsOnly` | Index a caller's imports without adding it to the implementation graph. Useful for tests and configuration files. |
 | `pathsOnly` | Include matching filenames, even assets, without parsing them. Takes precedence over `importsOnly`. |
 | `treatRootAsPackage` | Defaults to `true`. Set to `false` if the root package only manages workspaces. |
+| `tsconfig` | One checkout-relative configuration file, such as `"tsconfig.app.json"`. Applies its compiler options to all scanned files. |
+| `workspaces` | Override workspace discovery with directory globs, such as `["packages/*", "!packages/examples"]`. Exclusions win. An empty array selects no child workspaces. |
 
 For example, `analyze: ["src/**", "!**/*.test.ts"]` keeps tests as possible import
 targets. To inspect what those tests import, use `importsOnly: ["**/*.test.ts"]`
@@ -121,6 +173,8 @@ instead. An exclusion from `analyze` takes precedence over `importsOnly`.
 With `treatRootAsPackage: false`, `scripts/check.ts` has `workspace: null`. With the
 default, it has `workspace: ""` and the root package name participates in resolution.
 In both cases `packages/cart/src/index.ts` belongs to the declared `packages/cart` workspace.
+By default Bretelles reads `packages` from `pnpm-workspace.yaml` when present, then
+falls back to `package.json` workspaces. It never needs to run pnpm.
 
 The root `bretelles.config.ts` is skipped by default. Include it in `importsOnly` to count it
 as a caller. The same option works for `oxlint.config.ts`, which otherwise follows normal

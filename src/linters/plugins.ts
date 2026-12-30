@@ -1,40 +1,44 @@
-import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parse, type ParseError } from "jsonc-parser";
+import { readJsonConfig } from "../definitions/oxlint-config.public.ts";
 import type { SourceOptions } from "../engine/scan.public.ts";
 import { pluginMetadata, type ScopedPlugin } from "../plugin/scope.public.ts";
 import type { Guidance } from "../linters.ts";
-import { eslintIgnores, type ConfigFile } from "./config-files.ts";
+import { configFor, eslintIgnores, type ConfigFile } from "./config-files.ts";
+import { nativeName } from "./plugin-name.public.ts";
+import { pathIn } from "../definitions/selection.public.ts";
+import { level, type Level } from "./levels.ts";
 
 interface Registration extends ScopedPlugin {
   meta: { name: string };
   guidelines: Record<string, { guideline: string }>;
-  [pluginMetadata]: { sources?: SourceOptions };
+  [pluginMetadata]: {
+    sources?: SourceOptions;
+    indexed: readonly string[];
+    plan: (active: ReadonlySet<string>) => ScopedPlugin["relatedFiles"];
+  };
 }
 
-function isBretellesPlugin(value: unknown): value is Registration {
-  return typeof value === "object" && !!value && Object.hasOwn(value, pluginMetadata);
-}
+export function isBretellesPlugin(value: unknown): value is Registration {
+  if (typeof value !== "object" || !value) return false;
 
-// Oxlint and Bun shorten package-style names. A configured alias always wins.
-function nativeName(name: string) {
-  return name
-    .replace(/\/(?:eslint|oxlint)-plugin$/, "")
-    .replace(/(^|\/)(?:eslint|oxlint)-plugin-/, "$1");
-}
+  if (Object.hasOwn(value, pluginMetadata)) return true;
 
-function readConfig(path: string) {
-  const errors: ParseError[] = [];
-  const data: unknown = parse(readFileSync(path, "utf8"), errors, { allowTrailingComma: true });
+  if (Object.hasOwn(value, Symbol.for("bretelles.plugin.v1")))
+    throw new Error(
+      "Incompatible Bretelles plugin. Rebuild the plugin against the installed Bretelles SDK.",
+    );
 
-  if (errors.length) throw new Error(`Invalid JSON in ${path}.`);
-
-  return data;
+  return false;
 }
 
 type Specifier = string | { name: string; specifier: string };
 type Section = {
+  rules?: Record<string, unknown>;
+  linterOptions?: { noInlineConfig?: boolean };
+  files?: unknown;
+  basePath?: unknown;
+  ignores?: unknown;
   plugins?: Record<string, unknown> | Specifier[];
   jsPlugins?: Specifier[];
   extends?: (string | Section)[];
@@ -42,92 +46,264 @@ type Section = {
   lint?: Section;
 };
 
-// Inspect native declarations only. Importing a helper in a config is not registration.
-export async function collectPlugins(configs: ConfigFile[]) {
-  const entries = new Map<Registration, Set<string>>();
+export interface Declaration {
+  configFile: string;
+  files?: string[] | null;
+  rules: Record<string, Level>;
+}
+
+interface Layer extends ConfigFile {
+  owner: string;
+}
+
+interface RegistrationSite {
+  plugin: Registration;
+  name: string;
+  configFile: string;
+}
+
+interface OtherRegistration {
+  owner: string;
+  name: string;
+  rules: object;
+}
+
+// Bun's ESLint flavor can bind one alias to multiple objects but does not
+// expose the active object. Keep only IDs also exported by another plugin.
+function otherPlugin(value: unknown, site: { owner: string; alias?: string | undefined }) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("rules" in value) ||
+    !value.rules ||
+    typeof value.rules !== "object"
+  )
+    return;
+
+  const meta = "meta" in value && value.meta;
+  const name =
+    site.alias ??
+    (meta && typeof meta === "object" && "name" in meta && typeof meta.name === "string"
+      ? nativeName(meta.name)
+      : undefined);
+
+  if (!name) return;
+
+  return { owner: site.owner, name, rules: value.rules };
+}
+
+// Importing a helper in a config is not registration. Keep the consumer of
+// each extended config, since multiple packages can extend the same base.
+export async function collectPlugins(configs: ConfigFile[], explicit: readonly string[] = []) {
+  const entries: RegistrationSite[] = [];
+  const other: OtherRegistration[] = [];
+  const declarations: Declaration[] = [];
+  const configFiles: string[] = [];
+  const inline = new Set<string>();
   const seen = new Set<string>();
   const checkChildren =
     !process.versions.bun && configs.filter((file) => file.kind === "eslint").length > 1;
-  const ignored: ((file: string) => boolean)[] = [];
+  const traversal: { directory: string; reopened: boolean }[] = [];
+  const filters = new Map<string, (file: string) => boolean>();
+  const blocked = new Set<string>();
+  const allConfigs = configs.map((file) => pathIn(process.cwd(), file.path));
+  const requested = new Set(explicit.map((path) => configFor(`${path}/`, allConfigs)));
 
-  function add(value: unknown, alias?: string) {
-    if (!isBretellesPlugin(value)) return;
+  function add(value: unknown, site: { owner: string; alias?: string | undefined }) {
+    if (!isBretellesPlugin(value)) {
+      const registration = process.versions.bun && otherPlugin(value, site);
 
-    const aliases = entries.get(value) ?? new Set<string>();
-    aliases.add(alias ?? nativeName(value.meta.name));
-    entries.set(value, aliases);
-  }
-
-  async function load(entry: Specifier, path: string) {
-    const { specifier, name } =
-      typeof entry === "string" ? { specifier: entry, name: undefined } : entry;
-    const url = isAbsolute(specifier)
-      ? pathToFileURL(specifier).href
-      : import.meta.resolve(specifier, pathToFileURL(path).href);
-    const module = await import(url);
-    add(module.default ?? module, name);
-  }
-
-  async function section(config: Section, file: ConfigFile) {
-    const { kind, path } = file;
-
-    if (kind === "bun") {
-      const list = config.lint?.plugins;
-
-      if (Array.isArray(list)) for (const item of list) await load(item, path);
+      if (registration) other.push(registration);
 
       return;
     }
 
+    entries.push({
+      plugin: value,
+      name: site.alias ?? nativeName(value.meta.name),
+      configFile: site.owner,
+    });
+  }
+
+  async function load(entry: Specifier, file: Layer) {
+    const { specifier, name } =
+      typeof entry === "string" ? { specifier: entry, name: undefined } : entry;
+    const url = isAbsolute(specifier)
+      ? pathToFileURL(specifier).href
+      : import.meta.resolve(specifier, pathToFileURL(file.path).href);
+    const module = await import(url);
+    add(module.default ?? module, { owner: file.owner, alias: name });
+  }
+
+  async function section(config: Section, file: Layer) {
+    const { kind, path, owner } = file;
+
     for (const base of config.extends ?? []) {
       if (typeof base !== "string") await section(base, file);
-      else if (kind === "oxlint") await visit({ kind, path: resolve(dirname(path), base) });
+      else if (kind === "oxlint") await visit({ kind, path: resolve(dirname(path), base), owner });
+    }
+
+    const settings = kind === "bun" ? config.lint : config;
+
+    if (settings?.rules) {
+      const files = settings.files;
+      declarations.push({
+        configFile: owner,
+        ...(files !== undefined && {
+          files:
+            Array.isArray(files) && files.every((item) => typeof item === "string") ? files : null,
+        }),
+        rules: Object.fromEntries(
+          Object.entries(settings.rules).map(([id, value]) => [id, level(value)]),
+        ),
+      });
+    }
+
+    if (kind === "bun") {
+      const list = settings?.plugins;
+
+      if (Array.isArray(list)) for (const item of list) await load(item, file);
+
+      return;
     }
 
     if (kind === "eslint") {
-      for (const [name, value] of Object.entries(config.plugins ?? {})) add(value, name);
+      for (const [alias, value] of Object.entries(config.plugins ?? {}))
+        add(value, { owner, alias });
     } else {
-      for (const item of config.jsPlugins ?? []) await load(item, path);
+      for (const item of config.jsPlugins ?? []) await load(item, file);
     }
 
     for (const override of config.overrides ?? []) await section(override, file);
   }
 
-  async function visit(file: ConfigFile) {
-    if (seen.has(file.path) || ignored.some((skips) => skips(file.path))) return;
+  async function visit(file: Layer) {
+    const key = `${file.owner}\0${file.path}`;
 
-    seen.add(file.path);
+    if (seen.has(key)) return;
+
+    seen.add(key);
     const config = /\.jsonc?$/.test(file.path)
-      ? readConfig(file.path)
+      ? readJsonConfig(file.path)
       : (await import(pathToFileURL(file.path).href)).default;
-    const sections = [await config].flat(Infinity);
+    const sections: Section[] = [await config].flat(Infinity);
 
-    if (checkChildren) ignored.push(eslintIgnores(file.path, sections));
+    if (file.kind === "eslint") {
+      if (checkChildren) filters.set(file.owner, eslintIgnores(file.path, sections));
+
+      // ESLint permits enabling an indexed rule in an inline directive at
+      // an importer outside the requested scope, even when its default is off.
+      const controls = sections.filter((item) => item?.linterOptions?.noInlineConfig !== undefined);
+
+      if (
+        !controls.length ||
+        controls.some(
+          (item) =>
+            !item.linterOptions?.noInlineConfig || item.basePath || item.files || item.ignores,
+        )
+      )
+        inline.add(file.owner);
+    }
 
     for (const item of sections) if (item) await section(item, file);
   }
 
-  for (const file of configs) await visit(file);
+  for (const file of configs) {
+    const owner = pathIn(process.cwd(), file.path);
+    // ESLint consults the nearest parent config at each directory boundary.
+    // Once a child is active, its own ignores replace those of its ancestors.
+    const directory = posix.dirname(owner);
+    const parent =
+      checkChildren && file.kind === "eslint" ? configFor(directory, allConfigs) : undefined;
 
-  return entries;
+    if (parent && (blocked.has(parent) || filters.get(parent)?.(file.path))) {
+      const reopened = requested.has(owner);
+      traversal.push({ directory, reopened });
+
+      if (!reopened) {
+        blocked.add(owner);
+        continue;
+      }
+    }
+
+    configFiles.push(owner);
+    await visit({ ...file, owner });
+  }
+
+  return { entries, other, declarations, inline, configFiles, traversal };
 }
 
-export function describePlugins(entries: ReadonlyMap<Registration, ReadonlySet<string>>) {
+export function describePlugins({
+  entries,
+  other,
+  declarations,
+  inline,
+  configFiles,
+  traversal,
+}: Awaited<ReturnType<typeof collectPlugins>>) {
   const guidance: Guidance[] = [];
-  const sources: SourceOptions[] = [];
+  const conflicts = new Set<string>();
+  const sources: { name: string; sources: SourceOptions; rules: string[] }[] = [];
+  const plans: ScopedPlugin["relatedFiles"][] = [];
 
-  for (const [plugin, aliases] of entries) {
-    const options = plugin[pluginMetadata].sources;
+  for (const { plugin, name, configFile } of entries) {
+    const metadata = plugin[pluginMetadata];
 
-    if (options) sources.push(options);
+    for (const [rule, { guideline }] of Object.entries(plugin.guidelines)) {
+      const id = `${name}/${rule}`;
+      guidance.push({ name: id, guideline, configFile });
 
-    for (const name of aliases) {
-      for (const [id, { guideline }] of Object.entries(plugin.guidelines)) {
-        const rule = id.slice(plugin.meta.name.length + 1);
-        guidance.push({ name: `${name}/${rule}`, guideline });
-      }
+      if (
+        other.some(
+          (site) =>
+            site.name === name &&
+            (site.owner === configFile ||
+              site.owner === "bunfig.toml" ||
+              configFile === "bunfig.toml") &&
+            Object.hasOwn(site.rules, rule),
+        )
+      )
+        conflicts.add(id);
+    }
+
+    if (!metadata.sources) continue;
+
+    const selected = new Set(
+      metadata.indexed.filter((rule) => {
+        if (inline.has(configFile) || (configFile === "bunfig.toml" && inline.size)) return true;
+
+        const id = `${name}/${rule}`;
+
+        return declarations.some((section) => {
+          if (
+            section.configFile !== configFile &&
+            configFile !== "bunfig.toml" &&
+            section.configFile !== "bunfig.toml"
+          )
+            return false;
+
+          return Object.hasOwn(section.rules, id) && section.rules[id] !== "disabled";
+        });
+      }),
+    );
+
+    if (selected.size) {
+      sources.push({
+        name: `${name} (${configFile})`,
+        sources: metadata.sources,
+        rules: [...selected],
+      });
+      plans.push(metadata.plan(selected));
     }
   }
 
-  return { guidance, sources };
+  return {
+    guidance,
+    conflicts: [...conflicts],
+    sources,
+    plans,
+    configFiles,
+    traversal,
+    declarations: process.versions.bun ? declarations : [],
+  };
 }

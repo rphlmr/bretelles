@@ -3,6 +3,7 @@ import type { Location } from "../engine/model/contract.public.ts";
 import type { NativeContext, PluginFile, ProjectContext, ProjectIssue } from "./contract.ts";
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
 import { yielded } from "./yielded.ts";
+import { indexed } from "./scope.public.ts";
 
 type Query = (context: ProjectContext) => Iterable<ProjectIssue, void>;
 
@@ -66,7 +67,7 @@ export function onProject(query: Query) {
   assertVisitor(query, { allowGenerator: true });
   const cache = new WeakMap<object, ReturnType<typeof collect>>();
 
-  return (context: NativeContext, input: PluginFile) => ({
+  return indexed((context: NativeContext, input: PluginFile) => ({
     Program() {
       if (
         input.focused &&
@@ -84,5 +85,5 @@ export function onProject(query: Query) {
 
       for (const issue of byFile.get(input.file) ?? []) reportAt(context, issue);
     },
-  });
+  }));
 }

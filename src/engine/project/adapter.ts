@@ -3,9 +3,9 @@ import type * as ts from "typescript/ast";
 import type { Checker } from "typescript/sync";
 import * as z from "zod";
 
-import type { Dependency, Location, Phase, Selection } from "../model/contract.public.ts";
+import type { Dependency, Location, Phase, Selection, Source } from "../model/contract.public.ts";
 
-const PatternsSchema = z.array(z.string());
+export const PatternsSchema = z.array(z.string());
 
 /** Keep the rest of the manifest intact when presenting its runtime conditions to the compiler. */
 export const ManifestSchema = z.looseObject({
@@ -33,6 +33,7 @@ export type ProjectInput = {
   readonly scope?: readonly string[];
   readonly signal?: AbortSignal;
   readonly treatRootAsPackage?: boolean;
+  readonly workspaces?: readonly string[];
 };
 
 /** A named package in the project, even when it has no public exports. */
@@ -72,6 +73,7 @@ export type ResolvePhase = (phase: Phase) => Pick<Dependency, "target" | "resolu
 
 /** Resolve each import against the configuration of its own file. */
 export interface ModuleInput {
+  readonly sources: ReadonlyMap<string, Source>;
   readonly file: string;
   readonly source: ts.SourceFile;
   readonly checker: Checker;

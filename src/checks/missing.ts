@@ -1,7 +1,7 @@
 import * as z from "zod";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { SourceFileSchema } from "../definitions/contract.public.ts";
-import type { Dependency, Phase } from "../engine/model/contract.public.ts";
+import { localTarget, type Dependency, type Phase } from "../engine/model/contract.public.ts";
 import { getImports, type ImportQuery } from "../project.ts";
 import { assertVisitor } from "../engine/config/sync.public.ts";
 import { withRelatedFiles } from "../plugin/scope.public.ts";
@@ -48,9 +48,9 @@ export function missingImports(
     if (!project.files.has(from)) return;
 
     const seen = new Set(
-      getImports(project, { from, ...(phase && { phase }) })
-        .filter((edge) => edge.resolution === "source" || edge.resolution === "package_export")
-        .map((edge) => edge.target),
+      getImports(project, { from, ...(phase && { phase }) }).map((edge) =>
+        localTarget(project, edge),
+      ),
     );
 
     for (const edge of getImports(project, matching)) {

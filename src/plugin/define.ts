@@ -15,6 +15,7 @@ import type {
   Visitors,
 } from "./contract.ts";
 import {
+  indexUse,
   pluginMetadata,
   pluginScope,
   validateRelatedFiles,
@@ -121,10 +122,17 @@ function localPath(root: string, path: string) {
 
 function session(root: string, options: PluginOptions) {
   const identity = {};
-  const snapshot = options.sources && readSnapshot(root);
-  let project: PluginProject | undefined = snapshot?.project;
+  let shared: ReturnType<typeof readSnapshot> | null;
+  function snapshot() {
+    if (shared === undefined) shared = options.sources ? (readSnapshot(root) ?? null) : null;
+
+    return shared;
+  }
+  let project: PluginProject | undefined;
   function load() {
-    project ??= options.sources ? localProject(root, options.sources) : options.project?.(root);
+    project ??=
+      snapshot()?.project ??
+      (options.sources ? localProject(root, options.sources) : options.project?.(root));
 
     if (!project)
       throw new Error(
@@ -148,14 +156,16 @@ function session(root: string, options: PluginOptions) {
       get project() {
         return load();
       },
-      focused: snapshot?.focused ?? false,
+      get focused() {
+        return snapshot()?.focused ?? false;
+      },
       resolve(request) {
         if (options.resolve) return options.resolve({ root, ...request });
 
         if (options.sources || options.project) {
           const facts = load();
           const target = resolveImport(facts, request);
-          return target && facts.files.has(target) ? target : undefined;
+          return target && (facts.sources ?? facts.files).has(target) ? target : undefined;
         }
 
         try {
@@ -178,13 +188,13 @@ interface NativeRule {
 
 type RegisteredRule<R> = R extends RuleFactory ? NativeRule : R;
 
-/** Native plugin with a typed catalog of the guidelines keyed by full rule ID. */
+/** Rules and guidelines share local keys. The native registration supplies the namespace. */
 export interface Plugin<Namespace extends string, Rules extends PluginRule> extends ScopedPlugin {
   meta: { name: Namespace };
   rules: [Rules["rule"]] extends [RuleFactory]
     ? Record<Rules["name"], NativeRule>
     : { [R in Rules as R["name"]]: RegisteredRule<R["rule"]> };
-  guidelines: Record<`${Namespace}/${Rules["name"]}`, { guideline: string }>;
+  guidelines: Record<Rules["name"], { guideline: string }>;
   reset(): void;
 }
 
@@ -214,13 +224,23 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
   const sessions = new Map<string, ReturnType<typeof session>>();
   const native: Record<string, NativeRule | HostRule> = Object.create(null);
   const guidelines: Record<string, { guideline: string }> = Object.create(null);
+  const indexed: string[] = [];
 
   for (const entry of rules) {
     const { name: id, guideline, rule } = defineRule(entry);
 
     if (native[id]) throw new TypeError(`Duplicate plugin rule "${id}".`);
 
-    guidelines[`${name}/${id}`] = { guideline };
+    const use = indexUse(rule);
+
+    if (use === "required" && !options.sources && !options.project)
+      throw new TypeError(
+        `Provide sources or a project loader for "${name}/${id}" to use multi-file helpers.`,
+      );
+
+    if (use !== "local") indexed.push(id);
+
+    guidelines[id] = { guideline };
 
     if (typeof rule !== "function") {
       native[id] = rule;
@@ -244,15 +264,30 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
     };
   }
 
+  const canPlan = !!(options.sources || options.project) && !options.resolve;
   const plugin = {
     meta: { name },
     rules: native,
     guidelines,
-    relatedFiles: pluginScope(rules, !!(options.sources || options.project) && !options.resolve),
+    relatedFiles: pluginScope(rules, canPlan),
     reset() {
       sessions.clear();
     },
   };
 
-  return Object.defineProperty(plugin, pluginMetadata, { value: { sources: options.sources } });
+  // Flat config authors commonly add configs with { ...plugin, configs }. Keep the
+  // registration on that copy without exposing SDK data in native JSON or string keys.
+  return Object.defineProperty(plugin, pluginMetadata, {
+    enumerable: true,
+    value: {
+      sources: options.sources,
+      indexed,
+      plan(active: ReadonlySet<string>) {
+        return pluginScope(
+          rules.filter((rule) => active.has(rule.name)),
+          canPlan,
+        );
+      },
+    },
+  });
 }

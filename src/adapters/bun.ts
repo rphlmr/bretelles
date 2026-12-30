@@ -55,6 +55,7 @@ export function bun<C extends object = object>(
 
   return createLinter({
     label,
+    files: parsed.files,
     warnings,
     rules: rules === undefined ? {} : rules,
     engine: "bun",
@@ -75,6 +76,7 @@ export function bun<C extends object = object>(
       });
     },
     checkRuntime: checkBun,
+    printConfig: ({ file }) => ({ program: "bun", args: [...args, `--print-config=${file}`] }),
     command() {
       return {
         program: "bun",

@@ -14,6 +14,8 @@ export const plugin = `
   export default definePlugin({ name: "shop", rules: [boundary] });
 `;
 
+const configs = { oxlint: "oxlint.config.ts", eslint: "eslint.config.mjs", bun: "bunfig.toml" };
+
 // The same plugin runs inside each native linter. No Bretelles scan or parser is configured.
 export function checkImports(app, { adapter, alias = "shop" }) {
   const file = "ui/view.js";
@@ -49,11 +51,12 @@ export function checkImports(app, { adapter, alias = "shop" }) {
         name: `${adapter}/${alias}/boundary`,
         linter: adapter,
         guideline: "Use the shared package.",
+        configFile: configs[adapter],
       },
     ],
   );
   const broken = checkJson(app, { files: [file], status: 1 });
-  assert.equal(broken.checked, 0);
+  assert.equal(broken.index, null);
   assert.deepEqual(broken.issues.map((issue) => issue.at.line).toSorted(), [1, 2, 3, 4, 5]);
 
   for (const finding of broken.issues) {
@@ -131,7 +134,7 @@ export function checkCalls(app, adapter) {
     ].join("\n"),
   );
   const result = checkJson(app, { files: [file], status: 1 });
-  assert.equal(result.checked, 0);
+  assert.equal(result.index, null);
   assert.deepEqual(
     result.issues.map(({ rule, at }) => [rule, at.line]).toSorted((a, b) => a[1] - b[1]),
     [
@@ -180,10 +183,15 @@ export function checkProject(app, adapter) {
   );
   const id = `${adapter}/shop/routes`;
   assert.deepEqual(JSON.parse(success(app.cli("rules", id, "--json"))).rules, [
-    { name: id, linter: adapter, guideline: "Register each page once." },
+    {
+      name: id,
+      linter: adapter,
+      guideline: "Register each page once.",
+      configFile: configs[adapter],
+    },
   ]);
   const broken = checkJson(app, { files: [registry], status: 1 });
-  assert.equal(broken.checked, 1);
+  assert.equal(broken.index.selected, 1);
 
   assert.equal(broken.linters[0].checked, 2);
 
@@ -254,6 +262,18 @@ export function checkNested(app, { adapter, flavor = adapter }) {
 
   configure(flags);
   assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, []);
+  const scoped = JSON.parse(success(cli("rules", "--file", caller, "--json")));
+  assert.equal(scoped.file, caller);
+  assert.deepEqual(scoped.rules, [
+    {
+      linter: adapter,
+      name: `${adapter}/cart/database`,
+      guideline: "Load data in a route.",
+      status: "enabled",
+      severity: "error",
+      configFile: ox ? "layers/views/.oxlintrc.json" : "layers/views/eslint.config.mjs",
+    },
+  ]);
   const broken = checkJson(app, { files: [target], status: 1 });
   assert.equal(broken.linters[0].checked, 2);
   assert.deepEqual(
@@ -263,15 +283,32 @@ export function checkNested(app, { adapter, flavor = adapter }) {
 
   if (adapter === "oxlint") {
     configure({ disableNestedConfig: true });
-    assert.equal(checkJson(app, { files: [target] }).checked, 0);
+    assert.equal(checkJson(app, { files: [target] }).index, null);
     configure(flags);
   }
 
   if (ox) write(".gitignore", "node_modules/\nlayers/views/\n");
   else write("eslint.config.mjs", 'export default [{ignores:["layers/views/**"]}];');
 
+  const explicit = cli("rules", "--file", caller, "--json");
+
+  if (ox) {
+    assert.equal(explicit.status, 2, explicit.stdout + explicit.stderr);
+    assert.match(explicit.stderr, /No linter covers/);
+  } else {
+    assert.deepEqual(JSON.parse(success(explicit)), scoped);
+
+    for (const file of [caller, "layers/views"]) {
+      const selected = checkJson(app, { files: [file], status: 1 });
+      assert.deepEqual(
+        selected.issues.map((i) => [i.rule, i.at.file]),
+        [["cart/database", caller]],
+      );
+    }
+  }
+
   const ignored = checkJson(app, { files: [target] });
-  assert.equal(ignored.checked, 0);
+  assert.equal(ignored.index, null);
   assert.deepEqual(ignored.issues, []);
   write(".gitignore", "node_modules/\n");
 }

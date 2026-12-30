@@ -17,7 +17,7 @@ const Report = z.object({
       code: z.string().nullish(),
       severity: z.enum(["error", "warning"]),
       help: z.string().nullish(),
-      labels: z.array(z.looseObject({ span: Span.loose() })).min(1),
+      labels: z.array(z.looseObject({ span: Span.loose() })),
     }),
   ),
 });
@@ -66,7 +66,10 @@ export function oxlintReport(input: unknown, root: string): NativeReport {
     findings: report.diagnostics.map((original) => {
       const span = original.labels[0]?.span;
 
-      if (!span) throw new Error("Oxlint reported a diagnostic without a location.");
+      if (!span)
+        throw new Error(
+          `Oxlint reported a diagnostic without a location in ${original.filename}: ${original.message}`,
+        );
 
       return {
         rule: original.code ? ruleName(original.code) : null,

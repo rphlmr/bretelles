@@ -2,16 +2,24 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { readSnapshot } from "../plugin/snapshot.public.ts";
-import { pluginMetadata } from "../plugin/scope.public.ts";
 import { collectPlugins, describePlugins } from "./plugins.ts";
 import { configFiles, type ConfigFile, type Host } from "./config-files.ts";
 import type { Context } from "./native.ts";
+import type { PrepareInput } from "../linters.ts";
 
 export type { Host } from "./config-files.ts";
 
-async function inspect({ configs, plan }: { configs: ConfigFile[]; plan: boolean }) {
-  const entries = await collectPlugins(configs);
-  const catalog = describePlugins(entries);
+async function inspect({
+  configs,
+  plan,
+  explicit,
+}: {
+  configs: ConfigFile[];
+  plan: boolean;
+  explicit?: string[];
+}) {
+  const entries = await collectPlugins(configs, explicit);
+  const { plans, ...catalog } = describePlugins(entries);
 
   if (!plan) return catalog;
 
@@ -21,10 +29,8 @@ async function inspect({ configs, plan }: { configs: ConfigFile[]; plan: boolean
 
   const files = new Set<string>();
 
-  for (const plugin of entries.keys()) {
-    if (!plugin[pluginMetadata].sources) continue;
-
-    const related = plugin.relatedFiles(snapshot.project);
+  for (const select of plans) {
+    const related = select(snapshot.project);
 
     if (!related) return catalog;
 
@@ -43,14 +49,22 @@ if (import.meta.main) {
   });
 }
 
-type Description = ReturnType<typeof describePlugins> & { files?: string[] };
+type Description = Omit<ReturnType<typeof describePlugins>, "plans"> & { files?: string[] };
 
-export function discover(context: Context & { mode: "check" | "rules" }, host: Host) {
-  const { configs, inventory } = configFiles(context, host);
+export function discover(context: Context & PrepareInput, host: Host) {
+  const { configs, inventory, explicit, roots = [] } = configFiles(context, host);
   const bun = host.engine === "bun";
 
-  function read(env: NodeJS.ProcessEnv, plan: boolean): Description {
-    if (!configs.length) return { guidance: [], sources: [] };
+  function read(env: Context["env"], plan: boolean): Description {
+    if (!configs.length)
+      return {
+        guidance: [],
+        sources: [],
+        configFiles: [],
+        declarations: [],
+        traversal: [],
+        conflicts: [],
+      };
 
     const child = spawnSync(
       bun ? "bun" : process.execPath,
@@ -60,7 +74,7 @@ export function discover(context: Context & { mode: "check" | "rules" }, host: H
         env,
         encoding: "utf8",
         stdio: ["pipe", "ignore", "pipe", "pipe"],
-        input: JSON.stringify({ configs, plan }),
+        input: JSON.stringify({ configs, plan, explicit }),
         maxBuffer: 64 * 1024 * 1024,
       },
     );
@@ -79,8 +93,12 @@ export function discover(context: Context & { mode: "check" | "rules" }, host: H
 
   return {
     ...metadata,
+    traversal: [
+      ...metadata.traversal,
+      ...roots.map((directory) => ({ directory, reopened: true })),
+    ],
     inventory,
-    relatedFiles(env: NodeJS.ProcessEnv) {
+    relatedFiles(env: Context["env"]) {
       const { files, ...current } = read(env, true);
       // A conditional config can change between loads. Only narrow a known, stable set.
       return files && isDeepStrictEqual(current, metadata) ? new Set(files) : undefined;

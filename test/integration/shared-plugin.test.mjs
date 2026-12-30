@@ -1,0 +1,541 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { installSharedPlugin } from "../helpers/shared-plugin.mjs";
+import { registerSelectionTests } from "./native-selection.mjs";
+import { success } from "../helpers/consumer.mjs";
+
+const consumer = installSharedPlugin();
+after(() => consumer[Symbol.dispose]());
+consumer.write(
+  "api.mjs",
+  `
+export {readProject} from "bretelles";
+export {oxlint} from "bretelles/oxlint";
+export {createFixture,runLint,verifyLint} from "bretelles/testing";
+`,
+);
+const { readProject, oxlint, createFixture, runLint, verifyLint } = await import(
+  pathToFileURL(join(consumer.cwd, "api.mjs")).href
+);
+const installed = {
+  root: consumer.cwd,
+  dependencies: [
+    "bretelles",
+    "@acme/eslint-plugin-guard",
+    "oxlint",
+    "eslint",
+    "@types/node",
+    "typescript",
+  ],
+};
+const files = {
+  "src/views/cart.js": "import {db} from '../server/db.js'; db.transaction(tx=>db.execute(tx));",
+  "src/server/db.js": "export const db={};",
+  "src/loaders/cart.js": "import '../server/db.js';",
+};
+const rules = { "@acme/guard/no-raw-db": "error", "@acme/guard/no-db-in-tx": "error" };
+const native = {
+  categories: { correctness: "off" },
+  jsPlugins: ["@acme/eslint-plugin-guard/short"],
+  rules,
+};
+const oxconfig = { ".oxlintrc.json": JSON.stringify(native) };
+function fixture(contents) {
+  return createFixture({
+    ...installed,
+    files: {
+      ".gitignore": "node_modules/\n",
+      "package.json": '{"private":true,"type":"module"}',
+      ...contents,
+    },
+  });
+}
+function command({ root, entry = join("bretelles", consumer.pkg.bin.bretelles), args }) {
+  const result = spawnSync(process.execPath, [join(consumer.cwd, "node_modules", entry), ...args], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+
+  if (result.error) throw result.error;
+
+  return result;
+}
+function cli(root, args) {
+  return command({ root, args: [...args, "--json"] });
+}
+function findings(result) {
+  return result.findings.map((item) => item.rule).toSorted();
+}
+function checkInstall(scope = []) {
+  return runLint(oxlint(), { ...installed, scope, files: { ...files, ...oxconfig } });
+}
+
+test("the installed plugin reports two errors, allows the loader and follows an incoming import", () => {
+  assert.deepEqual(findings(checkInstall()), Object.keys(rules).toSorted());
+  assert.deepEqual(findings(checkInstall(["src/loaders/cart.js"])), []);
+  assert.deepEqual(findings(checkInstall(["src/server/db.js"])), ["@acme/guard/no-raw-db"]);
+});
+
+test("a second SDK installation can compose shared import helpers and select their reporters", () => {
+  cpSync(
+    join(consumer.cwd, "node_modules/bretelles"),
+    join(consumer.cwd, "node_modules/@acme/sdk-copy"),
+    { recursive: true },
+  );
+  consumer.write(
+    "composition.mjs",
+    `
+    import assert from "node:assert/strict";
+    import { readProject } from "bretelles";
+    import { definePlugin, firstMatchingImport } from "@acme/sdk-copy/plugin";
+    import { shared } from "@acme/eslint-plugin-guard";
+    import { createFixture } from "bretelles/testing";
+    using app = createFixture({files: ${JSON.stringify(files)}});
+    const project = readProject({root: app.root, scope: ["src/server/db.js"]});
+    const imports = shared.filter(entry => entry.name === "no-raw-db");
+    const plugin = definePlugin({ name: "test", sources: {}, rules: imports });
+    assert.deepEqual(plugin.relatedFiles(project), new Set(["src/views/cart.js", "src/loaders/cart.js"]));
+    const group = firstMatchingImport([imports]);
+    assert.deepEqual(group.map(r => r.name), ["no-raw-db"]);
+  `,
+  );
+  success(consumer.run(["composition.mjs"]));
+});
+
+test("verifyLint must reject a clean expectation when two plugin errors are present", () => {
+  const result = checkInstall();
+  assert.equal(result.findings.length, 2);
+  using app = fixture(oxconfig);
+  assert.throws(() => verifyLint({ root: app.root, files, errors: [] }), /Expected exit 0/);
+  verifyLint({
+    root: app.root,
+    files,
+    errors: result.findings.map((f) => ({ file: f.at.file, code: f.original.code })),
+  });
+});
+
+test("verifyLint resolves checkout plugins while overrides, Git and ignores use the fixture", () => {
+  const config = {
+    categories: { correctness: "off" },
+    overrides: [
+      {
+        files: ["src/views/**"],
+        jsPlugins: [{ name: "policy", specifier: "./local.ts" }],
+        rules: { "policy/no-raw-db": "error" },
+      },
+    ],
+    ignorePatterns: ["ignored/**"],
+  };
+  const local = `
+    import {definePlugin} from "bretelles/plugin";
+    import {shared} from "@acme/eslint-plugin-guard";
+    export default definePlugin({ name: "guard", rules:shared, sources:{from:"git"} });
+  `;
+
+  for (const contents of [
+    { "oxlint.config.ts": `export default ${JSON.stringify(config)};` },
+    {
+      ".oxlintrc.jsonc":
+        '{ // shared base\n"extends": ["./base.json"], "ignorePatterns":["ignored/**"], }',
+      "base.json": JSON.stringify(config),
+    },
+  ]) {
+    using app = fixture({ ...contents, "local.ts": local, "src/views/cart.js": "const = ;" });
+    const options = {
+      root: app.root,
+      files,
+      errors: [{ file: "src/views/cart.js", code: "policy(no-raw-db)" }],
+    };
+    verifyLint(options);
+    assert.throws(
+      () => verifyLint({ ...options, files: { ...files, "ignored/case.js": "" } }),
+      /skipped/,
+    );
+  }
+});
+
+function reviewConfig(short) {
+  const moduleName = `@acme/eslint-plugin-guard${short ? "/short" : ""}`;
+  const rule = "@acme/guard/no-retry";
+
+  return {
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        module: "NodeNext",
+        target: "ES2024",
+        strict: true,
+        types: ["node"],
+        noEmit: true,
+      },
+      include: ["oxlint.config.ts"],
+    }),
+    "src/views/action.js": 'import {useEffect} from "react"; useEffect(()=>op.retry(), []);',
+    "oxlint.config.ts": `
+      import {defineConfig} from "oxlint";
+      import {defineBretelles} from "bretelles";
+      import {configureRules,oxlint} from "bretelles/oxlint";
+      import guard from "${moduleName}";
+      const configured=configureRules({}, {plugins:[guard], defaultSeverity:"error",review:["${rule}"]});
+      export default defineConfig({categories:{correctness:"off"},jsPlugins:["${moduleName}"],rules:configured.rules});
+      export const bretelles=defineBretelles({linters:[oxlint(configured,{denyWarnings:true})]});
+    `,
+  };
+}
+
+for (const short of [true, false]) {
+  test(
+    short
+      ? "the short namespace yields one non-blocking review"
+      : "A typed review with a package-style namespace must resolve at runtime",
+    () => {
+      using app = fixture(reviewConfig(short));
+      const types = command({
+        root: app.root,
+        entry: "typescript/bin/tsc",
+        args: ["-p", "tsconfig.json"],
+      });
+      assert.equal(types.status, 0, types.stdout + types.stderr);
+      const catalog = cli(app.root, ["rules"]);
+      assert.equal(catalog.status, 0, catalog.stderr + catalog.stdout);
+      const check = cli(app.root, ["check", "src"]);
+      assert.equal(check.status, 0, check.stderr + check.stdout);
+      assert.deepEqual(
+        JSON.parse(check.stdout).reviews.map((r) => r.rule),
+        ["@acme/guard/no-retry"],
+      );
+    },
+  );
+}
+
+test("package IDs and typos fail at typecheck and runtime, with the native name in the correction", () => {
+  const config = reviewConfig(false);
+  const source = config["oxlint.config.ts"];
+  const id = "@acme/eslint-plugin-guard/no-retry";
+  using app = fixture({
+    ...config,
+    "oxlint.config.ts": source.replace("@acme/guard/no-retry", id),
+  });
+  const types = command({
+    root: app.root,
+    entry: "typescript/bin/tsc",
+    args: ["-p", "tsconfig.json"],
+  });
+  assert.notEqual(types.status, 0);
+  assert.match(types.stdout, /eslint-plugin-guard\/no-retry/);
+  const catalog = cli(app.root, ["rules"]);
+  assert.equal(catalog.status, 2);
+  assert.match(catalog.stderr, /Use @acme\/guard\/no-retry/);
+});
+
+test("an explicit alias works for settings, typed reviews, discovery and the native diagnostic", () => {
+  const config = reviewConfig(false);
+  const source = config["oxlint.config.ts"]
+    .replace("plugins:[guard]", 'plugins:[{name:"policy",plugin:guard}]')
+    .replace("@acme/guard/no-retry", "policy/no-retry")
+    .replace(
+      'jsPlugins:["@acme/eslint-plugin-guard"]',
+      'jsPlugins:[{name:"policy",specifier:"@acme/eslint-plugin-guard"}]',
+    );
+  using app = fixture({
+    ...config,
+    "oxlint.config.ts": `${source}
+    const options = { plugins: [{name:"policy",plugin:guard}], defaultSeverity:"error" } as const;
+    const dynamic = [] as ("policy/no-retry"|"policy/no-raw-db")[];
+    const selection = configureRules({"policy/signature":"off"}, {...options, review:dynamic});
+    void (selection.rules["policy/signature"] satisfies "off");
+    // @ts-expect-error A dynamic review selection may leave the default in place.
+    void (selection.rules["policy/no-retry"] satisfies "warn");
+    if (false) {
+      // @ts-expect-error The registration has an alias.
+      configureRules({"@acme/guard/no-retry":"error"}, options);
+      // @ts-expect-error Misspelled plugin key.
+      configureRules({"policy/no-rettry":"error"}, options);
+      // @ts-expect-error A review default already sets the rule's severity.
+      configureRules({"policy/no-retry":"error"}, {...options, review:["policy/no-retry"]});
+      // @ts-expect-error Review IDs in the adapter must use the same namespace.
+      oxlint(configured,{reviewWarnings:["@acme/guard/no-retry"]});
+    }
+  `,
+  });
+  success(command({ root: app.root, entry: "typescript/bin/tsc", args: ["-p", "tsconfig.json"] }));
+  const catalog = JSON.parse(success(cli(app.root, ["rules"])));
+  assert.ok(catalog.rules.some((r) => r.name === "oxlint/policy/no-retry"));
+  const result = JSON.parse(success(cli(app.root, ["check", "src"])));
+  assert.deepEqual(
+    result.reviews.map((r) => r.rule),
+    ["policy/no-retry"],
+  );
+});
+
+test("a versioned preset activates only its selected rules and needs no index for syntax checks", () => {
+  const source = `
+    import {defineConfig} from "oxlint";
+    import {defineBretelles} from "bretelles";
+    import {configureRules,oxlint} from "bretelles/oxlint";
+    import {recommended} from "@acme/eslint-plugin-guard";
+    const configured = configureRules({...recommended, "@acme/guard/no-raw-db":"off"});
+    export default defineConfig({categories:{correctness:"off"},jsPlugins:["@acme/eslint-plugin-guard"],rules:configured.rules});
+    export const bretelles=defineBretelles({linters:[oxlint(configured)]});
+  `;
+  using app = fixture({
+    ...files,
+    "src/broken.ts": "const = ;",
+    "oxlint.config.mts": source,
+    "oxlint.config.js": 'throw Error("Oxlint does not automatically load this file")',
+  });
+  const check = cli(app.root, ["check", "src/views/cart.js"]);
+  assert.equal(check.status, 1, check.stderr + check.stdout);
+  const data = JSON.parse(check.stdout);
+  assert.deepEqual(
+    data.issues.map((i) => i.rule),
+    ["@acme/guard/no-db-in-tx"],
+  );
+  assert.equal(data.configWarnings, undefined);
+  assert.equal(data.index, null);
+});
+
+test("the consumer chooses the shared index and a host can lint unsaved changes without writing to disk", () => {
+  const result = runLint(oxlint(), {
+    ...installed,
+    scope: ["src/server/db.js"],
+    sources: { include: ["src/**/*.js"] },
+    files: { ...files, ...oxconfig, "fixtures/broken.ts": "const = ;" },
+  });
+  assert.deepEqual(findings(result), ["@acme/guard/no-raw-db"]);
+  using app = fixture({
+    ...files,
+    "editor.ts": consumer.example("PROJECT.md", "function lintBuffer("),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        module: "NodeNext",
+        target: "ES2024",
+        types: ["node"],
+        noEmit: true,
+      },
+      files: ["editor.ts"],
+    }),
+    "run.mjs": `
+    import assert from "node:assert/strict";
+    import {readFileSync} from "node:fs";
+    import {lintBuffer} from "./editor.ts";
+    const file="src/views/cart.js";
+    const disk=readFileSync(file,"utf8");
+    const counts=[];
+    for (const text of ["export {};", disk, "export {};"]) {
+      const [result]=await lintBuffer(file,text);
+      counts.push(result.errorCount);
+    }
+    assert.deepEqual(counts,[0,1,0]);
+    assert.equal(readFileSync(file,"utf8"),disk);
+  `,
+  });
+  success(command({ root: app.root, entry: "typescript/bin/tsc", args: ["-p", "tsconfig.json"] }));
+  success(
+    spawnSync(process.execPath, ["run.mjs"], { cwd: app.root, encoding: "utf8", timeout: 60_000 }),
+  );
+});
+
+test("all SDK entries typecheck in an ES2022 app with no ambient Node types", () => {
+  const entrypoints = Object.keys(consumer.pkg.exports).map((key) => `bretelles${key.slice(1)}`);
+  consumer.write(
+    "portable.ts",
+    entrypoints.map((name, i) => `export type Entry${i} = typeof import("${name}");`).join("\n"),
+  );
+  consumer.write(
+    "portable.json",
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        skipLibCheck: false,
+        module: "ESNext",
+        moduleResolution: "bundler",
+        target: "ES2022",
+        lib: ["ES2022", "DOM"],
+        types: [],
+        noEmit: true,
+      },
+      files: ["portable.ts"],
+    }),
+  );
+  success(consumer.run(["node_modules/typescript/bin/tsc", "-p", "portable.json"]));
+});
+
+function eslintCopy(spread) {
+  using app = fixture({
+    ...files,
+    "bretelles.config.ts":
+      'import {defineBretelles} from "bretelles"; import {eslint} from "bretelles/eslint"; export default defineBretelles({linters:[eslint()]});',
+    "eslint.config.mjs": `import guard from "@acme/eslint-plugin-guard"; export default [{plugins:{policy:${spread ? "{...guard,configs:{}}" : "guard"}},rules:{"policy/no-raw-db":"error"}}];`,
+  });
+  const full = cli(app.root, ["check", "src"]);
+  assert.equal(full.status, 1, full.stderr + full.stdout);
+  assert.deepEqual(
+    JSON.parse(full.stdout).issues.map((i) => i.rule),
+    ["policy/no-raw-db"],
+  );
+  const focused = cli(app.root, ["check", "src/server/db.js"]);
+
+  return {
+    status: focused.status,
+    issues: JSON.parse(focused.stdout).issues.map((i) => [i.rule, i.at.file]),
+  };
+}
+test("A copied ESLint plugin must not lose incoming findings in a target-only run", () => {
+  const direct = eslintCopy(false);
+  assert.deepEqual(direct, { status: 1, issues: [["policy/no-raw-db", "src/views/cart.js"]] });
+  assert.deepEqual(eslintCopy(true), direct);
+});
+
+test("An alias in a referenced app config must enforce the same import boundary", () => {
+  const appConfig = JSON.stringify({
+    compilerOptions: {
+      module: "ESNext",
+      moduleResolution: "bundler",
+      paths: { "@/*": ["./src/*"] },
+    },
+    include: ["src"],
+  });
+  const base = {
+    ...oxconfig,
+    "src/views/cart.ts": "import {db} from '@/server/db'; db.query();",
+    "src/server/db.ts": "export const db={query(){}};",
+    "tsconfig.app.json": appConfig,
+  };
+  function analyze(rootConfig) {
+    const contents = { ...base, "tsconfig.json": JSON.stringify(rootConfig) };
+    using app = fixture(contents);
+    const edge = readProject({ root: app.root }).imports({ from: "src/views/cart.ts" })[0];
+    const result = runLint(oxlint(), { ...installed, files: contents });
+
+    return { target: edge.target, resolution: edge.resolution, rules: findings(result) };
+  }
+  const extended = analyze({ extends: "./tsconfig.app.json" });
+  assert.deepEqual(extended, {
+    target: "src/server/db.ts",
+    resolution: "source",
+    rules: ["@acme/guard/no-raw-db"],
+  });
+  assert.deepEqual(analyze({ files: [], references: [{ path: "./tsconfig.app.json" }] }), extended);
+});
+
+function workspace({ specifier, scope = [], onlyUndeclared = false }) {
+  const settings = onlyUndeclared
+    ? { "corp/undeclared": "error" }
+    : { "corp/public-only": "error", "corp/boundary": "error" };
+  const contents = {
+    ".oxlintrc.json": JSON.stringify({
+      categories: { correctness: "off" },
+      jsPlugins: ["./lint.mjs"],
+      rules: settings,
+    }),
+    "lint.mjs": `
+      import {definePlugin,defineRules,publicEntries,noImports} from "bretelles/plugin";
+      export default definePlugin({name:"corp",sources:{},rules:defineRules({
+        undeclared:{guideline:"Only import declared workspace paths.",rule:noImports(({edge})=>edge.resolution==="undeclared")},
+        "public-only":{guideline:"Use the contract.",rule:publicEntries({groupBy:"packages/*",entries:"**/index.ts"})},
+        boundary:{guideline:"No private DB.",rule:noImports({from:"packages/cart/**",to:"packages/db/private.ts"})},
+      })});
+    `,
+    "package.json": JSON.stringify({ private: true, workspaces: ["packages/*"] }),
+    "packages/cart/package.json": JSON.stringify({ name: "@acme/cart", type: "module" }),
+    "packages/db/package.json": JSON.stringify({
+      name: "@acme/db",
+      type: "module",
+      exports: { ".": "./index.ts" },
+    }),
+    "packages/db/index.ts": "export const api={};",
+    "packages/db/private.ts": "export const db={};",
+    "packages/cart/index.ts": `import {db} from "${specifier}"; console.log(db);`,
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        module: "ESNext",
+        moduleResolution: "bundler",
+        paths: { "@acme/db/*": ["./packages/db/*"], "@db/*": ["./packages/db/*"] },
+      },
+    }),
+  };
+  using app = fixture(contents);
+  const edge = readProject({ root: app.root }).imports({ from: "packages/cart/index.ts" })[0];
+  assert.equal(edge.target, "packages/db/private.ts");
+
+  return findings(runLint(oxlint(), { ...installed, scope, files: contents }));
+}
+test("An indexed private workspace file must keep its boundary through a package-style alias", () => {
+  const expected = ["corp/boundary", "corp/public-only"];
+
+  for (const specifier of ["../db/private", "@db/private", "@acme/db/private"]) {
+    assert.deepEqual(workspace({ specifier }), expected, specifier);
+  }
+});
+test("A target-only run must retain the undeclared import found by the full check", () => {
+  const options = { specifier: "@acme/db/private", onlyUndeclared: true };
+  const full = workspace(options);
+  assert.deepEqual(full, ["corp/undeclared"]);
+  assert.deepEqual(workspace({ ...options, scope: ["packages/db/private.ts"] }), full);
+});
+
+registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
+
+test("the installed adapter contract narrows every preparation mode and keeps inspection in the trusted checkout", () => {
+  using app = fixture({
+    "src/app.ts": "export const app = 1;",
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        module: "NodeNext",
+        target: "ES2024",
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        types: ["node"],
+        noEmit: true,
+      },
+      files: ["host.ts"],
+    }),
+    "host.ts": `
+      import assert from "node:assert/strict";
+      import {runChecker, type Linter, type PrepareInput} from "bretelles";
+      import {eslint} from "bretelles/eslint";
+      const file="src/app.ts";
+      const calls:unknown[]=[];
+      const adapter:Linter={
+        name:"custom",
+        prepare(input:PrepareInput){
+          assert.equal(input.root,process.cwd());
+          switch(input.mode){
+            case "rules": calls.push([input.mode,input.file]);break;
+            case "inspect": calls.push([input.mode]);break;
+            default: calls.push([input.mode,input.scope]);
+          }
+          return adapter;
+        },
+        run({scope}){return {checked:1,checkedFiles:[...scope],failed:false,findings:[]};}
+      };
+      for(const args of [["rules"],["rules","--file",file],["explain","--root","src"],["--trace-imports",file],["check",file],["discover"]]){
+        const code=await runChecker({load:()=>({linters:[adapter]}),args});
+        assert.equal(code,0);
+      }
+      assert.deepEqual(calls,[
+        ["rules",undefined],["rules",file],["inspect"],["inspect"],["check",[file]],["discover",[]],
+      ]);
+      const extra={root:".",mode:"rules",scope:[]} as const;
+      const check:Extract<PrepareInput,{mode:"check"}>={root:".",mode:"check",scope:[file]};
+      assert.deepEqual(check.scope,[file]);
+      const native=eslint({},{reviewWarnings:["disabled/rule"]});
+      // @ts-expect-error Only checks have a scope. Runtime behavior still follows the mode.
+      assert.deepEqual(native.prepare?.(extra)?.guidance,[]);
+      // @ts-expect-error A check must specify its scope.
+      const missing:PrepareInput={root:".",mode:"check"};
+    `,
+  });
+  success(command({ root: app.root, entry: "typescript/bin/tsc", args: ["-p", "tsconfig.json"] }));
+  success(
+    spawnSync(process.execPath, ["host.ts"], { cwd: app.root, encoding: "utf8", timeout: 60_000 }),
+  );
+});

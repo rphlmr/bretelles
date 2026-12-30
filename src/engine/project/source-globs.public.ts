@@ -1,6 +1,8 @@
 import { posix } from "node:path";
 
 export interface SourceGlobs {
+  /** Workspace directory globs, overriding pnpm-workspace.yaml and package.json. [] selects no child workspaces. */
+  readonly workspaces?: readonly string[];
   /** Also index matching paths without parsing their contents. Works for non-code assets and source examples. */
   readonly pathsOnly?: readonly string[];
   /** Index only the imports of these callers. The native linter still selects its own files. */
@@ -22,7 +24,7 @@ function patterns(options: SourceGlobs, key: keyof SourceGlobs) {
 
   if (values === undefined) return [];
 
-  if (!Array.isArray(values) || (!values.length && key !== "exclude"))
+  if (!Array.isArray(values) || (!values.length && key !== "exclude" && key !== "workspaces"))
     throw new TypeError(`Use an array of root-relative globs for sources.${key}.`);
 
   return values.map((value: unknown) => {
@@ -38,7 +40,7 @@ function patterns(options: SourceGlobs, key: keyof SourceGlobs) {
     )
       throw new TypeError(`Invalid root-relative glob "${value}" in sources.${key}.`);
 
-    if (negative && key !== "analyze")
+    if (negative && key !== "analyze" && key !== "workspaces")
       throw new TypeError(
         `Use sources.exclude for inventory exclusions. Found "${value}" in sources.${key}.`,
       );
@@ -52,6 +54,7 @@ function matches(file: string, globs: readonly { pattern: string }[]) {
 }
 
 export function sourceGlobs(options: SourceGlobs) {
+  patterns(options, "workspaces");
   const only = patterns(options, "pathsOnly");
   const importers = patterns(options, "importsOnly");
   const include = patterns(options, "include");

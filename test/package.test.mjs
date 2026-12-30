@@ -236,7 +236,12 @@ export default defineBretelles({linters: [eslint()] });
     `,
       );
       assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, [
-        { name: "eslint/shop/page", linter: "eslint", guideline: "Use the router." },
+        {
+          name: "eslint/shop/page",
+          linter: "eslint",
+          guideline: "Use the router.",
+          configFile: file,
+        },
       ]);
     },
   );

@@ -11,7 +11,7 @@ import {
   unwrap,
   variable,
 } from "./call-target.ts";
-import { withRelatedFiles } from "./scope.public.ts";
+import { syntaxOnly } from "./scope.public.ts";
 
 const text = z.string().trim().min(1);
 const position = z.int().nonnegative().default(0);
@@ -115,7 +115,7 @@ export function noCallsInCallback(options: CallbackRestriction): RuleFactory {
     };
   };
 
-  return withRelatedFiles(create, []);
+  return syntaxOnly(create);
 }
 
 const receiver = z.strictObject({ method: text, argumentIndex: position });
@@ -251,5 +251,5 @@ export function noReceiverInCallback(options: ReceiverRestriction): RuleFactory 
     };
   };
 
-  return withRelatedFiles(create, []);
+  return syntaxOnly(create);
 }

@@ -1,19 +1,29 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import { noLintDisable, sharedSources, type Linter, type LinterFinding } from "./linters.ts";
+import {
+  noLintDisable,
+  sharedSources,
+  type Linter,
+  type LinterFinding,
+  type PrepareInput,
+  type Guidance,
+} from "./linters.ts";
 import { readProject } from "./project.ts";
 import { defineBretelles, type ConfigInput } from "./config.ts";
 import type { Finding } from "./diagnostics.ts";
+import { assertCoverage, pathIn } from "./definitions/selection.public.ts";
+import { ProjectPathSchema } from "./definitions/contract.public.ts";
 
 const usage = `Usage: bretelles [check|discover|explain] [options] [path ...]
-       bretelles rules [name] [--json]
+       bretelles rules [name] [--file path] [--json]
 
 Use rules to read project conventions before editing. It loads the config without scanning or linting.
 Use check to verify changes. Use discover for a non-blocking assessment.
 
-Load bretelles.config.ts or the named "bretelles" export from oxlint.config.ts in the calling directory.
+Load bretelles.config.ts or the named "bretelles" export from oxlint.config.ts or oxlint.config.mts in the calling directory.
 Paths limit the selection, keeping the full graph.
+  --file FILE        Inspect native rule settings for one checkout file without linting it.
   --root DIRECTORY   Inspect another source root with explain or --trace-imports.
   --json             Print results as JSON.
   --details          Include non-blocking reviews in terminal output.
@@ -83,31 +93,55 @@ function parse(args: readonly string[]) {
   return { ...values, explain, discover, trace, scope: positionals };
 }
 
-interface Convention {
-  name: string;
+interface Convention extends Guidance {
   linter?: string;
-  guideline?: string;
 }
 
-function prepareLinters(config: ConfigInput, mode: "rules" | "check") {
-  const root = realpathSync(".");
-  return config.linters.map((linter) => linter.prepare?.(root, mode) ?? linter);
+function prepareLinters(config: ConfigInput, request: PrepareInput) {
+  const prepared: Linter[] = [];
+
+  for (const linter of config.linters) {
+    const input = { ...request, ...(config.sources && { sources: config.sources }) };
+    const result = linter.prepare ? linter.prepare(input) : linter;
+
+    if (result) prepared.push(result);
+    else if (!request.file) throw new Error(`${linter.name} did not prepare a check.`);
+  }
+
+  if (!prepared.length) throw new Error(`No linter covers "${request.file}".`);
+
+  return prepared;
 }
 
-function guidedNames(linters: readonly Linter[], strict: boolean): Convention[] {
+function guidedNames(
+  linters: readonly Linter[],
+  options: { strict: boolean; effective: boolean },
+): Convention[] {
   const names: Convention[] = linters.flatMap((linter) =>
     (linter.guidance ?? []).map((entry) => ({
       ...entry,
+      ...(options.effective && !entry.status && { status: "unknown" as const }),
       name: `${linter.name}/${entry.name}`,
       linter: linter.name,
     })),
   );
 
-  if (strict && linters.some((linter) => linter.supportsStrict)) {
-    names.push(noLintDisable);
+  if (options.strict && linters.some((linter) => linter.supportsStrict)) {
+    names.push(
+      options.effective
+        ? { ...noLintDisable, status: "enabled", severity: "error" }
+        : noLintDisable,
+    );
   }
 
   return names;
+}
+
+function printRule(rule: Convention) {
+  const state = rule.status ? ` [${rule.severity ?? rule.status}]` : "";
+  console.log(`${rule.name}${state}${rule.configFile ? ` · ${rule.configFile}` : ""}`);
+
+  if (rule.status !== "disabled") console.log(`  ${indent(rule.guideline)}`);
 }
 
 async function listRules({ args, load }: CheckerOptions) {
@@ -116,6 +150,7 @@ async function listRules({ args, load }: CheckerOptions) {
     allowPositionals: true,
     options: {
       json: { type: "boolean" },
+      file: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -128,8 +163,23 @@ async function listRules({ args, load }: CheckerOptions) {
   if (positionals.length > 1) throw new Error("Use bretelles rules with at most one rule name.");
 
   const [requested] = positionals;
+  const file =
+    values.file !== undefined
+      ? ProjectPathSchema.parse(values.file.replace(/^\.\//, ""))
+      : undefined;
+
+  if (file) {
+    pathIn(realpathSync("."), realpathSync(file));
+
+    if (!statSync(file).isFile())
+      throw new Error(`Expected an existing file for --file, received "${file}".`);
+  }
+
   const config = defineBretelles(await load());
-  const conventions = guidedNames(prepareLinters(config, "rules"), config.strict);
+  const conventions = guidedNames(
+    prepareLinters(config, { root: realpathSync("."), mode: "rules", ...(file && { file }) }),
+    { strict: config.strict, effective: !!file },
+  );
 
   const rules =
     requested === undefined ? conventions : conventions.filter((rule) => rule.name === requested);
@@ -139,15 +189,11 @@ async function listRules({ args, load }: CheckerOptions) {
       `Unknown rule "${requested}". Run bretelles rules to list project conventions.`,
     );
 
-  if (values.json) console.log(JSON.stringify({ rules }));
+  if (values.json) console.log(JSON.stringify({ ...(file && { file }), rules }));
   else {
     if (!rules.length) console.log("No project conventions configured.");
 
-    for (const rule of rules) {
-      console.log(rule.name);
-
-      if (rule.guideline) console.log(`  ${indent(rule.guideline)}`);
-    }
+    for (const rule of rules) printRule(rule);
   }
 
   return 0;
@@ -178,12 +224,17 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       );
     }
 
-    const linters = prepareLinters(config, inspect ? "rules" : "check");
-    const requested = sharedSources(linters.map((linter) => linter.sources));
+    const linters = prepareLinters(
+      config,
+      inspect
+        ? { root: realpathSync("."), mode: "inspect" }
+        : { root, mode: options.discover ? "discover" : "check", scope: options.scope },
+    );
+    const requested = sharedSources(config.sources, linters);
     const project =
       inspect || requested
         ? readProject({
-            ...sharedSources([config.sources, requested]),
+            ...(requested ?? config.sources),
             root,
             scope: options.scope,
             allowTargetScope: !inspect,
@@ -197,7 +248,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
     const importsOnly = sources.length - analyzed;
     const extra = project?.additionalImports.filter(({ file }) => project.touches(file)) ?? [];
     const stats = {
-      checked: analyzed,
+      selected: analyzed,
       total: project?.files.size ?? 0,
       imports: imports.length,
       ...(importsOnly && { importsOnly: { files: importsOnly, imports: extra.length } }),
@@ -209,7 +260,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       if (options.json)
         console.log(
           JSON.stringify({
-            ...stats,
+            index: stats,
             ...(options.trace ? { dependencies } : { sources }),
           }),
         );
@@ -243,6 +294,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
         ...(linter.sources && project && { snapshot: { project } }),
       }),
     }));
+    assertCoverage({ root, scope: options.scope, reports });
     const summaries = reports.map(({ name, checked, failed }) => ({ name, checked, failed }));
     const configWarnings = reports.flatMap((report) =>
       (report.configWarnings ?? []).map((message) => ({ linter: report.name, message })),
@@ -258,14 +310,20 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
     ];
     const failed = blocking.length > 0 || reports.some((report) => report.failed);
     const guided = options.discover
-      ? guidedNames(linters, config.strict).map((entry) => entry.name)
+      ? guidedNames(
+          linters.map((linter, i) => ({
+            ...linter,
+            guidance: reports[i]?.guidance ?? linter.guidance ?? [],
+          })),
+          { strict: config.strict, effective: true },
+        )
       : [];
 
     if (options.json) {
       console.log(
         JSON.stringify({
-          ...stats,
-          ...(guided.length && { guided }),
+          index: project ? stats : null,
+          ...(options.discover && { rules: guided }),
           issues: blocking,
           reviews,
           warnings,
@@ -276,11 +334,9 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       );
     } else {
       if (options.discover) {
-        if (guided.length) {
-          console.log(`Guided lint rules: ${guided.join(", ")}`);
-        }
+        for (const rule of guided) printRule(rule);
 
-        console.log("Run bretelles rules to read project conventions.");
+        console.log("Run bretelles rules --file <path> to inspect one file.");
       }
 
       for (const warning of configWarnings)

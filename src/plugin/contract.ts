@@ -65,6 +65,8 @@ export interface Position {
 
 /** The parts of RuleContext used by portable helpers. The linter owns the supplied object. */
 export interface NativeContext<Node extends SyntaxNode = SyntaxNode> {
+  /** Native rule ID, including any alias chosen by the host. */
+  readonly id?: string;
   readonly filename: string;
   readonly cwd: string;
   readonly sourceCode: object & { getScope?(node: Node): Scope };

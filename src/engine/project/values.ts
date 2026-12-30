@@ -1,10 +1,19 @@
 import * as ts from "typescript/ast";
-import type { Binding, Value, ExportedValue, MethodChain } from "../model/contract.public.ts";
-import type { ExportsInput } from "./adapter.ts";
+import {
+  localTarget,
+  type Binding,
+  type Value,
+  type ExportedValue,
+  type MethodChain,
+} from "../model/contract.public.ts";
+import type { ExportsInput, ModuleInput } from "./adapter.ts";
 import { getPropertyKey } from "./origins.ts";
 
 // Syntax facts only. Never invoke user code or assume the value of a spread.
-export function readValues({ source, locate, bindings }: ExportsInput) {
+export function readValues(
+  input: Pick<ExportsInput, "source" | "locate" | "bindings"> & Pick<ModuleInput, "sources">,
+) {
+  const { source, locate, bindings } = input;
   function resolve(node: ts.Node): Binding | null {
     if (ts.isIdentifier(node)) {
       const ref = bindings.get(node.text);
@@ -12,24 +21,20 @@ export function readValues({ source, locate, bindings }: ExportsInput) {
       if (!ref) return { file: locate(node).file, name: node.text };
 
       const { dependency, member } = ref;
-      return dependency.resolution !== "undeclared" &&
-        dependency.target &&
-        member.phase === "runtime" &&
-        member.name !== null
-        ? { file: dependency.target, name: member.name }
+      const target = localTarget(input, dependency);
+      return target && member.phase === "runtime" && member.name !== null
+        ? { file: target, name: member.name }
         : null;
     }
 
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
       const ref = bindings.get(node.expression.text);
 
-      if (
-        ref?.member.name === null &&
-        ref.dependency.resolution !== "undeclared" &&
-        ref.member.phase === "runtime" &&
-        ref.dependency.target
-      )
-        return { file: ref.dependency.target, name: node.name.text };
+      if (ref?.member.name === null && ref.member.phase === "runtime") {
+        const target = localTarget(input, ref.dependency);
+
+        if (target) return { file: target, name: node.name.text };
+      }
     }
 
     return null;

@@ -1,54 +1,152 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import * as z from "zod";
 
-import type { Context } from "./adapter.public.ts";
+import type { Context } from "./native.ts";
+import { level } from "./levels.ts";
+import { configFor } from "./config-files.ts";
+import { isBretellesPlugin } from "./plugins.ts";
 
 const Request = z.object({
   files: z.array(z.string()),
   names: z.array(z.string()),
   flags: z.array(z.string()),
+  configs: z.array(z.string()),
+  reporters: z.array(z.string()).default([]),
 });
 
-interface ProjectESLint {
-  calculateConfigForFile(file: string): Promise<{ rules?: Record<string, unknown> } | undefined>;
+interface EffectiveConfig {
+  rules?: Record<string, unknown>;
+  plugins?: Record<string, unknown>;
 }
 
-// Use a single native config loader for the files ESLint actually checked. A single
-// --print-config result would miss overrides, and one CLI call per file is expensive.
+interface ProjectESLint {
+  calculateConfigForFile(file: string): Promise<EffectiveConfig | undefined>;
+}
+
+// A single flat config may bind the same ID to different plugin objects in
+// disjoint file groups. Let ESLint choose each registration, including aliases.
+function registered(config: EffectiveConfig, names: string[]) {
+  const advice: [string, string][] = [];
+
+  for (const id of names) {
+    const split = id.lastIndexOf("/");
+
+    if (split < 0) continue;
+
+    const plugin = config.plugins?.[id.slice(0, split)];
+
+    if (!isBretellesPlugin(plugin)) continue;
+
+    const entry = plugin.guidelines[id.slice(split + 1)];
+
+    if (entry) advice.push([id, entry.guideline]);
+  }
+
+  return advice;
+}
+
+interface Group {
+  owner: string;
+  advice: [string, string][];
+  reporters: string[];
+  levels: Map<string, Set<string>>;
+}
+
+// One loader per run. Group by effective registration to avoid a response
+// proportional to the number of files times the number of rules.
 if (import.meta.main) {
-  const { files, names, flags } = Request.parse(JSON.parse(readFileSync(0, "utf8")));
+  const { files, names, flags, configs, reporters } = Request.parse(
+    JSON.parse(readFileSync(0, "utf8")),
+  );
   const { ESLint }: { ESLint: new (options: { flags: string[] }) => ProjectESLint } = createRequire(
     resolve("package.json"),
   )("eslint");
   const eslint = new ESLint({ flags });
-  const pending = new Set(names);
+  const result = new Map<string, Group>();
+  const reported = new Set(reporters);
+  const known = new WeakMap<EffectiveConfig, [string, string][]>();
 
   for (const file of files) {
     const config = await eslint.calculateConfigForFile(file);
 
-    for (const name of pending) {
-      // ESLint normalizes severities to [0 | 1 | 2, ...options].
-      const entry = config?.rules?.[name];
+    if (!config) continue;
 
-      if (Array.isArray(entry) && (entry[0] === 1 || entry[0] === 2)) pending.delete(name);
+    const owner = configFor(file, configs) ?? "";
+    const advice = known.get(config) ?? registered(config, names);
+    known.set(config, advice);
+    const key = JSON.stringify([owner, advice]);
+    const entry: Group = result.get(key) ?? { owner, advice, reporters: [], levels: new Map() };
+
+    if (reported.has(file)) entry.reporters.push(file);
+
+    for (const name of names) {
+      const current = entry.levels.get(name) ?? new Set<string>();
+      current.add(level(config.rules?.[name] ?? 0));
+      entry.levels.set(name, current);
     }
 
-    if (!pending.size) break;
+    result.set(key, entry);
   }
 
-  console.log(JSON.stringify([...pending]));
+  writeFileSync(
+    3,
+    JSON.stringify(
+      [...result.values()].map(({ levels, ...group }) => ({
+        ...group,
+        levels: [...levels].map(([id, values]) => [id, [...values]]),
+      })),
+    ),
+  );
 }
 
-export function unconfirmedRules(context: Context, input: z.input<typeof Request>) {
-  const output = execFileSync(process.execPath, [import.meta.filename], {
+const Response = z.array(
+  z.object({
+    owner: z.string(),
+    advice: z.array(z.tuple([z.string(), z.string()])),
+    reporters: z.array(z.string()),
+    levels: z.array(
+      z.tuple([z.string(), z.array(z.enum(["error", "warning", "disabled", "unknown"]))]),
+    ),
+  }),
+);
+
+export function eslintSettings(context: Context, input: z.input<typeof Request>) {
+  const result = spawnSync(process.execPath, [import.meta.filename], {
     cwd: context.root,
     env: context.env,
     input: JSON.stringify(input),
     encoding: "utf8",
-    stdio: "pipe",
+    stdio: ["pipe", "ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
   });
-  return z.array(z.string()).parse(JSON.parse(output));
+
+  if (result.error) throw result.error;
+
+  const output = result.output[3];
+
+  if (result.status !== 0 || !output)
+    throw new Error(`Could not inspect ESLint configuration. ${result.stderr}`);
+
+  return Response.parse(JSON.parse(output)).map(({ owner, reporters, advice, levels }) => ({
+    owner,
+    reporters,
+    advice: new Map(advice),
+    levels: new Map(levels.map(([name, values]) => [name, new Set(values)])),
+  }));
+}
+
+export function unconfirmedRules(
+  context: Context,
+  input: Omit<z.input<typeof Request>, "configs">,
+) {
+  const groups = eslintSettings(context, { ...input, configs: [] });
+  return input.names.filter(
+    (name) =>
+      !groups.some(
+        ({ levels }) => levels.get(name)?.has("error") || levels.get(name)?.has("warning"),
+      ),
+  );
 }

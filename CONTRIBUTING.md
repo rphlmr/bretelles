@@ -46,7 +46,9 @@ entry points available to consumers.
 | `npm run verify` | Typecheck, Bretelles with Oxlint, unit and package tests |
 
 The integration suites share one private tarball. Each installs it into a separate temporary
-project. Nothing is published. Bun integration runs automatically with Bun 1.5+ on `PATH` and
+project. The shared plugin suite also builds and packs a typed plugin in a separate
+project, installs both packages in a consumer and checks the published guide examples.
+Nothing is published. Bun integration runs automatically with Bun 1.5+ on `PATH` and
 reports a skip when unavailable. Set `BRETELLES_TEST_BUN=1` to require it.
 
 For repository lint and formatting run

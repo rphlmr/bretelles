@@ -3,13 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import type { PluginModule, PluginProject } from "./modules.public.ts";
+import type { SharedProject } from "../linters.ts";
 import { encodeCollection, decodeCollection } from "./snapshot-json.ts";
 
 const key = "BRETELLES_PLUGIN_SNAPSHOT";
-
-export interface SharedProject {
-  readonly project: PluginProject;
-}
 
 interface Snapshot extends SharedProject {
   readonly root: string;
@@ -81,6 +78,11 @@ export function readSnapshot(root: string): Snapshot | undefined {
   const path = process.env[key];
 
   if (!path) return;
+
+  if (path === "disabled")
+    throw new Error(
+      "An indexed plugin rule became active after configuration discovery. Declare its activation in the native config.",
+    );
 
   const data: Snapshot = path.endsWith(".json")
     ? JSON.parse(readFileSync(path, "utf8"), decodeCollection)

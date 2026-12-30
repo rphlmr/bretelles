@@ -22,6 +22,29 @@ const labelsManifest = (extra: boolean) =>
   });
 
 await describe("workspace conditions", async () => {
+  await it("honors pnpm workspace globs, exclusions and explicit checkout overrides", () => {
+    using project = makeProject({
+      ...makeWorkspace(),
+      "pnpm-workspace.yaml": "packages:\n  - '!apps/editor'\n  - 'apps/*'\n  - 'packages/*'\n",
+    });
+    const file = "apps/editor/src/font/use.ts";
+    const input = { treatRootAsPackage: false };
+    const initial = project.scan(input);
+    assert.equal(initial.sources.get(file)?.workspace, null);
+    assert.equal(initial.imports({ from: file })[0]?.resolution, "package_export");
+    const explicit = project.scan({ ...input, workspaces: ["apps/*"] });
+    assert.equal(explicit.sources.get(file)?.workspace, "apps/editor");
+    assert.equal(explicit.imports({ from: file })[0]?.resolution, "external");
+    project.write("pnpm-workspace.yaml", "packages: [packages/*, apps/*]\n");
+    project.write("package.json", '{"private":true}');
+    const pnpm = project.scan({ ...input, files: [...initial.files] });
+    assert.equal(pnpm.sources.get(file)?.workspace, "apps/editor");
+    assert.equal(pnpm.imports({ from: file })[0]?.target, "packages/labels/src/labels/api.ts");
+    project.write("pnpm-workspace.yaml", "packages: 3\n");
+    assert.throws(() => project.scan(input), /pnpm-workspace\.yaml.*packages/);
+    assert.equal(project.scan({ ...input, workspaces: [] }).sources.get(file)?.workspace, null);
+  });
+
   await it("keeps an export specific to each config and reads changed conditions on the next scan", () => {
     const preview = "apps/preview/tsconfig.json";
     using project = makeProject({

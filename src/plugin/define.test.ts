@@ -58,10 +58,49 @@ await test("the native config controls activation, while guidelines are accessib
       throw new Error("unexpected scan");
     },
   });
-  assert.equal(plugin.guidelines["app/separate"]?.guideline, rule.guideline);
+  assert.equal(plugin.guidelines.separate?.guideline, rule.guideline);
   assert.equal(Object.keys(plugin.rules).length, 1);
   assert.deepEqual(plugin.rules.separate?.create(host("../other/a.ts").context), {});
   plugin.rules.separate?.create(host("a.ts").context).Program?.({ type: "Program" });
+});
+
+await test("known indexed helpers require a source declaration or a loader before linting", () => {
+  for (const rule of [onProject(() => []), onFile(() => undefined), noImports(() => true)]) {
+    assert.throws(
+      () =>
+        definePlugin({
+          name: "shop",
+          rules: defineRules({ access: { guideline: "Check the scope.", rule } }),
+        }),
+      /Provide sources or a project loader for "shop\/access"/,
+    );
+  }
+});
+
+await test("onImport keeps unparsed local targets and excludes removed targets", () => {
+  using app = createFixture({
+    files: { "src/app.ts": 'import "./db.js";', "src/db.ts": "export {};" },
+  });
+
+  for (const excluded of [true, false]) {
+    const sources = excluded ? { exclude: ["src/db.ts"] } : { analyze: ["src/app.ts"] };
+    const plugin = definePlugin({
+      name: "app",
+      sources,
+      rules: defineRules({
+        imports: { guideline: "Check the target.", rule: onImport(({ to }) => to) },
+      }),
+    });
+    const { context, reports } = host("src/app.ts", app.root);
+    plugin.rules.imports.create(context).ImportDeclaration?.({
+      type: "ImportDeclaration",
+      source: { type: "Literal", value: "./db.js" },
+    });
+    assert.deepEqual(
+      reports.map((issue) => issue.message),
+      excluded ? [] : ["src/db.ts"],
+    );
+  }
 });
 
 await test("native rules keep their host object, metadata and hooks alongside Bretelles helpers", () => {
@@ -87,7 +126,7 @@ await test("native rules keep their host object, metadata and hooks alongside Br
   assert.equal(plugin.rules.other, native);
   assert.ok(plugin.rules.other.createOnce().before());
   assert.equal(typeof plugin.rules.helper.create, "function");
-  assert.deepEqual(plugin.guidelines["app/example"], { guideline: entry.guideline });
+  assert.deepEqual(plugin.guidelines.example, { guideline: entry.guideline });
   assert.throws(() => definePlugin({ name: "app", rules: [entry, entry] }), /Duplicate/);
 
   for (const invalid of [{}, { create: 42 }, { createOnce: async () => ({}) }]) {

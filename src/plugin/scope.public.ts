@@ -5,7 +5,7 @@ import type { PluginProject } from "./modules.public.ts";
 import { yielded } from "./yielded.ts";
 
 // Separate SDK installations and native config loaders must agree on this marker.
-export const pluginMetadata = Symbol.for("bretelles.plugin.v1");
+export const pluginMetadata = Symbol.for("bretelles.plugin.v2");
 
 /** A native plugin can bound its reporting files without running any visitors. */
 export interface ScopedPlugin {
@@ -13,12 +13,30 @@ export interface ScopedPlugin {
   readonly relatedFiles: (project: PluginProject) => ReadonlySet<string> | undefined;
 }
 
-const selectors = new WeakMap<RuleFactory, RelatedFiles>();
+const selector = Symbol.for("bretelles.relatedFiles.v1");
+type ScopedFactory = RuleFactory & { readonly [selector]?: RelatedFiles };
+
+// Reporting on the current file alone does not mean a helper can run without
+// the index. For example, onEach reads indexed facts for the current file.
+const capability = Symbol.for("bretelles.index.v1");
+type Capability = "required" | "local";
+type KnownFactory = RuleFactory & { readonly [capability]?: Capability };
+
+export function indexUse(rule: PluginRule["rule"]) {
+  return typeof rule === "function" ? (rule as KnownFactory)[capability] : "local";
+}
+
+export function indexed<T extends RuleFactory>(create: T): T {
+  return Object.defineProperty(create, capability, { value: "required" });
+}
+
+export function syntaxOnly<T extends RuleFactory>(create: T): T {
+  return withRelatedFiles(Object.defineProperty(create, capability, { value: "local" }), []);
+}
 
 // Keep the factory's exact visitor type. Wrapping a factory loses its guarantee by default.
 export function withRelatedFiles<T extends RuleFactory>(create: T, files: RelatedFiles): T {
-  selectors.set(create, files);
-  return create;
+  return Object.defineProperty(create, selector, { value: files });
 }
 
 export function validateRelatedFiles(files: RelatedFiles) {
@@ -29,14 +47,14 @@ export function validateRelatedFiles(files: RelatedFiles) {
 
 export function pluginScope(
   rules: readonly PluginRule[],
-  indexed: boolean,
+  canPlan: boolean,
 ): ScopedPlugin["relatedFiles"] {
   const plans = new Set<RelatedFiles>();
 
   for (const { rule, relatedFiles } of rules) {
-    const known = typeof rule === "function" && selectors.get(rule);
+    const known = typeof rule === "function" && (rule as ScopedFactory)[selector];
 
-    if (!indexed || (!known && !relatedFiles)) return () => undefined;
+    if (!canPlan || (!known && !relatedFiles)) return () => undefined;
 
     if (known) plans.add(known);
 

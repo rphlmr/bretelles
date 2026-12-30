@@ -109,6 +109,8 @@ await test("source filters reject callbacks and invalid paths before checking a 
   for (const [field, value] of [
     ["from", "other"],
     ["treatRootAsPackage", "false"],
+    ["tsconfig", "../tsconfig.json"],
+    ["workspaces", ["../packages/*"]],
     ["include", () => true],
     ["analyze", "src/**"],
     ["importsOnly", ["!src/**"]],

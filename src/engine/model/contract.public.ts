@@ -52,6 +52,21 @@ export interface Dependency extends Location {
   readonly selections: readonly Selection[];
 }
 
+// A workspace's exports decide whether a path is public. A known private file still
+// has callers. Require inventory evidence before treating an undeclared path as local.
+export function localTarget(
+  project: { readonly sources?: ReadonlyMap<string, Source> },
+  edge: Dependency,
+) {
+  const { target, resolution } = edge;
+
+  if (!target) return;
+
+  if (resolution === "source" || resolution === "package_export") return target;
+
+  return resolution === "undeclared" && project.sources?.has(target) ? target : undefined;
+}
+
 /** An exported name in a specific project file, independent of local import aliases. */
 export type Binding = { readonly file: string; readonly name: string };
 /** Compare a resolved binding to a known file and exported name, even if the importer used an alias. */

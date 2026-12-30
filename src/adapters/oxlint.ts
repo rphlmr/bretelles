@@ -13,6 +13,7 @@ import {
 } from "../linters/adapter.public.ts";
 import { unconfirmedRules, type FlatNames } from "../linters/flat.public.ts";
 import { canonical, oxlintReport } from "../linters/oxlint-report.public.ts";
+import { nativeName, type NativeName } from "../linters/plugin-name.public.ts";
 
 type Native = NonNullable<OxlintConfig["rules"]>;
 type Definitions = {
@@ -20,44 +21,181 @@ type Definitions = {
 };
 
 /** Native settings, inline guidance and plugin warnings selected for review. */
-export interface ConfiguredRules<R extends object, G = Rules<string>> {
+export interface ConfiguredRules<
+  R extends object,
+  G = Rules<string>,
+  ReviewId extends string = string,
+> {
   readonly rules: R;
   readonly guidelines: G;
-  readonly reviewWarnings: readonly string[];
+  readonly reviewWarnings: readonly ReviewId[];
 }
 
 type Severity = "error" | "warn";
-type GuidedPlugin = { readonly guidelines: Record<string, { guideline: string }> };
-type PluginId<P> = P extends GuidedPlugin ? keyof P["guidelines"] & string : never;
+type GuidedPlugin = {
+  readonly meta: { readonly name: string };
+  readonly rules: Readonly<Record<string, unknown>>;
+};
+type Registration = GuidedPlugin | { readonly plugin: GuidedPlugin; readonly name: string };
+type PluginId<P> = P extends GuidedPlugin
+  ? `${NativeName<P["meta"]["name"]>}/${keyof P["rules"] & string}`
+  : P extends { name: infer Name extends string; plugin: infer G extends GuidedPlugin }
+    ? `${Name}/${keyof G["rules"] & string}`
+    : never;
+type Literal<N> = string extends N ? never : N;
+type Managed<P> = P extends GuidedPlugin
+  ? NativeName<Literal<P["meta"]["name"]>>
+  : P extends { name: infer Name extends string; plugin: infer G extends GuidedPlugin }
+    ? Literal<Name> | NativeName<Literal<G["meta"]["name"]>>
+    : never;
+type ValidNames<P extends readonly Registration[]> = {
+  [I in keyof P]: P[I] extends { name: infer N extends string }
+    ? N extends NativeName<N>
+      ? unknown
+      : never
+    : unknown;
+};
+type Namespace<K> = K extends `@${infer Scope}/${infer Name}/${string}`
+  ? `@${Scope}/${Name}`
+  : K extends `${infer Name}/${string}`
+    ? Name
+    : never;
+type Invalid<K, P> = K extends `${string}/${string}`
+  ? K extends PluginId<P>
+    ? never
+    : NativeName<Namespace<K>> extends Managed<P>
+      ? K
+      : never
+  : never;
 
 interface PluginDefaults<
-  P extends readonly GuidedPlugin[],
+  P extends readonly Registration[],
   Level extends Severity,
-  Review extends string,
+  Review extends readonly string[],
 > {
-  /** Enable the plugins' rules under their own namespaces. Register their paths in jsPlugins. */
-  readonly plugins: P;
+  /** Register the same plugins in jsPlugins. Mirror an explicit alias with { plugin, name }. */
+  readonly plugins: P & ValidNames<P>;
   /** Applied to current and future plugin rules unless a setting is given explicitly. */
   readonly defaultSeverity: Level;
-  /** Default these plugin rules to warn and ask Bretelles to review their warnings. */
-  readonly review?: readonly Review[];
+  /** Set these rules to warn and ask Bretelles to review their warnings. */
+  readonly review?: Review;
 }
 
 const reviewIds = z.array(z.string().trim().min(1));
+const guidedPlugin = z.object({
+  meta: z.object({ name: z.string().min(1) }),
+  rules: z.record(z.string(), z.unknown()),
+});
 const pluginDefaults = z.strictObject({
   plugins: z.array(
-    z.object({ guidelines: z.record(z.string(), z.object({ guideline: z.string() })) }),
+    z.union([
+      guidedPlugin,
+      z.strictObject({
+        plugin: guidedPlugin,
+        name: z
+          .string()
+          .regex(/^(?:@[\w.-]+(?:\/[\w.-]+)?|[\w.-]+)$/)
+          .refine((name) => nativeName(name) === name, "Use a short Oxlint alias."),
+      }),
+    ]),
   ),
   defaultSeverity: z.enum(["error", "warn"]),
   review: reviewIds.default([]),
 });
 
-type Split<T, Defaults> = ConfiguredRules<
-  { [K in keyof T]: T[K] extends { rule: infer R } ? R : T[K] } & Omit<Defaults, keyof T>,
+// A dynamic review selection can change the default severity at runtime. Only
+// a tuple with a definite entry is guaranteed to set that specific rule to warn.
+type Included<K, Review extends readonly string[]> = number extends Review["length"]
+  ? false
+  : {
+      [I in keyof Review]: [Review[I]] extends [K] ? true : false;
+    }[number];
+type LevelFor<
+  K,
+  Review extends readonly string[],
+  Level extends Severity,
+> = Review extends readonly string[]
+  ? K extends Review[number]
+    ? true extends Included<K, Review>
+      ? "warn"
+      : Level | "warn"
+    : Level
+  : never;
+type Split<
+  T,
+  Id extends string,
+  Review extends readonly string[],
+  Level extends Severity,
+> = ConfiguredRules<
+  { [K in keyof T]: T[K] extends { rule: infer R } ? R : T[K] } & {
+    [K in Exclude<Id, keyof T>]: LevelFor<K, Review, Level>;
+  },
   {
     [K in keyof T as T[K] extends { guideline: string } ? K : never]: { guideline: string };
-  }
+  },
+  Review[number]
 >;
+
+function pluginRules(
+  defaults?: PluginDefaults<readonly Registration[], Severity, readonly string[]>,
+) {
+  const namespaces = new Set<string>();
+  const aliases = new Map<string, Set<string>>();
+  const native = new Map<string, unknown>();
+  const reviews = new Set<string>();
+
+  function validate(id: string) {
+    if (native.has(id)) return;
+
+    const namespace = /^(@[^/]+\/[^/]+|[^/]+)\//.exec(id)?.[1];
+
+    if (!namespace) return;
+
+    const prefix = nativeName(namespace);
+    const alternatives = [...(aliases.get(prefix) ?? [])]
+      .map((name) => name + id.slice(namespace.length))
+      .filter((name) => native.has(name));
+
+    if (alternatives.length)
+      throw new TypeError(`Unknown plugin rule "${id}". Use ${alternatives.join(" or ")}.`);
+
+    if (namespaces.has(prefix) || aliases.has(prefix))
+      throw new TypeError(`Unknown plugin rule "${id}".`);
+  }
+
+  if (defaults !== undefined) {
+    const { plugins, defaultSeverity, review } = pluginDefaults.parse(defaults);
+
+    for (const registration of plugins) {
+      const plugin = "plugin" in registration ? registration.plugin : registration;
+      const defaultName = nativeName(plugin.meta.name);
+      const name = "name" in registration ? registration.name : defaultName;
+
+      if (namespaces.has(name)) throw new TypeError(`Duplicate plugin namespace "${name}".`);
+
+      namespaces.add(name);
+
+      for (const prefix of [name, defaultName]) {
+        const names = aliases.get(prefix) ?? new Set<string>();
+        names.add(name);
+        aliases.set(prefix, names);
+      }
+
+      for (const rule of Object.keys(plugin.rules)) native.set(`${name}/${rule}`, defaultSeverity);
+    }
+
+    for (const id of review) {
+      validate(id);
+
+      if (!native.has(id)) throw new TypeError(`Unknown plugin rule "${id}" in review.`);
+
+      native.set(id, "warn");
+      reviews.add(id);
+    }
+  }
+
+  return { validate, native, reviews };
+}
 
 /**
  * Keep each guideline beside its Oxlint setting. Give `configured.rules` to the native
@@ -66,44 +204,36 @@ type Split<T, Defaults> = ConfiguredRules<
  * @example const configured = configureRules({ "max-params": { rule: ["error", { max: 2 }], guideline: "Use named parameters." } })
  */
 export function configureRules<
-  T extends Definitions,
-  const P extends readonly GuidedPlugin[] = [],
+  const T extends Definitions,
+  const P extends readonly Registration[] = [],
   Level extends Severity = Severity,
-  Review extends NoInfer<PluginId<P[number]>> = never,
+  const Review extends readonly NoInfer<PluginId<P[number]>>[] = [],
 >(
-  input: T & Definitions,
+  input: T &
+    Definitions & {
+      [K in keyof T]: K extends Invalid<K, NoInfer<P>[number]> | NoInfer<Review[number]>
+        ? never
+        : unknown;
+    },
   defaults?: PluginDefaults<P, Level, Review>,
-): Split<T, { [K in PluginId<P[number]>]: K extends Review ? "warn" : Level }>;
+): Split<T, PluginId<P[number]>, Review, Level>;
 export function configureRules(
   input: Definitions,
-  defaults?: PluginDefaults<readonly GuidedPlugin[], Severity, string>,
+  defaults?: PluginDefaults<readonly Registration[], Severity, readonly string[]>,
 ): ConfiguredRules<Record<string, unknown>> {
   if (!isRecord(input)) throw new TypeError("Pass a map of Oxlint rules.");
 
-  const native = new Map<string, unknown>();
+  const { validate, native, reviews } = pluginRules(defaults);
   const guidelines: [string, { guideline: string }][] = [];
-  const reviewWarnings: string[] = [];
-
-  if (defaults !== undefined) {
-    const { plugins, defaultSeverity, review } = pluginDefaults.parse(defaults);
-
-    for (const plugin of plugins) {
-      for (const id of Object.keys(plugin.guidelines)) {
-        if (native.has(id)) throw new TypeError(`Duplicate plugin rule "${id}".`);
-
-        native.set(id, defaultSeverity);
-      }
-    }
-
-    for (const id of new Set(review)) {
-      if (!native.has(id)) throw new TypeError(`Unknown plugin rule "${id}" in review.`);
-
-      native.set(id, "warn");
-      reviewWarnings.push(id);
-    }
-  }
 
   for (const [name, entry] of Object.entries(input)) {
+    validate(name);
+
+    if (reviews.has(name))
+      throw new TypeError(
+        `"${name}" has both a review default and an explicit setting. Use oxlint(configured, { reviewWarnings: ["${name}"] }) to review its warnings.`,
+      );
+
     if (!isRecord(entry)) {
       native.set(name, entry);
       continue;
@@ -124,7 +254,7 @@ export function configureRules(
   return {
     rules: Object.fromEntries(native),
     guidelines: Object.fromEntries(guidelines),
-    reviewWarnings,
+    reviewWarnings: [...reviews],
   };
 }
 
@@ -192,6 +322,14 @@ export function oxlint(
   const parsed = settings.parse(flags);
   const { disableNestedConfig } = parsed;
   const reviews = configured ? reviewIds.parse(input.reviewWarnings) : [];
+
+  if (configured) {
+    for (const id of [...reviews, ...(parsed.reviewWarnings ?? [])]) {
+      if (!Object.hasOwn(input.rules, id))
+        throw new TypeError(`Unknown configured rule "${id}" in reviewWarnings.`);
+    }
+  }
+
   const warnings = warningPolicy(
     { ...parsed, reviewWarnings: reviews.concat(parsed.reviewWarnings ?? []) },
     ["--deny-warnings"],
@@ -201,10 +339,17 @@ export function oxlint(
 
   return createLinter({
     label,
+    files: parsed.files,
     warnings,
     engine: "oxlint",
     disableNestedConfig,
     canonical,
+    printConfig(context) {
+      const command = print(context);
+      return context.config
+        ? { ...command, args: [...command.args, "--config", context.config] }
+        : command;
+    },
     rules,
     unconfirmed: (context) => unconfirmedRules({ ...context, ...print(context), canonical }),
     command: localCommand({

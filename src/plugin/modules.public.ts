@@ -1,4 +1,4 @@
-import { sameBinding } from "../engine/model/contract.public.ts";
+import { localTarget, sameBinding } from "../engine/model/contract.public.ts";
 import { posix } from "node:path";
 import type {
   Binding,
@@ -173,6 +173,7 @@ const targets = new WeakMap<PluginModule, Map<string, Dependency[]>>();
 
 /**
  * Look up a canonical local target, including workspace and tsconfig aliases.
+ * The file may be private. Check the dependency's resolution for export visibility.
  * Index each module lazily. Include the syntax kind for imports with different resolution modes.
  */
 export function resolveImport(
@@ -189,8 +190,7 @@ export function resolveImport(
     index = new Map();
 
     for (const edge of module.dependencies) {
-      if (!edge.target || (edge.resolution !== "source" && edge.resolution !== "package_export"))
-        continue;
+      if (!edge.target) continue;
 
       const entries = index.get(edge.specifier) ?? [];
       entries.push(edge);
@@ -206,7 +206,8 @@ export function resolveImport(
       ?.find(
         (edge) =>
           (kind === undefined || kind === edge.kind) &&
-          (phase === undefined || phase === edge.phase),
+          (phase === undefined || phase === edge.phase) &&
+          localTarget(project, edge) !== undefined,
       )?.target ?? undefined
   );
 }

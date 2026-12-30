@@ -1,4 +1,4 @@
-import type { Dependency } from "../engine/model/contract.public.ts";
+import { localTarget, type Dependency } from "../engine/model/contract.public.ts";
 import type { PluginProject } from "../plugin/modules.public.ts";
 import { getImports, matchesImport, perProject, type ImportQuery } from "../project.ts";
 
@@ -6,13 +6,13 @@ import { getImports, matchesImport, perProject, type ImportQuery } from "../proj
 export const incoming = perProject((project: PluginProject) => {
   const edges = new Map<string, Dependency[]>();
   function add(edge: Dependency) {
-    if (!edge.target || edge.target === edge.file) return;
+    const target = localTarget(project, edge);
 
-    if (edge.resolution !== "source" && edge.resolution !== "package_export") return;
+    if (!target || target === edge.file) return;
 
-    const list = edges.get(edge.target) ?? [];
+    const list = edges.get(target) ?? [];
     list.push(edge);
-    edges.set(edge.target, list);
+    edges.set(target, list);
   }
 
   for (const edge of getImports(project)) add(edge);

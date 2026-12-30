@@ -155,6 +155,40 @@ With this policy, `function save(a, b, c) {}` is internal and an inline callback
 For broader hints, pass `mayHaveExternalSignature` from `bretelles/signatures` as `isExternal`.
 It also recognizes patterns such as `typeof handler`, indexed type annotations and stream hooks.
 
+`decorated` refers to a decorated **parameter**, such as `@Body() input`. A method
+decorator such as NestJS's `@Get()` needs a method visitor. This example flags long
+GET handler signatures for review. It checks the spelling of a direct decorator call.
+Aliases and wrappers need additional binding checks.
+
+```ts
+import { defineRule } from "@oxlint/plugins";
+import { definePlugin, defineRules } from "bretelles/plugin";
+
+const handler = defineRule({
+  meta: { type: "suggestion", schema: [] },
+  create({ report }) {
+    return {
+      MethodDefinition(node) {
+        if (node.value.params.length <= 2) return;
+        const get = node.decorators.some(({ expression }) =>
+          expression.type === "CallExpression" &&
+          expression.callee.type === "Identifier" &&
+          expression.callee.name === "Get"
+        );
+        if (get) report({ node: node.key, message: "Long GET handler signature." });
+      },
+    };
+  },
+});
+
+export default definePlugin({
+  name: "routes",
+  rules: defineRules({
+    handler: { guideline: "Check the route contract before regrouping parameters.", rule: handler },
+  }),
+});
+```
+
 ## Use a native rule
 
 For an autofix, put the entire linter rule in `rule`. This preserves the metadata that
@@ -262,8 +296,10 @@ const checkRoutes = onProject(({ project }) =>
 Put `sources` on the plugin once. Use `{}` for the default selection or
 [configure globs](./PROJECT.md#select-project-sources). The native registration gives
 `oxlint()`, `eslint()` or `bun()` both the guidelines and the source selection.
-`bretelles rules` reads only the configuration and plugin metadata. `bretelles check`
-builds one index in Node and passes it to the native host, including Bun.
+`bretelles rules` reads only the configuration and plugin metadata. When active checks
+need project facts, `bretelles check` builds one index in Node and passes it to the
+native host, including Bun. Indexed helpers require `sources` or `project` at plugin
+definition time. Plain native rules and syntax-only helpers can run without either.
 
 When you run the linter directly, the plugin loads the index on first use and
 reuses it per root and plugin instance. For `bun lint`, keep Node 24.24+ on `PATH`
@@ -365,6 +401,67 @@ Activate `shop/private-module-file` and `shop/no-file-cycles` in the native conf
 Bretelles reads both instructions from the plugin. If your project already checks file
 cycles, keep a single owner for that rule.
 
+## Publish a shared plugin
+
+A platform team can publish an ESM package with a default plugin, reusable rule groups
+and a named preset. Keep `bretelles` in `peerDependencies` with the range you test.
+Compile the package to JavaScript and emit declarations. Expose both through the
+package's `exports` map so consumers get completion without compiling your sources.
+
+```ts
+// @acme/eslint-plugin-guard/src/index.ts
+import { definePlugin, defineRules, noCallsInCallback, noImports } from "bretelles/plugin";
+
+export const shared = defineRules({
+  "no-raw-db": {
+    guideline: "Read through a loader.",
+    rule: noImports({ from: "src/views/**", to: "src/server/**" }),
+  },
+  "no-retry": {
+    guideline: "Let the user trigger retries.",
+    rule: noCallsInCallback({ of: { from: "react", names: ["useEffect"] }, methods: ["retry"] }),
+  },
+});
+
+export default definePlugin({ name: "@acme/eslint-plugin-guard", sources: {}, rules: shared });
+export const recommended = { "@acme/guard/no-raw-db": "error" } as const;
+```
+
+In the consuming checkout, register the installed package and select the preset.
+
+```ts
+// oxlint.config.ts
+import { defineConfig } from "oxlint";
+import { defineBretelles } from "bretelles";
+import { configureRules, oxlint } from "bretelles/oxlint";
+import { recommended } from "@acme/eslint-plugin-guard";
+
+const configured = configureRules(recommended);
+export default defineConfig({
+  jsPlugins: ["@acme/eslint-plugin-guard"],
+  rules: configured.rules,
+});
+export const bretelles = defineBretelles({
+  sources: { include: ["src/**"] },
+  linters: [oxlint(configured)],
+});
+```
+
+Adding a helper to `shared` keeps the preset unchanged. Version changes to
+`recommended` separately from adding rules. Teams that want every new rule enabled
+can opt into [plugin defaults](./LINTERS.md#keep-reviews-separate-from-violations).
+Teams with different layouts can import a factory such as `modules(options)` above
+and call `definePlugin` in their own checkout.
+
+ESLint consumers can register `plugins: { policy: guard }` and use
+`"policy/no-raw-db"`. Native IDs in a preset must match its registration. Rules and
+guidelines on the plugin itself use local keys such as `guard.guidelines["no-raw-db"]`.
+
+Before publishing, run `npm pack` and install the archive in a separate consumer.
+Typecheck its config, check an allowed caller and a rejected caller, then check only
+the imported file. This exercises the package exports, peer dependency, guidelines
+and native diagnostics together.
+
 ## Check resolved dependencies
 
 When both checks match the same import, `firstMatchingImport` gives precedence
@@ -400,6 +497,9 @@ to let both report independently.
 Use `noImports(site => ...)` for a custom condition. Return `true` for the default message,
 a string or `{ message, guideline }` for a specific finding, and `undefined` to allow the
 import. The site includes the resolved files, the original edge and the shared index.
+When the index identifies a private workspace target, `site.to` contains that file
+even if `site.edge.resolution` is `"undeclared"`. Inspect the resolution to enforce
+the package export map. External or unknown targets provide no local file.
 `onlyImports`, `onlyImportedBy`, `noRuntimeImport`, `importsAcross` and `publicEntries`
 are also native listener factories. All work with `firstMatchingImport`.
 
@@ -473,11 +573,29 @@ assert.match(result.findings[0]?.guideline ?? "", /route loader/);
 ```
 
 Pass `scope: ["src/server/db.ts"]` to check what the agent sees when it edits only the target.
-`runLint` discovers plugins in the fixture's native config. If the plugin declares
-`sources`, `selected` contains the selected production paths. With `sources: { from: "git" }`
+`runLint` discovers plugins in the fixture's native config. If a shared index is used,
+`selected` contains the selected production paths. With `sources: { from: "git" }`
 the fixture includes untracked files and respects Git ignore rules. `dependencies` links packages already installed in the
 calling project. Supply `root` to resolve them from another directory.
 
 A lint violation appears in `findings` with its native severity, location, original diagnostic
 and any project guideline. An incomplete run throws. Use the linter's own rule tester for
 autofix output, or `createFixture` to run the native command directly.
+
+Use `verifyLint` when you want to test the checkout's existing Oxlint config with
+source files only. It runs Oxlint in a temporary project and compares the exact
+file, native code, optional help text and number of errors. A skipped file fails
+the assertion. Use `runLint` for custom configs, manifests, tsconfigs and targeted checks.
+
+```ts
+import { verifyLint } from "bretelles/testing";
+
+verifyLint({
+  files: {
+    "src/server/db.ts": "export {};",
+    "src/loaders/cart.ts": 'import "../server/db.js";',
+    "src/views/cart.ts": 'import "../server/db.js";',
+  },
+  errors: [{ file: "src/views/cart.ts", code: "shop(view-database)" }],
+});
+```

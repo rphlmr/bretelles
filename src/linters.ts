@@ -1,8 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SourceOptions } from "./engine/scan.public.ts";
-import type { SharedProject } from "./plugin/snapshot.public.ts";
+import type { PluginProject } from "./plugin/modules.public.ts";
 import type { Finding } from "./diagnostics.ts";
 import { isSynchronous } from "./engine/config/validation.public.ts";
+
+export interface SharedProject {
+  readonly project: PluginProject;
+}
 
 /** A normalized native diagnostic. The project guideline takes precedence over any advice in the native message. */
 export interface LinterFinding extends Finding {
@@ -18,6 +22,10 @@ export interface LinterFinding extends Finding {
 export interface LinterReport {
   /** Number of files inspected by the native linter. */
   readonly checked: number;
+  /** Requested files actually checked by this host, excluding extra cross-file reporters. */
+  readonly checkedFiles?: readonly string[];
+  /** Rule status over this selection when the caller requests discovery. */
+  readonly guidance?: readonly Guidance[];
   /** All native errors, warnings and informational diagnostics in report order. */
   readonly findings: readonly LinterFinding[];
   /** Advice about the integration, independent of the native linter's exit status. */
@@ -34,7 +42,23 @@ export interface Guidance {
   readonly name: string;
   /** Preferred project action shown by `bretelles rules` and on matching diagnostics. Takes precedence over native suggestions. */
   readonly guideline: string;
+  /** Omitted in the unfiltered catalog. Unknown means the native settings were inconclusive. */
+  readonly status?: "enabled" | "disabled" | "unknown";
+  /** Present only when a single effective severity can be established. */
+  readonly severity?: "error" | "warning";
+  /** Selected native config relative to the checkout, when known and unique. */
+  readonly configFile?: string;
 }
+
+/** Resolve plugins in the trusted checkout. Inspect reads source settings only. */
+export type PrepareInput = { readonly root: string; readonly sources?: SourceOptions } & (
+  | { readonly mode: "rules"; readonly file?: string; readonly scope?: never }
+  | { readonly mode: "inspect"; readonly file?: never; readonly scope?: never }
+  | ({
+      readonly scope: readonly string[];
+      readonly file?: never;
+    } & ({ readonly mode: "check" } | { readonly mode: "discover" }))
+);
 
 /** Linters inspect the checkout on disk. They own their inventory and run once per CLI check. */
 export interface Linter {
@@ -44,8 +68,8 @@ export interface Linter {
   readonly guidance?: readonly Guidance[];
   /** Whether this adapter checks the native file selection for inline suppression directives. */
   readonly supportsStrict?: boolean;
-  /** Resolve plugins in a trusted checkout. Listing rules reads only the root configuration. */
-  readonly prepare?: (root: string, mode: "rules" | "check") => Linter;
+  /** Resolve plugins in a trusted checkout. Return undefined for a file outside this host in rules mode. */
+  readonly prepare?: (input: PrepareInput) => Linter | undefined;
   /** Shared source index requested by the registered plugins in a prepared checkout. */
   readonly sources?: SourceOptions;
   /** Run once in the trusted checkout. An empty scope requests a full native lint pass. */
@@ -58,18 +82,32 @@ export interface Linter {
   }) => LinterReport;
 }
 
-/** All participants in a shared scan must use the same source selection. */
-export function sharedSources(options: readonly (SourceOptions | undefined)[]) {
-  const sources = options.find((option) => option !== undefined);
+type SourceRequest = { readonly name: string; readonly sources?: SourceOptions };
 
-  for (const option of options) {
-    if (option && !isDeepStrictEqual(option, sources))
+// An empty declaration opts in to the checkout's selection. Do not silently
+// narrow a different plugin's default scope to another package's constraints.
+export function sharedSources(
+  checkout: SourceOptions | undefined,
+  requests: readonly SourceRequest[],
+) {
+  let first = checkout && { name: "checkout", sources: checkout };
+  let requested = false;
+
+  for (const { name, sources } of requests) {
+    if (!sources) continue;
+
+    requested = true;
+    const options = Object.keys(sources).length ? sources : (checkout ?? {});
+
+    if (first && !isDeepStrictEqual(options, first.sources))
       throw new Error(
-        "Use the same sources for all plugins sharing the Bretelles index, or provide a custom project loader.",
+        `Use the same sources for a shared index. ${first.name} requests ${JSON.stringify(first.sources)}, ${name} requests ${JSON.stringify(options)}. Set sources in defineBretelles or provide a custom project loader.`,
       );
+
+    first ??= { name, sources: options };
   }
 
-  return sources;
+  return requested ? first?.sources : undefined;
 }
 
 export const noLintDisable = {

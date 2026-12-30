@@ -1,4 +1,4 @@
-import { parent } from "../engine/ownership/contract.public.ts";
+import { selectedFiles } from "../definitions/selection.public.ts";
 import type { LinterFinding } from "../linters.ts";
 
 export interface NativeFinding extends Pick<LinterFinding, "at" | "severity" | "original"> {
@@ -21,42 +21,21 @@ interface Selection {
   inventory: readonly string[];
   paths: readonly string[];
   strict: boolean;
-  token: string;
+  token: string | undefined;
+  accepts: ((file: string) => boolean) | undefined;
   denyWarnings: boolean;
   failed: boolean;
-}
-
-// Match both explicit files and directory requests. A check must cover every
-// request, even when the host only reports diagnostics from unrelated files.
-export function selectedFiles({
-  label,
-  inventory,
-  paths,
-}: Pick<Selection, "label" | "inventory" | "paths">) {
-  const requested = new Set(paths);
-  const missing = new Set(paths);
-  const files = new Set<string>();
-
-  for (const file of inventory) {
-    for (let path = file; ; path = parent(path)) {
-      if (requested.has(path)) {
-        missing.delete(path);
-        files.add(file);
-      }
-
-      if (!path) break;
-    }
-  }
-
-  for (const path of missing) throw new Error(`${label} checked no files under "${path}".`);
-
-  return files;
 }
 
 /** Keep host diagnostics in scope, plus cross-file findings marked by the native plugin. */
 export function focusReport(input: Selection) {
   const { report, strict, token, denyWarnings, failed } = input;
-  const checkedFiles = selectedFiles(input);
+  const { accepts } = input;
+  const checkedFiles = selectedFiles({
+    ...input,
+    inventory: accepts ? input.inventory.filter(accepts) : input.inventory,
+    requireAll: !accepts,
+  });
   const relevant: NativeFinding[] = [];
   const blocks = ({ severity }: NativeFinding) =>
     severity === "error" || (severity === "warning" && denyWarnings);
@@ -65,7 +44,7 @@ export function focusReport(input: Selection) {
   for (const finding of report.findings) {
     const { original, at } = finding;
 
-    if (original.message.startsWith(token)) {
+    if (token && original.message.startsWith(token) && (!accepts || accepts(at.file))) {
       relevant.push({
         ...finding,
         original: { ...original, message: original.message.slice(token.length) },
@@ -82,6 +61,10 @@ export function focusReport(input: Selection) {
   return {
     report: { ...report, findings: relevant, ...(report.files && { files }) },
     files: strict ? files : [],
+    checkedFiles: files,
+    // Visiting more candidates is an implementation detail. Only actual
+    // incoming diagnostics extend the user's selection for discovery.
+    inspected: [...new Set([...files, ...relevant.map((finding) => finding.at.file)])],
     // An unexplained failure must never become a successful check.
     failed: failed && (!unrelatedFailure || relevant.some(blocks)),
   };

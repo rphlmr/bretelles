@@ -8,10 +8,10 @@ const files = { "src/edge.ts": "export const a = 1;", "src/other.ts": "export co
 const expected = { file: "src/edge.ts", code: "demo/import", help: "Use a port" };
 
 // Exercise the adapter's CLI protocol without making Oxlint a starter dependency.
-function linter(count = 2, config = ".oxlintrc.json") {
+function linter(count = 2) {
   return createFixture({
     files: {
-      [config]: config.endsWith(".ts") ? "export default {};" : "{}",
+      ".oxlintrc.json": "{}",
       "node_modules/oxlint/package.json": JSON.stringify({ name: "oxlint", type: "module" }),
       "node_modules/oxlint/bin/oxlint": [
         'import assert from "node:assert/strict";',
@@ -19,7 +19,8 @@ function linter(count = 2, config = ".oxlintrc.json") {
         'import { join } from "node:path";',
         "const args = process.argv.slice(2);",
         "const root = args.at(-1);",
-        `assert.deepEqual(args.slice(0,-1),["--config",join(process.cwd(),"${config}"),"--format","json","--quiet","--disable-nested-config"]);`,
+        "assert.equal(root,process.cwd());",
+        'assert.deepEqual(args.slice(0,-1),["--config",join(process.cwd(),".oxlintrc.json"),"--format","json","--quiet","--disable-nested-config"]);',
         'const filename=join(root,"src/edge.ts");',
         'assert.equal(readFileSync(filename,"utf8"),"export const a = 1;");',
         `console.log(JSON.stringify({number_of_files:${count}, diagnostics: [{filename, code:"demo/import", severity:"error",help:"Use a port here."}]}));`,
@@ -34,8 +35,6 @@ await describe("lint configuration tests", async () => {
     using app = linter();
     const options = { root: app.root, files };
     verifyLint({ ...options, errors: [expected] });
-    using typed = linter(2, "oxlint.config.ts");
-    verifyLint({ root: typed.root, files, errors: [expected] });
 
     for (const errors of [
       [{ ...expected, file: "src/other.ts" }],

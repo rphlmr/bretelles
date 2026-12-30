@@ -63,9 +63,13 @@ Add these two sentences to your project's `AGENTS.md` or equivalent.
 
 `bretelles rules` works before the agent knows which files to change. It loads the
 project's instructions without scanning the codebase or running the linter.
+Once the path is known, `rules --file` checks the native configuration for that file,
+including nested configs and overrides. Look for the severity and the config path.
+An `unknown` status means the host did not provide enough evidence to decide.
 
 ```sh
 npx --no-install bretelles rules oxlint/max-params
+npx --no-install bretelles rules --file src/cart.ts
 npx --no-install bretelles check src/cart.ts
 npx --no-install bretelles check --json
 ```
@@ -124,6 +128,11 @@ Use [callback and call order helpers](./PLUGINS.md#check-callbacks-and-call-orde
 checks such as keeping XState selectors read-only or using a Drizzle transaction handle.
 The same `rule` field accepts [a complete linter rule](./PLUGINS.md#use-a-native-rule)
 with its options, hooks or autofixes.
+
+For several projects, [publish a typed plugin and a versioned preset](./PLUGINS.md#publish-a-shared-plugin).
+Each team can choose the preset, override a severity or enable every rule the plugin ships.
+[Split a migration by file type](./LINTERS.md#split-targeted-checks-between-linters) while
+keeping incoming imports in scope.
 
 ## Test your guidelines
 

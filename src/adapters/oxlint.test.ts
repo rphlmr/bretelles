@@ -49,18 +49,8 @@ await test("inline guidelines split from native settings without mutating config
 });
 
 await test("plugin defaults cover each namespace, allow overrides and reject unknown or duplicate IDs", () => {
-  const shop = {
-    guidelines: {
-      "shop/internal": { guideline: "Use a named object." },
-      "shop/external": { guideline: "Check the caller." },
-    },
-  };
-  const routes = {
-    guidelines: {
-      "routes/load": { guideline: "Check the loader." },
-      "routes/path": { guideline: "Use a named path." },
-    },
-  };
+  const shop = { meta: { name: "shop" }, rules: { internal: {}, external: {} } } as const;
+  const routes = { meta: { name: "routes" }, rules: { load: {}, path: {} } } as const;
   const configured = configureRules(
     { "routes/path": "off" },
     { plugins: [shop, routes], defaultSeverity: "error", review: ["shop/external", "routes/load"] },
@@ -76,7 +66,7 @@ await test("plugin defaults cover each namespace, allow overrides and reject unk
   assert.throws(() => oxlint({ ...configured, reviewWarnings: [" "] }), /review|character/i);
   assert.throws(
     () => configureRules({}, { plugins: [shop, shop], defaultSeverity: "warn" }),
-    /Duplicate plugin rule "shop\/internal"/,
+    /Duplicate plugin namespace "shop"/,
   );
   assert.throws(
     () =>
@@ -85,6 +75,55 @@ await test("plugin defaults cover each namespace, allow overrides and reject unk
         { plugins: [shop], defaultSeverity: "error", review: ["routes/load"] },
       ]),
     /Unknown plugin rule "routes\/load"/,
+  );
+});
+
+await test("Oxlint uses exactly one native ID for each plugin registration", () => {
+  for (const prefix of ["eslint-plugin", "oxlint-plugin"] as const) {
+    for (const [name, id] of [
+      [`${prefix}-shop`, "shop/check"],
+      [`@acme/${prefix}`, "@acme/check"],
+      [`@acme/${prefix}-shop`, "@acme/shop/check"],
+    ] as const) {
+      const plugin = { meta: { name }, rules: { check: {} } };
+      const configured = configureRules(
+        {},
+        { plugins: [plugin], defaultSeverity: "error", review: [id] },
+      );
+      assert.deepEqual(configured.rules, { [id]: "warn" });
+      assert.deepEqual(configured.reviewWarnings, [id]);
+    }
+  }
+
+  const shop = { meta: { name: "@acme/eslint-plugin-shop" }, rules: { check: {} } } as const;
+  const alias = { name: "policy", plugin: shop } as const;
+  const defaults = { plugins: [alias], defaultSeverity: "error" } as const;
+  const configured = configureRules({ "policy/check": "off", "third/other": "warn" }, defaults);
+  assert.deepEqual(configured.rules, { "policy/check": "off", "third/other": "warn" });
+
+  for (const invalid of [
+    "@acme/eslint-plugin-shop/check",
+    "@acme/shop/check",
+    "policy/check/extra",
+    "policy/typo",
+  ]) {
+    assert.throws(
+      () => Reflect.apply(configureRules, undefined, [{ [invalid]: "off" }, defaults]),
+      /Unknown plugin rule/,
+    );
+  }
+
+  assert.throws(
+    () =>
+      Reflect.apply(configureRules, undefined, [
+        { "policy/check": "off" },
+        { ...defaults, review: ["policy/check"] },
+      ]),
+    /reviewWarnings/,
+  );
+  assert.throws(
+    () => Reflect.apply(oxlint, undefined, [configured, { reviewWarnings: ["policy/typo"] }]),
+    /Unknown configured rule/,
   );
 });
 
@@ -228,7 +267,8 @@ await test("Oxlint visits the union of plugin reporters once and checks native c
       files: {
         ".oxlintrc.json": JSON.stringify({
           jsPlugins: ["./a.ts"],
-          overrides: [{ files: ["**/*.ts"], jsPlugins: ["./b.ts"] }],
+          rules: { "a/rule": "error" },
+          overrides: [{ files: ["**/*.ts"], jsPlugins: ["./b.ts"], rules: { "b/rule": "warn" } }],
         }),
         "a.ts": registration("a", ["caller.ts", "ignored.ts"]),
         "b.ts": registration("b", ["registry.ts", "caller.ts"]),

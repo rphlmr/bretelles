@@ -2,7 +2,7 @@ import * as z from "zod";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import type { RuleFactory, SyntaxNode } from "./contract.ts";
 import { importedCall, outerExpression, localFunction, staticName, unwrap } from "./call-target.ts";
-import { withRelatedFiles } from "./scope.public.ts";
+import { syntaxOnly } from "./scope.public.ts";
 
 const text = z.string().trim().min(1);
 const target = z.strictObject({ name: text, from: text.exactOptional() });
@@ -80,5 +80,5 @@ export function requireCallOrder(options: CallOrder): RuleFactory {
     };
   };
 
-  return withRelatedFiles(create, []);
+  return syntaxOnly(create);
 }

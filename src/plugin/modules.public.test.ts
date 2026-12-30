@@ -4,6 +4,7 @@ import { readProject } from "../index.ts";
 import { createFixture } from "../testing.ts";
 import {
   crossesBoundary,
+  getConsumers,
   getExports,
   getReferences,
   readModule,
@@ -75,7 +76,16 @@ await test("resolution uses the import mode, skips guessed paths and indexes a m
   assert.equal(resolveImport(project, { ...request, kind: "require" }), "app.cts");
   assert.equal(resolveImport(project, { ...request, kind: "type" }), undefined);
   assert.equal(resolveImport(project, { from, specifier: "pkg/private" }), undefined);
+  const file = "private.ts";
+  const indexed = {
+    ...project,
+    sources: new Map([[file, { file, workspace: "pkg", analyzed: false }]]),
+  };
+  assert.equal(resolveImport(indexed, { from, specifier: "pkg/private" }), file);
+  assert.equal(resolveImport(project, { from, specifier: "pkg/private" }), undefined);
   assert.equal(reads, 1);
+  assert.equal(getConsumers(indexed, { file })[0]?.resolution, "undeclared");
+  assert.deepEqual(getConsumers(project, { file }), []);
 });
 
 await test("export and reference queries preserve binding identity and do not execute user modules", () => {

@@ -67,12 +67,19 @@ await test("Oxlint integration", async (t) => {
       assert.match(success(cli("check", "--details", sample)), /\[review\] oxlint\/no-debugger/);
 
       const output = success(cli("discover", sample));
-      assert.match(output, /Guided lint rules: oxlint\/no-debugger/);
+      assert.match(output, /oxlint\/no-debugger \[warning\]/);
       assert.doesNotMatch(output, /Active rules: \(none\)/);
-      assert.deepEqual(JSON.parse(success(cli("discover", "--json", sample))).guided, [
-        "oxlint/no-debugger",
-        "bretelles/no-lint-disable",
-      ]);
+      assert.deepEqual(
+        JSON.parse(success(cli("discover", "--json", sample))).rules.map((rule) => [
+          rule.name,
+          rule.status,
+          rule.severity,
+        ]),
+        [
+          ["oxlint/no-debugger", "enabled", "warning"],
+          ["bretelles/no-lint-disable", "enabled", "error"],
+        ],
+      );
 
       write(".oxlintrc.json", JSON.stringify({ ...native, rules: { "no-debugger": "error" } }));
       const failed = checkJson(app, { files: [sample], status: 1 });
@@ -156,10 +163,19 @@ await test("Oxlint integration", async (t) => {
   await t.test("native config files remain lintable outside the plugin index", () => {
     write(
       "index.mjs",
-      `import {definePlugin} from "bretelles/plugin";
-      export default definePlugin({name:"shop", sources: {include:["src/**"]}, rules: []});`,
+      `import {definePlugin, defineRules, onFile} from "bretelles/plugin";
+      export default definePlugin({name:"shop", sources: {include:["src/**"]}, rules: defineRules({
+        path: {guideline:"Check the filename.",rule:onFile(() => undefined)}
+      })});`,
     );
-    write(".oxlintrc.json", JSON.stringify({ ...native, jsPlugins: ["./index.mjs"] }));
+    write(
+      ".oxlintrc.json",
+      JSON.stringify({
+        ...native,
+        jsPlugins: ["./index.mjs"],
+        rules: { ...native.rules, "shop/path": "error" },
+      }),
+    );
     write(
       config,
       `
@@ -175,7 +191,7 @@ await test("Oxlint integration", async (t) => {
     const only = cli("check", "./bretelles.config.ts", "--json");
     assert.equal(only.status, 1, only.stderr);
     const lint = JSON.parse(only.stdout);
-    assert.equal(lint.checked, 0);
+    assert.equal(lint.index.selected, 0);
     assert.deepEqual(
       lint.issues.map(({ rule, at }) => [rule, at.file]),
       [["no-console", config]],
@@ -183,7 +199,7 @@ await test("Oxlint integration", async (t) => {
     const mixed = cli("check", config, file, "--json");
     assert.equal(mixed.status, 1, mixed.stderr);
     const data = JSON.parse(mixed.stdout);
-    assert.equal(data.checked, 1);
+    assert.equal(data.index.selected, 1);
     assert.ok(data.linters[0].checked >= 2);
     assert.deepEqual(
       data.issues.map(({ rule, at }) => [rule, at.file]),
@@ -361,10 +377,10 @@ await test("Oxlint integration", async (t) => {
         "shop/external",
       ]);
       const only = checkJson(app, { files: ["./oxlint.config.ts"] });
-      assert.equal(only.checked, 0);
+      assert.equal(only.index.selected, 0);
       assert.equal(only.linters[0].checked, 1);
       const mixed = checkJson(app, { files: ["oxlint.config.ts", file], status: 1 });
-      assert.equal(mixed.checked, 1);
+      assert.equal(mixed.index.selected, 1);
       assert.ok(mixed.linters[0].checked >= 2);
       assert.equal(mixed.issues[0]?.guideline, "Use one named object.");
 
@@ -432,7 +448,12 @@ await test("Oxlint integration", async (t) => {
     write("ui/view.js", 'import "../storage/query.js";');
     const disabled = checkJson(app, { files: ["ui/view.js"] });
     assert.deepEqual(disabled.issues, []);
-    assert.match(disabled.configWarnings?.[0]?.message ?? "", /shop\/boundary/);
+    assert.equal(disabled.configWarnings, undefined);
+    const inspection = JSON.parse(
+      success(cli("rules", "--file", "ui/view.js", "oxlint/shop/boundary", "--json")),
+    );
+    assert.equal(inspection.rules[0].status, "disabled");
+    assert.equal(inspection.rules[0].severity, undefined);
   });
 
   await t.test(
@@ -675,6 +696,44 @@ await test("Oxlint integration", async (t) => {
     assert.deepEqual(fixed.issues, []);
     assert.deepEqual(fixed.warnings, []);
   });
+
+  await t.test(
+    "the published method decorator example runs as a native rule and only reviews long GET handlers",
+    () => {
+      write("routes.ts", app.example("PLUGINS.md", "const handler = defineRule("));
+      write(
+        "oxlint.config.ts",
+        `
+      export default { categories:{correctness:"off"},jsPlugins:["./routes.ts"],rules:{"routes/handler":"warn"} };
+    `,
+      );
+      write(
+        config,
+        `import {oxlint} from "bretelles/oxlint";
+      export default {linters:[oxlint({}, {denyWarnings:true,reviewWarnings:["routes/handler"]})]};`,
+      );
+      success(types());
+      const controller = "src/controller.ts";
+      write(
+        controller,
+        [
+          "class Controller {",
+          "  @Get() list(a,b,c) {}",
+          "  @Get() find(a,b) {}",
+          "  @Post() save(@Body() a,b,c) {}",
+          "  other(a,b,c) {}",
+          "}",
+        ].join("\n"),
+      );
+      const data = checkJson(app, { files: [controller] });
+      assert.equal(data.index, null);
+      assert.deepEqual(
+        data.reviews.map((d) => [d.rule, d.at.line]),
+        [["routes/handler", 2]],
+      );
+      unlinkSync(join(cwd, controller));
+    },
+  );
 
   await t.test("finds incoming violations from nested configs and respects native ignores", () => {
     checkNested(app, { adapter: "oxlint" });

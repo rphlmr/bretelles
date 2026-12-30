@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempDisposableSync, realpathSync } from "node:fs";
+import { realpathSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import * as z from "zod";
 
 import { SourceFileSchema } from "../definitions/contract.public.ts";
-import { parseDefinition } from "../engine/config/validation.public.ts";
-import { FixturePathSchema, RootSchema, localFile, runNode, writeFile } from "./fixtures.ts";
+import { createFixture } from "../definitions/testing.public.ts";
+import { isRecord, parseDefinition } from "../engine/config/validation.public.ts";
+import { oxlintConfig, readJsonConfig } from "../definitions/oxlint-config.public.ts";
+import { FixturePathSchema, RootSchema, localFile, runNode } from "./fixtures.ts";
 
 const FileSchema = FixturePathSchema.pipe(SourceFileSchema);
 const OptionsSchema = z.strictObject({
@@ -34,7 +35,8 @@ const ReportSchema = z.object({
     z.object({
       filename: z.string(),
       severity: z.literal("error"),
-      code: z.string(),
+      code: z.string().nullish(),
+      message: z.string().optional(),
       help: z.string().nullish(),
     }),
   ),
@@ -43,7 +45,7 @@ const ReportSchema = z.object({
 interface Options {
   /** Trusted checkout with Oxlint installed. Defaults to the current working directory. */
   readonly root?: string;
-  /** Native configuration path. Omit to discover oxlint.config.ts or .oxlintrc.json. */
+  /** Native configuration path. Omit to use Oxlint's project config. */
   readonly config?: string;
   /** Fixture paths and contents checked in the same native lint pass. */
   readonly files: Readonly<Record<string, string>>;
@@ -57,13 +59,32 @@ interface Options {
   }[];
 }
 
-function defaultConfig(root: string) {
-  const hasTypescript = existsSync(join(root, "oxlint.config.ts"));
+// Keep native file globs relative to the fixture. The trusted configuration
+// and its dependencies still belong to the checkout that supplied them.
+function fixtureConfig(config: unknown, base: string): Record<string, unknown> {
+  if (!isRecord(config)) throw new TypeError("Expected an Oxlint configuration.");
 
-  if (hasTypescript && existsSync(join(root, ".oxlintrc.json")))
-    throw new Error("Keep a single Oxlint config or specify the file to verify.");
+  const resolved = { ...config };
+  function local(specifier: unknown) {
+    return typeof specifier === "string" && specifier.startsWith(".")
+      ? resolve(base, specifier)
+      : specifier;
+  }
 
-  return hasTypescript ? "oxlint.config.ts" : ".oxlintrc.json";
+  if (Array.isArray(config.jsPlugins))
+    resolved.jsPlugins = config.jsPlugins.map((entry) =>
+      isRecord(entry) ? { ...entry, specifier: local(entry.specifier) } : local(entry),
+    );
+
+  if (Array.isArray(config.extends))
+    resolved.extends = config.extends.map((entry) =>
+      typeof entry === "string" ? resolve(base, entry) : fixtureConfig(entry, base),
+    );
+
+  if (Array.isArray(config.overrides))
+    resolved.overrides = config.overrides.map((entry) => fixtureConfig(entry, base));
+
+  return resolved;
 }
 
 /** Check the project's own Oxlint configuration against positive and negative files together. */
@@ -83,19 +104,41 @@ export function verifyLint(input: Options) {
   const root = realpathSync(project);
   const manifest = createRequire(join(root, "package.json")).resolve("oxlint/package.json");
   const lint = join(dirname(manifest), "bin/oxlint");
-  using folder = mkdtempDisposableSync(join(tmpdir(), "architecture-lint-"));
-  const directory = realpathSync(folder.path);
+  const selected = config ?? oxlintConfig(root);
 
-  for (const [file, text] of Object.entries(files)) {
-    writeFile(join(directory, file), text);
-  }
+  if (!selected) throw new Error(`No Oxlint configuration found in ${root}.`);
+
+  const path = localFile(root, selected);
+  const searchPath = [join(root, "node_modules/.bin"), process.env.PATH]
+    .filter(Boolean)
+    .join(delimiter);
+  // Avoid flattening JSON extends. The native loader resolves their plugins
+  // relative to the config that declared them.
+  const original: unknown = /\.jsonc?$/.test(path)
+    ? readJsonConfig(path)
+    : JSON.parse(
+        runNode({
+          root,
+          searchPath,
+          args: [lint, "--config", path, "--print-config", "--disable-nested-config"],
+        }),
+      );
+  using fixture = createFixture({
+    from: "git",
+    files: {
+      "project/.oxlintrc.json": JSON.stringify(fixtureConfig(original, dirname(path))),
+      ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`project/${name}`, text])),
+    },
+  });
+  const directory = join(fixture.root, "project");
+  symlinkSync(join(root, "node_modules"), join(fixture.root, "node_modules"), "junction");
 
   const stdout = runNode({
-    root,
+    root: directory,
     args: [
       lint,
       "--config",
-      localFile(root, config ?? defaultConfig(root)),
+      join(directory, ".oxlintrc.json"),
       "--format",
       "json",
       "--quiet",
@@ -103,7 +146,7 @@ export function verifyLint(input: Options) {
       directory,
     ],
     exit: errors.length ? 1 : 0,
-    searchPath: [join(root, "node_modules/.bin"), process.env.PATH].filter(Boolean).join(delimiter),
+    searchPath,
   });
 
   if (!stdout.trimStart().startsWith("{")) {
@@ -112,11 +155,16 @@ export function verifyLint(input: Options) {
 
   const report = parseDefinition(ReportSchema, JSON.parse(stdout));
   assert.equal(report.number_of_files, Object.keys(files).length, "Oxlint skipped a fixture file.");
-  const unmatched = report.diagnostics.map(({ filename, code, help }) => ({
-    file: relative(directory, resolve(root, filename)).split(sep).join("/"),
-    code,
-    help,
-  }));
+  const unmatched = report.diagnostics.map(({ filename, code, help, message }) => {
+    if (!code)
+      throw new Error(`${filename}: ${message ?? "Missing Oxlint diagnostic identifier."}`);
+
+    return {
+      file: relative(directory, resolve(directory, filename)).split(sep).join("/"),
+      code,
+      help,
+    };
+  });
 
   for (const expected of errors.toSorted((a, b) => (b.help?.length ?? 0) - (a.help?.length ?? 0))) {
     const index = unmatched.findIndex(

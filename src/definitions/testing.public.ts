@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -15,6 +16,7 @@ import type { SourceOptions } from "../engine/scan.public.ts";
 import { sharedSources, type Linter, type LinterReport } from "../linters.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { PackageNameSchema, ProjectPathSchema } from "./contract.public.ts";
+import { assertCoverage } from "./selection.public.ts";
 
 function initGit(directory: string) {
   const env = Object.fromEntries(
@@ -115,16 +117,19 @@ export function runLint(
   });
   const root = app.root;
 
-  const prepared = linter.prepare?.(root, "check") ?? linter;
+  const prepared = linter.prepare
+    ? linter.prepare({ root, mode: "check", scope, ...(sources && { sources }) })
+    : linter;
 
-  if (!prepared.sources) return prepared.run({ root, scope, strict });
+  if (!prepared) throw new Error(`${linter.name} did not prepare a check.`);
 
-  const options = sharedSources([sources, prepared.sources]);
+  const options = sharedSources(sources, [prepared]);
 
   if (options?.from === "git" && !fixture.from && sources?.from !== "git") initGit(root);
 
-  const project = readProject({ ...options, root, scope, allowTargetScope: true });
-  const report = prepared.run({ root, scope, strict, snapshot: { project } });
+  const project = options && readProject({ ...options, root, scope, allowTargetScope: true });
+  const report = prepared.run({ root, scope, strict, ...(project && { snapshot: { project } }) });
+  assertCoverage({ root, scope, reports: [report] });
 
-  return { ...report, selected: project.selected };
+  return project ? { ...report, selected: project.selected } : report;
 }

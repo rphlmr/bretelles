@@ -1,18 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { focusReport, selectedFiles, type NativeReport } from "./report.ts";
+import { dirname, join, resolve } from "node:path";
+import { contains } from "../engine/ownership/contract.public.ts";
+import { pathIn, selectedFiles } from "../definitions/selection.public.ts";
+import { focusReport, type NativeReport } from "./report.ts";
 
-export function pathIn(root: string, file: string) {
-  const path = relative(root, resolve(root, file));
-
-  if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`))
-    throw new Error(`Lint path outside the project: ${file}`);
-
-  return path.split(sep).join("/");
-}
+export { pathIn } from "../definitions/selection.public.ts";
 
 interface Command {
   program: string;
@@ -21,7 +16,7 @@ interface Command {
 
 export interface Context {
   root: string;
-  env: NodeJS.ProcessEnv;
+  env: Record<string, string | undefined>;
 }
 
 export interface Runner {
@@ -75,7 +70,10 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
     throw new Error(`${label} reported an incomplete file list for this check.`);
 
   const command = adapter.listFiles(context);
-  const list = execute(context, { ...command, args: [...command.args, ...paths] });
+  const list = execute(context, {
+    ...command,
+    args: [...command.args, ...paths.map((path) => resolve(root, path))],
+  });
 
   if (list.error) throw list.error;
 
@@ -88,6 +86,33 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
     .map((file) => pathIn(root, file));
 }
 
+// ESLint has no --list-files. Routing needs concrete arguments since a directory
+// containing only files for another host can make ESLint fail before reporting.
+function candidateFiles(root: string, paths: readonly string[]) {
+  const files = new Set<string>();
+
+  function visit(path: string) {
+    if (path.split("/").some((part) => part === "node_modules" || part === ".git")) return;
+
+    const absolute = join(root, path);
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+
+    if (stat?.isFile()) files.add(path);
+    else if (stat?.isDirectory()) {
+      for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+        const name = path ? `${path}/${entry.name}` : entry.name;
+
+        if (entry.isDirectory()) visit(name);
+        else if (entry.isFile()) files.add(name);
+      }
+    }
+  }
+
+  for (const path of paths) visit(path);
+
+  return [...files];
+}
+
 export function runNative(
   adapter: Runner,
   {
@@ -98,14 +123,22 @@ export function runNative(
     expand,
     relatedFiles,
     inventory: listed,
+    traversal,
     denyWarnings,
+    accepts,
+    verify,
+    discover,
   }: Context & {
     scope: readonly string[];
     strict: boolean;
     expand: boolean;
     relatedFiles?: ReadonlySet<string> | undefined;
     inventory?: readonly string[] | undefined;
+    traversal: readonly { directory: string; reopened: boolean }[];
     denyWarnings: boolean;
+    accepts?: ((file: string) => boolean) | undefined;
+    verify: boolean;
+    discover: boolean;
   },
 ) {
   const { label } = adapter;
@@ -116,14 +149,34 @@ export function runNative(
   // An explicit path can bypass native ignores. Intersect with the host's discovery
   // before requesting individual reporters. Only the original paths count as selected.
   const inventory =
-    relatedFiles && adapter.listFiles ? (listed ?? listNativeFiles(adapter, context)) : undefined;
+    (relatedFiles || accepts) && adapter.listFiles
+      ? (listed ?? listNativeFiles(adapter, context))
+      : undefined;
+  // Config discovery records parents before children. An explicit path may
+  // reopen a nested package under an excluded ancestor for this pass.
+  const visible = (path: string) =>
+    traversal.findLast(({ directory }) => contains(directory, path))?.reopened ?? true;
+  const roots = traversal.filter((entry) => entry.reopened).map((entry) => entry.directory);
   let planned: string[] | undefined;
 
-  if (inventory && relatedFiles) {
+  if (accepts) {
+    const allReporters = expand && !relatedFiles;
+    const candidates =
+      inventory ?? candidateFiles(root, allReporters ? [""] : [...paths, ...(relatedFiles ?? [])]);
+    const selected = selectedFiles({ label, paths, inventory: candidates, requireAll: false });
+    planned = candidates.filter(
+      (file) =>
+        accepts(file) &&
+        visible(file) &&
+        (selected.has(file) || allReporters || relatedFiles?.has(file)),
+    );
+
+    if (!planned.length) return;
+  } else if (inventory && relatedFiles) {
     const selected = selectedFiles({ label, paths, inventory });
     const candidates = inventory.filter((file) => selected.has(file) || relatedFiles.has(file));
 
-    if (candidates.length < inventory.length) planned = candidates;
+    if (candidates.length < inventory.length || roots.length) planned = candidates;
   } else if (relatedFiles && adapter.skipIgnoredArgs) {
     // A selector can name a registry that does not exist yet. Only skip missing
     // extra files. The host still has to account for every requested path.
@@ -132,14 +185,18 @@ export function runNative(
     for (const file of relatedFiles) {
       const candidate = pathIn(root, file);
 
-      if (statSync(join(root, candidate), { throwIfNoEntry: false })?.isFile())
+      if (
+        visible(candidate) &&
+        statSync(join(root, candidate), { throwIfNoEntry: false })?.isFile()
+      )
         candidates.add(candidate);
     }
 
     planned = [...candidates];
   }
 
-  const files = (planned ?? (expand ? [] : paths)).map((file) => resolve(root, file));
+  const fallback = roots.length ? [...new Set([".", ...roots, ...(accepts ? [] : paths)])] : [];
+  let files = (planned ?? (expand ? fallback : paths)).map((file) => resolve(root, file));
   const flags = planned ? (adapter.skipIgnoredArgs ?? []) : [];
   let result = execute(context, { ...command, args: [...command.args, ...flags, ...files] });
 
@@ -149,7 +206,8 @@ export function runNative(
 
   if (planned && (code === "E2BIG" || code === "ENAMETOOLONG")) {
     planned = undefined;
-    result = execute(context, command);
+    files = fallback.map((file) => resolve(root, file));
+    result = execute(context, { ...command, args: [...command.args, ...files] });
   }
 
   if (result.error) throw result.error;
@@ -165,7 +223,11 @@ export function runNative(
   const report = adapter.decode(JSON.parse(result.stdout), root);
   const { checked, findings } = report;
 
-  if (!checked) throw new Error(`${label} checked no files.`);
+  if (!checked) {
+    if (result.status === 0 && accepts && adapter.skipIgnoredArgs && !findings.length) return;
+
+    throw new Error(`${label} checked no files.`);
+  }
 
   if (result.status === 1 && !findings.length)
     throw new Error(`${label} failed without diagnostics. ${result.stderr}`);
@@ -185,7 +247,21 @@ export function runNative(
     return checkedPaths;
   }
 
-  if (!token) return { report, failed: result.status === 1, files: strict ? checkedFiles() : [] };
+  if (!token && !accepts) {
+    const inspected =
+      strict || discover || (verify && paths.length) ? checkedFiles() : report.files;
+    const direct =
+      paths.length && verify && inspected
+        ? [...selectedFiles({ label, paths, inventory: inspected })]
+        : undefined;
+    return {
+      report,
+      failed: result.status === 1,
+      files: strict ? (inspected ?? []) : [],
+      checkedFiles: direct,
+      inspected,
+    };
+  }
 
   return focusReport({
     label,
@@ -194,6 +270,7 @@ export function runNative(
     paths,
     strict,
     token,
+    accepts,
     denyWarnings,
     failed: result.status === 1,
   });

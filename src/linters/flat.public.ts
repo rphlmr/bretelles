@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import type { Context } from "./adapter.public.ts";
+import type { Context } from "./native.ts";
 import { isRecord } from "../engine/config/validation.public.ts";
+import { level } from "./levels.ts";
 
 type Off = "off" | "allow" | 0;
 type Disabled = Off | readonly [Off, ...unknown[]] | undefined;
@@ -22,15 +23,12 @@ export type FlatNames<C> = C extends readonly (infer S)[]
   ? Keys<S>
   : Keys<C> | (C extends { readonly overrides: readonly (infer O)[] } ? Keys<O> : never);
 
-export function unconfirmedRules(
-  input: Context & {
-    unresolved: ReadonlySet<string>;
-    program: string;
-    args: readonly string[];
-    canonical?: (key: string) => string;
-  },
-) {
-  const { program, args, root, env, canonical = (key) => key } = input;
+export function printedConfig({
+  program,
+  args,
+  root,
+  env,
+}: Context & { program: string; args: readonly string[] }) {
   const output = execFileSync(program, args, {
     cwd: root,
     env,
@@ -42,6 +40,19 @@ export function unconfirmedRules(
 
   if (!isRecord(config)) throw new Error("Expected a resolved lint configuration.");
 
+  return config;
+}
+
+export function unconfirmedRules(
+  input: Context & {
+    unresolved: ReadonlySet<string>;
+    program: string;
+    args: readonly string[];
+    canonical?: (key: string) => string;
+  },
+) {
+  const { canonical = (key) => key } = input;
+  const config = printedConfig(input);
   const sections: unknown[] = [
     config,
     ...(Array.isArray(config.overrides) ? config.overrides : []),
@@ -52,10 +63,9 @@ export function unconfirmedRules(
     if (!isRecord(section) || !isRecord(section.rules)) continue;
 
     for (const [name, setting] of Object.entries(section.rules)) {
-      const level: unknown = Array.isArray(setting) ? setting[0] : setting;
+      const severity = level(setting);
 
-      if (level === "error" || level === "warn" || level === "deny" || level === 1 || level === 2)
-        names.add(canonical(name));
+      if (severity === "error" || severity === "warning") names.add(canonical(name));
     }
   }
 

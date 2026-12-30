@@ -1,5 +1,6 @@
 import * as fileSystem from "node:fs";
 import { resolve } from "node:path";
+import { ProjectPathSchema } from "../definitions/contract.public.ts";
 
 import { isGitCheckout, listGitFiles } from "../definitions/git.public.ts";
 import { sourceGlobs, type SourceGlobs } from "./project/source-globs.public.ts";
@@ -25,6 +26,8 @@ export interface SourceOptions extends SourceGlobs {
    * when resolving workspace imports. Child workspaces keep their own package identity.
    */
   readonly treatRootAsPackage?: boolean;
+  /** Use a single root-relative TS config instead of discovering projects and their references. */
+  readonly tsconfig?: string;
 }
 
 /** One scan of a local project. All paths except `root` are relative to that root. */
@@ -49,6 +52,9 @@ export interface ScanOptions extends SourceOptions {
 const { readProject } = createProjectService({ fileSystem });
 
 export function sourceFilters(options: SourceOptions) {
+  if (options.tsconfig !== undefined && !ProjectPathSchema.safeParse(options.tsconfig).success)
+    throw new TypeError("Use a literal project-relative config path for sources.tsconfig.");
+
   if (options.from !== undefined && options.from !== "filesystem" && options.from !== "git")
     throw new TypeError('Choose "git" or "filesystem" for sources.from.');
 
@@ -82,6 +88,7 @@ export function scan(options: ScanOptions): Snapshot {
     ...(options.scope && { scope: options.scope }),
     ...(options.signal && { signal: options.signal }),
     treatRootAsPackage,
+    ...(options.workspaces && { workspaces: options.workspaces }),
     include: filters.include,
     pathsOnly: filters.pathsOnly,
     importsOnly: filters.importsOnly,
@@ -153,6 +160,7 @@ export function scan(options: ScanOptions): Snapshot {
     project,
     api,
     sources,
+    tsconfig: options.tsconfig,
     signal: options.signal,
   });
   overlay?.verify();

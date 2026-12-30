@@ -5,22 +5,15 @@ import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { checkJson, config, createConsumer, success } from "../helpers/consumer.mjs";
+import { bunTests, checkJson, config, createConsumer, success } from "../helpers/consumer.mjs";
 
 const file = "src/adapter.js";
-const version = spawnSync("bun", ["--no-install", "--version"], { encoding: "utf8" });
-const [major, minor] = (version.stdout ?? "").split(".").map(Number);
-const available = version.status === 0 && (major > 1 || (major === 1 && minor >= 5));
-const skip =
-  !available && process.env.BRETELLES_TEST_BUN !== "1" && "Bun 1.5+ is required for native lint.";
-
 function program(options = {}) {
   return `import {bun} from "bretelles/bun";
     export default {linters:[bun({"max-params":{guideline:"Use named properties."}},${JSON.stringify(options)})]};`;
 }
 
-await test("Bun integration", { skip }, async (t) => {
-  assert.ok(available, "Install Bun 1.5+ to run the Bun integration suite.");
+await test("Bun integration", bunTests(), async (t) => {
   using app = createConsumer();
   const { cwd, write, cli, types } = app;
   write(
@@ -133,7 +126,7 @@ await test("Bun integration", { skip }, async (t) => {
         timeout: 10000,
       });
       const data = JSON.parse(success(result));
-      assert.equal(data.checked, 0);
+      assert.equal(data.index, null);
       assert.equal(data.linters[0].checked, 1);
     }
   });
@@ -217,7 +210,7 @@ plugins = ["./shop.mjs"]
       assert.equal(issue.message, "home occurs 0 times in routes.");
 
       const configOnly = checkJson(app, { files: [config] });
-      assert.equal(configOnly.checked, 0);
+      assert.equal(configOnly.index.selected, 0);
       assert.equal(configOnly.linters[0].checked, 1);
       assert.deepEqual(configOnly.issues, []);
     },

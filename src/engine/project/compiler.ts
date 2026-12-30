@@ -1,12 +1,13 @@
-import type { Diagnostic, RawCompilerOptions } from "typescript/sync";
+import type { RawCompilerOptions } from "typescript/sync";
 import { join } from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
-import { API, JsxEmit, ModuleKind } from "typescript/sync";
+import { API } from "typescript/sync";
 
 import type { Dependency, ModuleFacts, Source } from "../model/contract.public.ts";
 import type { Project } from "./adapter.ts";
 import { createExportLookup, createResolver } from "./resolution.ts";
 import { readModule, readDependencies } from "./imports.ts";
+import { assertValid, compilerSettings } from "./tsconfig.ts";
 
 export function openCompiler(options: ConstructorParameters<typeof API>[0]) {
   // The synchronous TypeScript channel needs Node's native child-process pipe handles.
@@ -15,51 +16,25 @@ export function openCompiler(options: ConstructorParameters<typeof API>[0]) {
   return new API(options);
 }
 
-export function assertValid(diagnostics: readonly Diagnostic[]) {
-  if (diagnostics.length) {
-    const errors = diagnostics.map((diagnostic) => {
-      const line = (diagnostic.startPosition?.line ?? 0) + 1;
-
-      return `${diagnostic.fileName ?? "TypeScript"}:${line} TS${diagnostic.code} ${diagnostic.text}`;
-    });
-
-    throw new Error(errors.join("\n"));
-  }
-}
-
-function readOptions(api: API, config: string | null): RawCompilerOptions {
-  const parsed = config ? api.parseConfigFile(config) : null;
-
-  if (parsed) {
-    // The scanner supplies root files even when the config includes none.
-    assertValid(parsed.errors.filter((error) => error.code !== 18003));
-  }
-
-  return {
-    ...(parsed?.options ?? { module: ModuleKind.NodeNext, jsx: JsxEmit.Preserve }),
-    allowJs: true,
-    noEmit: true,
-    types: [],
-  };
-}
-
 interface ReadInput {
   readonly project: Project;
   readonly api: API;
+  readonly tsconfig: string | undefined;
   readonly sources: ReadonlyMap<string, Source>;
   readonly signal: AbortSignal | undefined;
 }
 
-/** Use the nearest tsconfig for each importer, then join all edges into one project graph. */
-export function readModules({ project, api, sources, signal }: ReadInput) {
-  const grouped = new Map<string | null, string[]>();
+/** Run one program per owning configuration and join the edges into one project graph. */
+export function readModules({ project, api, sources, signal, tsconfig }: ReadInput) {
+  const settings = compilerSettings({ project, api, signal, tsconfig });
+  const grouped = new Map<RawCompilerOptions, string[]>();
   const modules = new Map<string, ModuleFacts>();
   const additionalImports: Dependency[] = [];
 
   for (const { file, analyzed, importsOnly, pathOnly } of sources.values()) {
     if ((!analyzed && !importsOnly) || pathOnly) continue;
 
-    const config = project.getConfig(file);
+    const config = settings(file);
     const group = grouped.get(config) ?? [];
     group.push(file);
     grouped.set(config, group);
@@ -69,9 +44,8 @@ export function readModules({ project, api, sources, signal }: ReadInput) {
     ? api.createSnapshot({ fileSystem: createFileSystemLayer(project.runtimeManifests) })
     : undefined;
 
-  for (const [config, files] of grouped) {
+  for (const [options, files] of grouped) {
     signal?.throwIfAborted();
-    const options = readOptions(api, config);
     const roots = files.map((file) => join(project.root, file));
     using program = api.createProgram(roots, options);
     using resolver = api.createModuleResolver(options);
@@ -114,7 +88,7 @@ export function readModules({ project, api, sources, signal }: ReadInput) {
       }
 
       const resolve = createResolver(compiler, file);
-      const input = { file, source, checker, resolve };
+      const input = { file, source, checker, resolve, sources };
 
       if (sources.get(file)?.importsOnly) additionalImports.push(...readDependencies(input));
       else modules.set(file, readModule(input));
