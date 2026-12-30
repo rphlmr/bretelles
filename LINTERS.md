@@ -371,9 +371,20 @@ the actual virtual path. Diagnostics and the list of checked files use the
 physical path. A fatal parser error in a required client script also blocks a
 check of its dependency.
 
+To confirm which processor handles client scripts, Bretelles resolves
+`eslint-plugin-astro` from the project's lint config. A wrapper that replaces
+the processor must preserve the native visits and positions. In Bun's ESLint
+flavor, give overlapping custom processors distinct names so the resolved
+config identifies the active one.
+
 In strict mode, Bretelles also compares reports from indexed import rules
-to the diagnostics returned by ESLint processors.
-An unexplained change, duplicate or missing report stops the check. With
+to the diagnostics returned by ESLint processors. A leading BOM counts as
+zero columns. Bretelles corrects the first-line offset for verified Astro
+client scripts. Use LF or CRLF for client scripts, as the processor can
+remap other line separators inconsistently.
+An unexplained change, duplicate or missing report stops the check. A
+processor may return a warning only when the rule is configured as a warning
+for the file or virtual script that reported it. With
 `strict: false`, the host controls filtering after the visit and can disable
 a virtual client rule with an inline directive.
 

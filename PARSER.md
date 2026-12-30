@@ -27,6 +27,11 @@ one graph node per physical file. Imports in both
 directions use the owning project's aliases and package exports. No generated
 files are written to the checkout.
 
+Use the framework's own type checker alongside Bretelles for framework diagnostics
+and generated types. See [`vue-tsc`](https://vuejs.org/guide/typescript/overview.html),
+[`sv check`](https://svelte.dev/docs/cli/sv-check) and
+[`astro check`](https://docs.astro.build/en/reference/cli-reference/#astro-check).
+
 | `edge.region.format` | `edge.region.role` |
 | --- | --- |
 | `"vue"` | `"normal"`, `"setup"`, `"template"` |
@@ -45,13 +50,23 @@ inspect imports, signatures and global accesses in those scripts.
 
 For `import * as service`, a template read of `service.db()` selects the
 member `db` on the original import. Vue exposes the script imports to the
-template when `<script setup>` is present. Svelte exposes module bindings
-to the instance script and both scripts to the template. Astro exposes
-frontmatter to the template and keeps client scripts independent. A local
-parameter, loop variable or slot binding can hide the imported name.
+template when `<script setup>` is present. Vue's tag resolver can match
+`<user-service.Db/>` to a namespace called `UserService`. A `v-for` or `v-slot`
+alias can change that resolution when Vue compiles inline. If a local alias or
+competing setup declaration makes the result ambiguous, rename one binding.
+
+Svelte exposes module bindings to the instance script and both scripts to the
+template. `<Child let:service>` shadows an imported `service` in the implicit
+default slot. A named slot can still use the import or declare its own
+`let:service`. An explicit `slot="default"`, a `let:` on an unslotted HTML
+element or a destructured alias with a default or array rest can resolve
+differently in client and server builds. If a template reads a conflicting
+namespace, Bretelles asks you to rename one binding.
 Svelte actions, transitions and animations such as `use:service.db` also select
 the referenced member. Passing `service` as a value or reading `service[key]` is
 an opaque selection.
+
+Astro exposes frontmatter to the template and keeps client scripts independent.
 
 Use JavaScript, JSX, TypeScript or TSX as supported by the framework. The index
 describes source syntax. It does not run preprocessors, expand compiler macros

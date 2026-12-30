@@ -42,6 +42,26 @@ function identity({ file, rule, line, column, message }: Omit<Emitted, "kind">) 
   return JSON.stringify([file, rule, line, column, message]);
 }
 
+// Never load settings for clean files. A virtual script can have its own
+// severity, so use the actual filename seen by the rule's create() call.
+export function reportSettings(reports: readonly Emitted[], findings: readonly NativeFinding[]) {
+  const files = new Set<string>();
+  const warnings = new Set(
+    findings
+      .filter((f) => f.severity === "warning" && f.rule)
+      .map(({ at, rule, original }) => JSON.stringify([at.file, rule, original.message])),
+  );
+
+  for (const report of reports) {
+    if (report.astroClientBOM) files.add(report.file);
+
+    if (warnings.has(JSON.stringify([report.file, report.rule, report.message])))
+      files.add(report.reporter ?? report.file);
+  }
+
+  return files;
+}
+
 // ESLint processors can rewrite, drop or duplicate results after the visitor
 // has returned. Compare only reports actually emitted by indexed import rules.
 export function verifyReports({
@@ -50,21 +70,48 @@ export function verifyReports({
   files,
   reports,
   findings,
+  clients,
+  warnings,
 }: {
   root: string;
   project: PluginProject;
   files: readonly string[];
   reports: readonly Emitted[];
-  findings: readonly NativeFinding[];
+  findings: NativeFinding[];
+  clients: ReadonlySet<string>;
+  warnings: ReadonlyMap<string, ReadonlySet<string>>;
 }) {
   const inventory = new Set(files);
   const byFile = Map.groupBy(reports, (report) => report.file);
   const received = new Map<string, number>();
+  const warned = new Set<string>();
+  const shifted = new Map<string, Emitted>();
 
-  for (const { at, rule, original } of findings) {
+  // The Astro processor counts the BOM on the first line of a client.
+  // Require the real processor, virtual slot and exact emitted diagnostic.
+  if (clients.size) {
+    for (const report of reports)
+      if (report.astroClientBOM && clients.has(report.file))
+        shifted.set(identity({ ...report, column: report.column + 1 }), report);
+
+    for (const report of reports) shifted.delete(identity(report));
+  }
+
+  for (const [index, finding] of findings.entries()) {
+    const { at, rule, original } = finding;
+
     if (!rule || !inventory.has(at.file) || !byFile.has(at.file)) continue;
 
-    const key = identity({ ...at, rule, message: original.message });
+    let key = identity({ ...at, rule, message: original.message });
+    const origin = shifted.get(key);
+
+    if (origin) {
+      findings[index] = { ...finding, at: { ...at, column: origin.column } };
+      key = identity(origin);
+    }
+
+    if (finding.severity === "warning") warned.add(key);
+
     received.set(key, (received.get(key) ?? 0) + 1);
   }
 
@@ -81,6 +128,11 @@ export function verifyReports({
     for (const entry of expected) {
       const key = identity(entry);
       const count = received.get(key) ?? 0;
+
+      if (warned.has(key) && !warnings.get(entry.reporter ?? file)?.has(entry.rule))
+        throw new Error(
+          `Cannot verify the warning severity of "${entry.rule}" at ${file}:${entry.line}:${entry.column}. Preserve the configured severity in the ESLint processor.`,
+        );
 
       if (!count) missing.push(entry);
       else received.set(key, count - 1);

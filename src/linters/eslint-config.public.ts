@@ -9,7 +9,7 @@ import { level } from "./levels.ts";
 import { configFor } from "./config-files.ts";
 import { isBretellesPlugin } from "./plugins.ts";
 import { pluginMetadata } from "../plugin/scope.public.ts";
-import { isRecord } from "../engine/config/validation.public.ts";
+import { astroProcessors } from "./astro-processors.ts";
 
 const Request = z.object({
   files: z.array(z.string()),
@@ -64,23 +64,6 @@ function registered(
   return advice;
 }
 
-// Each generated Astro client script has its own flat config. Its filename
-// contains a process-local sequence, so only its actual visit proves activation.
-function ownsClientScripts(config: EffectiveConfig) {
-  const { processor } = config;
-
-  if (!processor) return false;
-
-  return Object.values(config.plugins ?? {}).some(
-    (plugin) =>
-      isRecord(plugin) &&
-      isRecord(plugin.meta) &&
-      plugin.meta.name === "eslint-plugin-astro" &&
-      isRecord(plugin.processors) &&
-      Object.values(plugin.processors).includes(processor),
-  );
-}
-
 interface Group {
   owner: string;
   clientScripts: boolean;
@@ -102,6 +85,7 @@ async function inspect() {
   const result = new Map<string, Group>();
   const reported = new Set(reporters);
   const known = new WeakMap<EffectiveConfig, [string, string][]>();
+  const processors = new Map<string, readonly unknown[]>();
 
   for (const file of files) {
     const config = await eslint.calculateConfigForFile(file);
@@ -111,14 +95,23 @@ async function inspect() {
     const owner = configFor(file, configs) ?? "";
     const advice = known.get(config) ?? registered(config, { names, importsOnly });
     known.set(config, advice);
-    const clientScripts = importsOnly && ownsClientScripts(config);
-    const key = JSON.stringify([owner, advice, clientScripts]);
+
+    if (importsOnly && file.endsWith(".astro") && config.processor && !processors.has(owner))
+      processors.set(owner, await astroProcessors(owner));
+
+    const clientScripts = !!processors.get(owner)?.includes(config.processor);
+    // Keep distinct severities for physical files and virtual scripts, even
+    // when both register the same plugin under the same name.
+    const importLevels = importsOnly
+      ? advice.map(([name]) => [name, level(config.rules?.[name])] as const)
+      : [];
+    const key = JSON.stringify([owner, advice, clientScripts, importLevels]);
     const entry: Group = result.get(key) ?? {
       owner,
       advice,
       clientScripts,
       reporters: [],
-      levels: new Map(),
+      levels: new Map(importLevels.map(([name, value]) => [name, new Set<string>([value])])),
     };
 
     if (importsOnly || reported.has(file)) entry.reporters.push(file);
@@ -163,7 +156,7 @@ const Response = z.array(
 export function eslintSettings(context: Context, input: z.input<typeof Request>) {
   using result = capture({
     program: process.execPath,
-    args: [import.meta.filename],
+    args: ["--experimental-import-meta-resolve", import.meta.filename],
     root: context.root,
     env: context.env,
     input: JSON.stringify(input),

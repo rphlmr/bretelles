@@ -85,6 +85,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
         sources: [],
         configFiles: [],
         declarations: [],
+        clientProcessors: {},
         warningLimit: undefined,
         respectEslintDisableDirectives: true,
         traversal: [],

@@ -76,7 +76,10 @@ export type ResolvePhase = (phase: Phase) => Pick<Dependency, "target" | "resolu
 export interface ModuleInput {
   readonly region?: Dependency["region"];
   /** References outside the script that owns a component binding. */
-  readonly componentReads?: (name: string) => ReadonlySet<string | null> | undefined;
+  readonly componentReads?: (
+    name: string,
+    usage?: "namespace",
+  ) => ReadonlySet<string | null> | undefined;
   readonly inheritedRequire?: boolean;
   readonly sources: ReadonlyMap<string, Source>;
   readonly file: string;

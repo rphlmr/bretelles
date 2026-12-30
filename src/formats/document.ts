@@ -29,6 +29,7 @@ export function createDocument({ file, text: rawText }: DocumentInput) {
   const scripts: Script[] = [];
   const inactive: (Span & { ordinal: number })[] = [];
   const reads = new Map<string, Set<string | null>>();
+  const conflicts = new Map<string, string>();
 
   function read(name: string, member: string | null) {
     const members = reads.get(name) ?? new Set<string | null>();
@@ -68,7 +69,7 @@ export function createDocument({ file, text: rawText }: DocumentInput) {
     references.set(value.start, value);
   }
 
-  function result() {
+  function result(resolveTags: ResolveTags | void) {
     const ordered = scripts.toSorted((a, b) => a.start - b.start);
     const bounds = ({ start, end }: Span) => ({ start, end, from: point(start), to: point(end) });
 
@@ -77,10 +78,12 @@ export function createDocument({ file, text: rawText }: DocumentInput) {
       text,
       point,
       reads,
+      conflicts,
+      resolveTags,
       layout(format: ComponentLayout["format"], edited = false): ComponentLayout {
         return {
           format,
-          ...(edited && { buffer: text }),
+          ...(edited && { buffer: rawText }),
           ...(inactive.length && {
             inactive: inactive.map((slot) => ({ ...bounds(slot), ordinal: slot.ordinal })),
           }),
@@ -104,8 +107,20 @@ export function createDocument({ file, text: rawText }: DocumentInput) {
     };
   }
 
-  return { file, text, script: addScript, inactive, comment, reference, read, result };
+  return {
+    file,
+    text,
+    script: addScript,
+    inactive,
+    comment,
+    reference,
+    read,
+    conflicts,
+    result,
+  };
 }
 
 export type Document = ReturnType<typeof createDocument>;
-export type Reader = (document: Document) => void;
+// Tag resolution needs the runtime bindings of the owning TypeScript program.
+export type ResolveTags = (lookup: (name: string) => "namespace" | "value" | undefined) => void;
+export type Reader = (document: Document) => ResolveTags | void;

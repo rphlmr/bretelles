@@ -4,6 +4,8 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { compile } from "svelte/compiler";
+import { BindingTypes, compile as compileVue } from "@vue/compiler-dom";
 import { bunTests, createConsumer, success } from "../helpers/consumer.mjs";
 
 const packages = {
@@ -28,15 +30,14 @@ after(() => consumer[Symbol.dispose]());
 consumer.write(
   "api.mjs",
   `
-export {defineBretelles} from "bretelles";
+export {defineBretelles,readProject} from "bretelles";
 export {vue, svelte, astro} from "bretelles/formats";
 export {oxlint} from "bretelles/oxlint";
 export {createFixture,runLint} from "bretelles/testing";
 `,
 );
-const { defineBretelles, vue, svelte, astro, oxlint, createFixture, runLint } = await import(
-  pathToFileURL(join(consumer.cwd, "api.mjs")).href
-);
+const { defineBretelles, readProject, vue, svelte, astro, oxlint, createFixture, runLint } =
+  await import(pathToFileURL(join(consumer.cwd, "api.mjs")).href);
 const installed = { root: consumer.cwd, dependencies: ["bretelles", ...Object.keys(packages)] };
 const formats = [vue(), svelte(), astro()];
 const sources = { include: ["src/**"] };
@@ -852,6 +853,114 @@ test("ESLint retains first-line columns with a BOM and resolves whitespace befor
   ]);
 });
 
+for (const host of ["eslint", "bun"]) {
+  const options = host === "bun" ? bunTests() : {};
+
+  test(`${host} verifies the configured severity of processor warnings`, options, () => {
+    const file = "src/views/Order.vue";
+    const config = {
+      host,
+      flavor: "eslint",
+      extra: `{files:["**/*.vue"],processor:{
+        preprocess(text){return [text]},
+        postprocess([issues]){return issues.map(m=>({...m,severity:1}))}
+      }}`,
+    };
+    using app = fixture(config, { [file]: '<script setup>import "@/server/db.js";</script>' });
+    incomplete(app.cli("check", db), /severity.*shop\/no-raw-db.*Order\.vue:1:15/);
+
+    const name = "eslint.config.mjs";
+    // The client override must win over the physical Astro file's error level.
+    const overrides = [{ files: [file, "**/*.astro/*.ts"], rules: { [all]: "warn" } }];
+    app.write(invoice, '\uFEFF<script>import "@/server/db.js";</script>');
+    app.write(name, project({ ...config, overrides })[name]);
+    const result = JSON.parse(success(app.cli("check", db)));
+    assert.deepEqual(
+      result.warnings.map(({ rule, at }) => [rule, at.file, at.column]).toSorted(compareIssues),
+      [
+        [all, invoice, 9],
+        [all, file, 15],
+      ],
+    );
+  });
+
+  test(`${host} accounts for a BOM only in the official Astro client processor`, options, () => {
+    const config = {
+      host,
+      flavor: "eslint",
+      rule: client,
+      overrides: [{ files: ["**/*.astro"], rules: { [client]: "off" } }],
+      extra: `{files:["**/*.md"], processor:{preprocess(text){return [text]}, postprocess(lists){return lists.flat()}}},
+        {files:["**/*.md"], processor:{...astro.processors["client-side-ts"],meta:{name:"astro/client-side-ts"}}}`,
+    };
+    const script = `<script>import "@/server/db.js";</script>`;
+    const text = `\uFEFF${script}${script}\r\n${script}`;
+    using app = fixture(config, { [invoice]: text });
+    const expected = [
+      [client, invoice, 1, 9],
+      [client, invoice, 1, script.length + 9],
+      [client, invoice, 2, 9],
+    ].toSorted(compareIssues);
+
+    assert.deepEqual(app.check([db]), expected);
+    const file = "eslint.config.mjs";
+    function processor(value) {
+      const extra = `{files:["**/*.astro"],processor:${value}}`;
+      app.write(file, project({ ...config, extra })[file]);
+    }
+
+    const extra = `{files:["**/*.astro"],processor:astro.processors["client-side-ts"]},
+      {files:["**/other/*.astro"],processor:{...astro.processors["client-side-ts"]}}`;
+    app.write(file, project({ ...config, extra })[file]);
+    assert.deepEqual(app.check([invoice]), expected);
+
+    // A custom wrapper can print the same name as the framework's processor.
+    processor('{...astro.processors["client-side-ts"],meta:{name:"astro/client-side-ts"}}');
+    incomplete(app.cli("check", db), /dropped or changed.*Invoice\.astro:1:9/);
+  });
+
+  test(
+    `${host} verifies the client visit when a plugin extends Astro with its own processor`,
+    options,
+    () => {
+      const config = { host, flavor: "eslint", rule: client };
+      const page = `<script>import "@/server/db.js";</script>`;
+      const file = "eslint.config.mjs";
+      using app = fixture(config, { [invoice]: page });
+
+      for (const key of ["custom", "client-side-ts"]) {
+        const extra = `{
+        files:["**/*.astro"],
+        plugins:{wrapper:{...astro, processors:{
+          ...astro.processors, "${key}":{preprocess(text){return [text]}, postprocess(lists){return lists.flat()}}
+        }}},
+        processor:"wrapper/${key}"
+      }`;
+        app.write(file, project({ ...config, extra })[file]);
+        incomplete(app.cli("check", db), /Cannot verify.*no-client-db.*Invoice\.astro/);
+      }
+
+      // Some plugins publish their own base preset with the same keys as Astro.
+      const wrapper = `
+        const wrapper = {...astro,processors:{...astro.processors,"client-side-ts":{
+          preprocess(text){return [text]},postprocess(lists){return lists.flat()}
+        }}};
+        wrapper.configs = {...astro.configs,base:astro.configs.base.map(section =>
+          section.plugins?.astro ? {...section,plugins:{...section.plugins,astro:wrapper}} : section
+        )};
+      `;
+      const original = project(config)[file];
+      app.write(
+        file,
+        original
+          .replace("export default [", `${wrapper}\nexport default [`)
+          .replace("...astro.configs.base,", "...wrapper.configs.base,"),
+      );
+      incomplete(app.cli("check", db), /Cannot verify.*no-client-db.*Invoice\.astro/);
+    },
+  );
+}
+
 test("a check targeting a pathsOnly component also checks imports from ordinary modules", () => {
   const secret = "src/server/Secret.vue";
   const caller = "src/views/View.js";
@@ -1110,12 +1219,213 @@ import "../server/db.js";
   ]);
 });
 
+function vueRender(markup, inline) {
+  return compileVue(markup, {
+    mode: "module",
+    inline,
+    bindingMetadata: { service: BindingTypes.SETUP_CONST },
+  }).code;
+}
+
+test("Vue checks the outer v-else-if and distinguishes local expressions from namespaced tags", () => {
+  const file = "View.vue";
+  const header = '<script setup>import * as service from "./db.js";</script>';
+  const condition =
+    '<p v-if="ok"/><p v-else-if="service.db()" v-for="service in rows">{{service.local()}}</p>';
+  using app = createFixture({ files: { "db.js": "export const db=3;" } });
+  const scan = () => readProject({ root: app.root, formats: [vue()] });
+  const write = (markup, script = header) =>
+    writeFileSync(join(app.root, file), `${script}<template>${markup}</template>`);
+  const members = () =>
+    scan()
+      .imports({ from: file, target: "db.js" })[0]
+      .selections.map((s) => s.name);
+
+  assert.match(vueRender(condition, false), /\$setup\.service\.db\(\)/);
+  write(condition);
+  assert.deepEqual(members(), ["db"]);
+  write("<service.Db/>");
+  assert.deepEqual(members(), ["Db"]);
+
+  for (const markup of [
+    '<div v-for="service in rows"><service.Db/>{{service.local()}}</div>',
+    '<Child v-slot="{service}"><service.Db/>{{service.local()}}</Child>',
+  ]) {
+    assert.match(vueRender(markup, false), /\$setup\["service"\]\.Db/);
+    assert.match(vueRender(markup, true), /\(service\.Db\)/);
+    write(markup);
+    assert.throws(scan, /View\.vue.*service.*Rename/);
+    write(markup.replace("<service.Db/>", ""));
+    assert.deepEqual(members(), []);
+    write(markup, header.replace("import * as service", "import * as library"));
+    assert.deepEqual(members(), []);
+  }
+});
+
+test("Vue resolves namespaced tags by their visible setup binding and skips v-pre", () => {
+  const file = "View.vue";
+  const primary = 'import * as UserService from "./db.js";';
+  const secondary = 'import * as userService from "./mock.js";';
+  const markup = '<Child v-slot="{UserService}"><user-service.Db/></Child>';
+  using app = createFixture({
+    files: { "db.js": "export const Db=1", "mock.js": "export const Db=2" },
+  });
+  const scan = (view, script = primary) => {
+    writeFileSync(
+      join(app.root, file),
+      `<script setup lang="ts">${script}</script><template>${view}</template>`,
+    );
+    return readProject({ root: app.root, formats: [vue()] })
+      .imports({ from: file })
+      .flatMap((edge) => edge.selections.map((s) => [edge.specifier, s.name]));
+  };
+  const bindingMetadata = { UserService: BindingTypes.SETUP_CONST };
+  const render = compileVue(markup, { mode: "module", bindingMetadata }).code;
+  assert.match(render, /\$setup\["UserService"\]\.Db/);
+  assert.deepEqual(scan("<user-service.Db/>"), [["./db.js", "Db"]]);
+  assert.throws(() => scan(markup), /View\.vue.*user-service\.Db.*Rename/);
+  assert.deepEqual(scan(markup, primary + secondary), [["./mock.js", "Db"]]);
+  assert.deepEqual(scan("<user-service.Db/>", `${primary}type userService = string;`), [
+    ["./db.js", "Db"],
+  ]);
+  assert.throws(
+    () => scan("<user-service.Db/>", `${primary}const userService = {};`),
+    /View\.vue.*user-service\.Db.*Rename/,
+  );
+  assert.deepEqual(scan('<div v-for="UserService in rows"><UserService.Db v-pre/></div>'), []);
+  assert.deepEqual(scan("<div v-pre><UserService.Db/></div>"), []);
+});
+
+test("Svelte slot references agree with the client and server code generated by the compiler", () => {
+  const header =
+    '<script>import * as service from "./db.js"; import Child from "./Child.svelte";</script>';
+  const cases = {
+    Mixed: [
+      '<Child let:service><p>{service.other()}</p><div slot="item">{service.db()}</div></Child>',
+      ["db"],
+    ],
+    Named: [
+      '<Child><svelte:fragment slot="item" let:service>{service.db()}</svelte:fragment></Child>',
+      [],
+    ],
+    Element: [
+      '<Child><div slot="item" let:service title={service.attr()}>{service.db()}</div></Child>',
+      [],
+    ],
+    Alias: ['<Child><p let:row={service} slot="row">{service.db()}</p></Child>', []],
+    Object: ["<Child let:row={{key: service}}>{service.db()}</Child>", []],
+    Array: ["<Child let:row={[service]}>{service.db()}</Child>", []],
+    Shorthand: ["<Child let:row={{service}}>{service.db()}</Child>", []],
+    Prop: ["<Child let:service title={service.attr()}>{service.db()}</Child>", ["attr"]],
+    Sibling: [
+      '<Child let:service><div slot="item" let:x={obj} title={service.attr()}>{obj.db()}</div></Child>',
+      ["attr"],
+    ],
+    Nested: [
+      '<Child let:service><Child slot="item" let:x={row} title={service.attr()}>{row.db()}</Child></Child>',
+      ["attr"],
+    ],
+    Default: ["<Child let:service>{service.db()}</Child>", []],
+    Explicit: ['<Child><div slot="default" let:service>{service.db()}</div></Child>', []],
+    Fragment: [
+      "<Child><svelte:fragment let:service>{service.db()}</svelte:fragment><p>{service.other()}</p></Child>",
+      [],
+    ],
+    SnippetProps: ["<Child value={service.db()}>{#snippet service()}hello{/snippet}</Child>", []],
+    Inner: ['<Child let:service><Child><div slot="inner">{service.db()}</div></Child></Child>', []],
+    Snippet: ["<Child let:service>{#snippet row()}{service.db()}{/snippet}</Child>", ["db"]],
+    SnippetParam: [
+      "<Child let:service>{#snippet row(service)}{service.db()}{/snippet}</Child>",
+      [],
+    ],
+    ChildSnippet: [
+      "<Child let:service><p>{#snippet row()}{service.db()}{/snippet}</p></Child>",
+      [],
+    ],
+    ObjectRest: ["<Child let:row={{...service}}>{service.db()}</Child>", []],
+    Const: [
+      '<Child>{@const service = obj}<p>{service.other()}</p><div slot="item">{service.db()}</div></Child>',
+      ["db"],
+    ],
+  };
+  const files = { "db.js": "export const db=3;export const attr=4;", "Child.svelte": "<slot />" };
+
+  for (const [name, [markup]] of Object.entries(cases)) {
+    const filename = `${name}.svelte`;
+    const source = header + markup;
+    files[filename] = source;
+
+    for (const generate of ["client", "server"])
+      files[`${name}.${generate}.js`] = compile(source, { generate, filename }).js.code;
+  }
+
+  using app = createFixture({ files });
+  const graph = readProject({ root: app.root, formats: [svelte()] });
+  const members = (from) =>
+    graph
+      .imports({ from, target: "db.js" })
+      .flatMap((edge) => edge.selections.map((selection) => selection.name));
+
+  for (const [name, [, expected]] of Object.entries(cases)) {
+    for (const generate of ["client", "server"])
+      assert.deepEqual(
+        members(`${name}.${generate}.js`),
+        expected,
+        `Generated ${name}.${generate}.js`,
+      );
+
+    assert.deepEqual(members(`${name}.svelte`), expected, `Original ${name}.svelte`);
+  }
+});
+
+test("Svelte detects conflicting client and server bindings only for an imported namespace read", () => {
+  const file = "View.svelte";
+  const header =
+    '<script>import * as service from "./db.js"; import Child from "./Child.svelte";</script>';
+  const files = { "db.js": "export const db=3;", "Child.svelte": "<slot />" };
+  using app = createFixture({ files });
+  const scan = () => readProject({ root: app.root, formats: [svelte()] });
+  const write = (name, value) => writeFileSync(join(app.root, name), value);
+
+  for (const [slot, reader] of [
+    ["<Child let:row={{item: service = {}}}>_</Child>", "client"],
+    ["<Child let:row={[service = {}]}>_</Child>", "client"],
+    ["<Child let:row={[...service]}>_</Child>", "client"],
+    ['<Child let:service><div slot="default">_</div></Child>', "server"],
+    ['<Child let:service><svelte:fragment slot="default">_</svelte:fragment></Child>', "server"],
+    ["<Child><div let:service>_</div></Child>", "server"],
+    ["<Child><div let:service title=_/></Child>", "server"],
+    ["<Child><div let:service></div><p>_</p></Child>", "server"],
+  ]) {
+    const use = (markup) => header + slot.replace("_", markup);
+    const source = use("{service.db()}");
+
+    for (const generate of ["client", "server"])
+      write(`${generate}.js`, compile(source, { generate, filename: file }).js.code);
+
+    const generated = scan();
+    const reads = (from) =>
+      generated
+        .imports({ from, target: "db.js" })
+        .flatMap((edge) => edge.selections.map((s) => s.name));
+    assert.deepEqual(reads(`${reader}.js`), ["db"], slot);
+    assert.deepEqual(reads(reader === "client" ? "server.js" : "client.js"), [], slot);
+    write(file, source);
+    assert.throws(scan, /View\.svelte.*service.*Rename/);
+    write(file, use("{items.map(service=>service.db())}"));
+    assert.deepEqual(scan().imports({ from: file, target: "db.js" })[0].selections, []);
+    write(file, source.replace("import * as service", "import * as library"));
+    assert.deepEqual(scan().imports({ from: file, target: "db.js" })[0].selections, []);
+  }
+});
+
 test("member policies protect template and second-script reads when checking either endpoint", () => {
   const header = 'import * as service from "../server/db.js";';
   const views = {
     "src/views/Use.vue": `<script setup>${header}</script><template><button @click="service.db()">Load</button></template>`,
     "src/views/Use.svelte": `<script>${header}</script><button onclick={() => service.db()}>Load</button>`,
     "src/views/Action.svelte": `<script>${header}</script><button use:service.db>Load</button>`,
+    "src/views/Mixed.svelte": `<script>${header}</script><Child let:service><p>{service.other()}</p><div slot="item">{service.db()}</div></Child>`,
     "src/views/Use.astro": `---\n${header}\n---\n<p>{service.db()}</p>`,
     "src/views/Both.vue": `<script>${header}</script><script setup>service.db();</script><template><p>Hello</p></template>`,
     "src/views/Both.svelte": `<script module>${header}</script><script>service.db();</script><p>Hello</p>`,
@@ -1130,6 +1440,7 @@ test("member policies protect template and second-script reads when checking eit
       ...views,
       "src/views/Safe.vue": `<script setup>${header}</script><template><p v-for="service in rows">{{service.db()}}</p>{{service.other()}}</template>`,
       "src/views/Safe.svelte": `<script>${header}</script>{#each rows as service}<p use:service.db>{service.db()}</p>{/each}`,
+      "src/views/Slot.svelte": `<script>${header}</script><Child><svelte:fragment slot="item" let:service>{service.db()}</svelte:fragment></Child>`,
       "src/views/Safe.astro": `---\n${header}\n---\n<p>{items.map(service=>service.db())}</p>`,
     },
   );

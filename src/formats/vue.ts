@@ -1,14 +1,16 @@
 import type {
+  ComponentNode,
   ElementNode,
   ExpressionNode,
   SimpleExpressionNode,
   TemplateChildNode,
 } from "@vue/compiler-dom";
 import { decodeHTMLAttribute, decodeHTML } from "entities/decode";
-import type { Document } from "./document.ts";
+import type { Document, ResolveTags } from "./document.ts";
 import { peer } from "./peer.ts";
 import { readTemplate } from "./template.ts";
-import { bind, type Scope } from "./scope.ts";
+
+type Scope = ReadonlySet<string>;
 
 // Vue wraps expressions in one character of context for Babel. HTML entities are
 // already decoded in expression.content, but the diagnostic belongs to the raw text.
@@ -45,8 +47,16 @@ function expressionOffsets(exp: SimpleExpressionNode, container: SimpleExpressio
   return (value: number) => start.offset + (offsets[base - start.offset + value] ?? source.length);
 }
 
-export function readVue(document: Document) {
-  const { parse, NodeTypes } = peer("@vue/compiler-dom");
+export function readVue(document: Document): ResolveTags | undefined {
+  const {
+    parse,
+    NodeTypes,
+    ElementTypes,
+    extractIdentifiers,
+    BindingTypes,
+    createTransformContext,
+    resolveComponentType,
+  } = peer("@vue/compiler-dom");
   const root = parse(document.text, {
     parseMode: "sfc",
     comments: true,
@@ -54,6 +64,7 @@ export function readVue(document: Document) {
     expressionPlugins: ["typescript"],
   });
   const roles = new Set<string>();
+  const tags: { node: ComponentNode; scope: Scope }[] = [];
 
   function expression(
     exp: ExpressionNode | undefined,
@@ -85,8 +96,10 @@ export function readVue(document: Document) {
   function parameter(exp: ExpressionNode | undefined, scope: Set<string>) {
     if (exp?.type !== NodeTypes.SIMPLE_EXPRESSION) return;
 
-    if (exp.ast && exp.ast.type === "ArrowFunctionExpression") bind(scope, exp.ast.params);
-    else if (exp.ast === null) scope.add(exp.content);
+    if (exp.ast === null) scope.add(exp.content);
+    else if (exp.ast && exp.ast.type === "ArrowFunctionExpression")
+      for (const param of exp.ast.params)
+        for (const id of extractIdentifiers(param)) scope.add(id.name);
   }
 
   function template(node: TemplateChildNode, outer: Scope = new Set()) {
@@ -109,9 +122,8 @@ export function readVue(document: Document) {
         if (prop.name === "slot") parameter(prop.exp, slot);
       }
 
-      const [tag, member] = node.tag.split(".");
-
-      if (tag && member && !scope.has(tag)) document.read(tag, member);
+      if (node.tagType === ElementTypes.COMPONENT && node.tag.includes("."))
+        tags.push({ node, scope });
 
       for (const prop of node.props) {
         if (prop.type !== NodeTypes.DIRECTIVE) continue;
@@ -126,7 +138,7 @@ export function readVue(document: Document) {
         } else
           expression(prop.exp, {
             scope:
-              prop.name === "if"
+              prop.name === "if" || prop.name === "else-if"
                 ? outer
                 : prop.name === "slot"
                   ? new Set([...scope, ...slot])
@@ -134,9 +146,9 @@ export function readVue(document: Document) {
           });
       }
 
-      for (const binding of slot) scope.add(binding);
+      const children = slot.size ? new Set([...scope, ...slot]) : scope;
 
-      for (const child of node.children) template(child, scope);
+      for (const child of node.children) template(child, children);
     }
   }
 
@@ -191,4 +203,50 @@ export function readVue(document: Document) {
     if (node.type === NodeTypes.ELEMENT) readBlock(node);
     else if (node.type === NodeTypes.COMMENT) template(node);
   }
+
+  if (!roles.has("setup") || !tags.length) return;
+
+  return (lookup) => {
+    // Let Vue look up the exact, camelCase and PascalCase spellings. Namespace
+    // imports have the highest priority. Only trust a match that still wins
+    // if competing runtime declarations have that same priority.
+    const context = (includeValues: boolean) =>
+      createTransformContext(root, {
+        inline: true,
+        bindingMetadata: new Proxy(
+          {},
+          {
+            get(_, name) {
+              if (typeof name !== "string" || name === "__isScriptSetup" || name.includes("."))
+                return;
+
+              const binding = lookup(name);
+
+              return binding && (includeValues || binding === "namespace")
+                ? BindingTypes.SETUP_CONST
+                : undefined;
+            },
+          },
+        ),
+      });
+    const imports = context(false);
+    const all = context(true);
+
+    for (const { node, scope } of tags) {
+      const resolved = resolveComponentType(node, imports);
+
+      if (typeof resolved !== "string") continue;
+
+      const [name, member] = resolved.split(".");
+
+      if (!name || !member) continue;
+
+      if (scope.has(name) || resolveComponentType(node, all) !== resolved)
+        document.conflicts.set(
+          name,
+          `Vue can resolve <${node.tag}/> to different bindings for "${name}". Rename the competing binding or namespace import.`,
+        );
+      else document.read(name, member);
+    }
+  };
 }

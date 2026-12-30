@@ -7,9 +7,8 @@ export function readDocument(input: DocumentInput, reader: Format["name"]) {
   const document = createDocument(input);
 
   try {
-    readers[reader](document);
-
-    return document.result();
+    const resolveTags = readers[reader](document);
+    return document.result(resolveTags);
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
 

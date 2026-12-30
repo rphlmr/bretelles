@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathIn } from "../definitions/selection.public.ts";
 import { recordComponent } from "./component-log.public.ts";
 import type { Location } from "../engine/model/contract.public.ts";
 import { localTarget } from "../engine/model/contract.public.ts";
@@ -17,11 +18,12 @@ type ComponentFile = PluginFile & { readonly [visitKey]?: () => Visit | undefine
 
 function physical(source: string) {
   const text = componentText(source);
-  return { text, ...positions(text) };
+  return { text, bom: text !== source, ...positions(text) };
 }
 
 interface Visit {
   readonly block: number | "document" | "empty";
+  readonly astroClientBOM?: boolean;
   readonly fileStart: boolean;
   readonly local: (at: Location) => Position | undefined;
   readonly physical: (start: Position) => Position;
@@ -116,6 +118,7 @@ function fragment({
 
   return {
     block,
+    astroClientBOM: !!ordinal && original.bom && script.ordinal === ordinal,
     fileStart:
       !virtual &&
       block ===
@@ -238,7 +241,17 @@ export function componentMessage({
   const origin = { file, line, column, rule: context.id };
 
   if (mode === "verify") {
-    if (visit.imports) recordComponent({ kind: "report", ...origin, message });
+    if (visit.imports)
+      recordComponent({
+        kind: "report",
+        ...origin,
+        message,
+        ...(context.physicalFilename &&
+          context.filename !== context.physicalFilename && {
+            reporter: pathIn(context.cwd, context.filename),
+          }),
+        ...(line === 1 && visit.astroClientBOM && { astroClientBOM: true }),
+      });
 
     return message;
   }

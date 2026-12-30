@@ -11,6 +11,7 @@ import { level, type Level } from "./levels.ts";
 import { bundledPlugin } from "./bun-plugins.ts";
 import type { Format } from "./config-root.ts";
 import { patterns, type Override } from "./overrides.ts";
+import { bunAstroProcessors, type ProcessorCandidate } from "./astro-processors.ts";
 
 interface Registration extends ScopedPlugin {
   meta: { name: string };
@@ -53,6 +54,7 @@ function inheritOptions(options: RootOptions, source?: RootOptions) {
 
 type Specifier = string | { name: string; specifier: string };
 type Section = {
+  processor?: unknown;
   rules?: Record<string, unknown>;
   options?: RootOptions;
   linterOptions?: { noInlineConfig?: boolean };
@@ -129,6 +131,7 @@ export async function collectPlugins({
   const entries: RegistrationSite[] = [];
   const other: OtherRegistration[] = [];
   const declarations: Declaration[] = [];
+  const flat = new Map<string, Section[]>();
   const configFiles: string[] = [];
   const inline = new Set<string>();
   const seen = new Map<string, RootOptions>();
@@ -211,6 +214,12 @@ export async function collectPlugins({
     }
 
     if (kind === "eslint") {
+      if (process.versions.bun) {
+        const sections = flat.get(owner) ?? [];
+        sections.push(config);
+        flat.set(owner, sections);
+      }
+
       for (const [alias, value] of Object.entries(config.plugins ?? {}))
         add(value, { owner, alias });
     } else {
@@ -289,9 +298,15 @@ export async function collectPlugins({
   const warningLimit =
     native.denyWarnings || toml.denyWarnings ? 0 : (toml.maxWarnings ?? native.maxWarnings);
 
+  const clientProcessors: Record<string, ProcessorCandidate[]> = {};
+
+  for (const [owner, sections] of flat)
+    clientProcessors[owner] = await bunAstroProcessors(owner, sections);
+
   return {
     entries,
     other,
+    clientProcessors,
     declarations,
     inline,
     configFiles,
@@ -304,6 +319,7 @@ export async function collectPlugins({
 export function describePlugins({
   entries,
   other,
+  clientProcessors,
   declarations,
   inline,
   configFiles,
@@ -382,6 +398,7 @@ export function describePlugins({
     conflicts: [...conflicts],
     sources,
     plans,
+    clientProcessors,
     configFiles,
     traversal,
     warningLimit,

@@ -396,7 +396,7 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
     for (const [local, namespace] of namespaces) {
       if (namespace.phase !== "runtime") continue;
 
-      for (const name of input.componentReads(local) ?? [])
+      for (const name of input.componentReads(local, "namespace") ?? [])
         namespace.selections.push({ name, phase: "runtime" });
     }
 

@@ -14,7 +14,12 @@ const Visit = Site.extend({
 });
 const Reporter = Site.extend({ kind: z.literal("reporter"), reporter: z.string() });
 const Origin = Point.extend({ kind: z.literal("origin"), id: z.uuid() });
-const Report = Point.extend({ kind: z.literal("report"), message: z.string() });
+const Report = Point.extend({
+  kind: z.literal("report"),
+  message: z.string(),
+  reporter: z.string().optional(),
+  astroClientBOM: z.literal(true).optional(),
+});
 const Event = z.discriminatedUnion("kind", [Visit, Reporter, Origin, Report]);
 
 export type Registration = z.output<typeof Reporter>;

@@ -3,6 +3,7 @@ import { isRecord } from "../engine/config/validation.public.ts";
 import type { Guidance } from "../linters.ts";
 import { configFor, type Host } from "./config-files.ts";
 import { requiredPlugin } from "./bun-plugins.ts";
+import { ownsBunClient } from "./astro-processors.ts";
 import { eslintSettings } from "./eslint-config.public.ts";
 import { printedConfig } from "./flat.public.ts";
 import type { Catalog, guidanceFor, Registration } from "./guidance.ts";
@@ -71,9 +72,12 @@ function resolveSettings({
   const native = sections(config, canonical);
   const clientScripts =
     eslint &&
-    (config.processor === "astro/client-side-ts" ||
-      config.processor === "eslint-plugin-astro" ||
-      config.processor === "astro/astro");
+    typeof config.processor === "string" &&
+    ownsBunClient({
+      candidates: plugins.clientProcessors[owner],
+      name: config.processor,
+      file: posix.relative(posix.dirname(owner), file),
+    });
   const local =
     bun && !eslint
       ? plugins.declarations
@@ -143,13 +147,17 @@ function resolveSettings({
     }
   }
 
-  return { levels: result, config };
+  return { levels: result, config, clientScripts };
 }
 
-// Only missing visits need a configuration lookup. Resolve all such files
-// together, except for Bun's per-file ESLint --print-config.
+// Check missing visits, effective warning levels and Astro processor identity.
+// Batch the lookup except for Bun's per-file ESLint --print-config.
 export function inspectImportRules(lookup: Lookup, active: ActiveImport) {
   const { host, plugins, files } = lookup;
+  const clients = new Set<string>();
+  const warnings = new Map<string, ReadonlySet<string>>();
+
+  if (!files.length) return { clients, warnings };
 
   if (host.engine === "eslint") {
     const groups = eslintSettings(lookup, {
@@ -160,11 +168,19 @@ export function inspectImportRules(lookup: Lookup, active: ActiveImport) {
       importsOnly: true,
     });
 
-    for (const { reporters, advice, clientScripts } of groups)
-      for (const file of reporters)
-        for (const rule of advice.keys()) active({ file, rule, clientScripts });
+    for (const { reporters, advice, levels, clientScripts } of groups) {
+      const allowed = new Set([...advice.keys()].filter((id) => levels.get(id)?.has("warning")));
 
-    return;
+      for (const file of reporters) {
+        if (clientScripts) clients.add(file);
+
+        warnings.set(file, allowed);
+
+        for (const rule of advice.keys()) active({ file, rule, clientScripts });
+      }
+    }
+
+    return { clients, warnings };
   }
 
   for (const [owner, group] of Map.groupBy(
@@ -172,10 +188,28 @@ export function inspectImportRules(lookup: Lookup, active: ActiveImport) {
     (file) => configFor(file, plugins.configFiles) ?? "",
   )) {
     if (host.engine === "bun" && plugins.format === "eslint") {
-      for (const file of group)
-        resolveSettings({ lookup: { ...lookup, files: [file] }, owner, files: [file], active });
+      for (const file of group) {
+        const result = resolveSettings({
+          lookup: { ...lookup, files: [file] },
+          owner,
+          files: [file],
+          active,
+        });
+
+        if (result.clientScripts) clients.add(file);
+
+        const settings = result.config?.rules;
+
+        if (isRecord(settings))
+          warnings.set(
+            file,
+            new Set(Object.keys(settings).filter((id) => level(settings[id]) === "warning")),
+          );
+      }
     } else resolveSettings({ lookup, owner, files: group, active });
   }
+
+  return { clients, warnings };
 }
 
 interface Scope extends Registration {

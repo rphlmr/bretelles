@@ -144,7 +144,7 @@ export function componentFacts(
     region: script.region,
     moduleExports: script.moduleExports,
   }));
-  const parts = readScripts(entries, document.reads);
+  const parts = readScripts(entries, document);
   // Instance props and client-only bindings do not belong to the module namespace.
   const exposed = parts.filter((_, index) => entries[index]?.moduleExports !== false);
 

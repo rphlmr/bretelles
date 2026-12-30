@@ -2,7 +2,7 @@ import type { ComponentRegion } from "./positions.public.ts";
 import type { Document } from "./document.ts";
 
 import { isNode, literal, unwrap, type Node } from "./expression.ts";
-import { scopeFor, type Scope } from "./scope.ts";
+import { elementScope, scopeFor, slotScopes, type Scope } from "./scope.ts";
 
 // Svelte stores the referenced binding as a string on these nodes.
 const namedBindings = new Set([
@@ -18,7 +18,7 @@ interface Template {
   region: ComponentRegion;
   offset?: (value: number) => number;
   skip?: (node: Node) => boolean;
-  scope?: Scope;
+  scope?: ReadonlySet<string>;
 }
 
 export function readTemplate({
@@ -32,13 +32,13 @@ export function readTemplate({
   const seen = new Set<object>();
   const members = new Set<Node>();
 
-  function visit(value: unknown, locals: Scope) {
+  function visit(value: unknown, outer: Scope) {
     if (!value || typeof value !== "object" || seen.has(value)) return;
 
     seen.add(value);
 
     if (Array.isArray(value)) {
-      for (const child of value) visit(child, locals);
+      for (const child of value) visit(child, outer);
 
       return;
     }
@@ -46,6 +46,17 @@ export function readTemplate({
     if (!isNode(value) || skip?.(value)) return;
 
     const node = value;
+    const locals = elementScope(node, outer);
+
+    function external(name: string) {
+      if (locals.get(name) === "slot")
+        document.conflicts.set(
+          name,
+          `The Svelte client and server can resolve "${name}" differently. Rename the let: alias or the namespace import.`,
+        );
+
+      return !locals.has(name);
+    }
 
     // Record a.b.c once as a use of b on a. A dynamic key or a bare
     // namespace passed as an argument is an opaque selection.
@@ -60,7 +71,7 @@ export function readTemplate({
         base &&
         (base.type === "Identifier" || base.type === "JSXIdentifier") &&
         typeof base.name === "string" &&
-        !locals.has(base.name)
+        external(base.name)
       ) {
         const key = node.computed
           ? literal(node.property)?.value
@@ -74,13 +85,13 @@ export function readTemplate({
       node.type === "Identifier" &&
       typeof node.name === "string" &&
       !members.has(node) &&
-      !locals.has(node.name)
+      external(node.name)
     ) {
       document.read(node.name, null);
     } else if (namedBindings.has(node.type) && typeof node.name === "string") {
       const [name, member] = node.name.split(".");
 
-      if (name && !locals.has(name)) document.read(name, member ?? null);
+      if (name && external(name)) document.read(name, member ?? null);
     }
 
     if (
@@ -130,9 +141,13 @@ export function readTemplate({
       )
         continue;
 
-      visit(child, scopeFor({ node, key, scope: locals }));
+      const slots = key === "fragment" && slotScopes(node, locals);
+
+      if (slots) {
+        for (const slot of slots) visit(slot.nodes, slot.scope);
+      } else visit(child, scopeFor({ node, key, scope: locals }));
     }
   }
 
-  visit(root, scope);
+  visit(root, new Map([...scope].map((name) => [name, "local"])));
 }

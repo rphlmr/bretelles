@@ -11,7 +11,7 @@ import type { PluginProject } from "../plugin/modules.public.ts";
 import { inspectImportRules } from "./activation.ts";
 import { configFor } from "./config-files.ts";
 import type { NativeFinding } from "./report.ts";
-import { restoreOrigins, verifyReports } from "./component-reports.ts";
+import { reportSettings, restoreOrigins, verifyReports } from "./component-reports.ts";
 
 type Lookup = Omit<Parameters<typeof inspectImportRules>[0], "files">;
 
@@ -120,8 +120,6 @@ export function componentCoverage(input: Coverage) {
 
     if (!project) return;
 
-    if (reports.length) verifyReports({ root: input.root, project, files, reports, findings });
-
     const missing = new Map<string, Missing[]>();
     const fatal = Map.groupBy(
       findings.filter(
@@ -193,10 +191,12 @@ export function componentCoverage(input: Coverage) {
       missing.set(file, required);
     }
 
-    if (!missing.size) return;
+    const inspect = reports.length ? reportSettings(reports, findings) : new Set<string>();
 
-    inspectImportRules(
-      { ...input, files: [...missing.keys()] },
+    for (const file of missing.keys()) inspect.add(file);
+
+    const { clients, warnings } = inspectImportRules(
+      { ...input, files: [...inspect] },
       ({ file, rule, clientScripts }) => {
         const absent = missing
           .get(file)
@@ -218,6 +218,9 @@ export function componentCoverage(input: Coverage) {
         );
       },
     );
+
+    if (reports.length)
+      verifyReports({ root: input.root, project, files, reports, findings, clients, warnings });
   }
 
   return { verify, reporters };
