@@ -72,7 +72,11 @@ await test("resolution uses the import mode, skips guessed paths and indexes a m
   assert.equal(readModule(project, from), module);
   assert.equal(readModule(project, "unknown"), undefined);
   const request = { from, specifier: "pkg" };
-  assert.equal(resolveImport(project, request), "app.mts");
+  assert.throws(
+    () => resolveImport(project, request),
+    /app\.ts.*pkg.*app\.mts.*app\.cts.*specifierAt/,
+  );
+  assert.equal(resolveImport(project, { ...request, kind: "import" }), "app.mts");
   assert.equal(resolveImport(project, { ...request, kind: "require" }), "app.cts");
   assert.equal(resolveImport(project, { ...request, kind: "type" }), undefined);
   assert.equal(resolveImport(project, { from, specifier: "pkg/private" }), undefined);
@@ -86,6 +90,57 @@ await test("resolution uses the import mode, skips guessed paths and indexes a m
   assert.equal(reads, 1);
   assert.equal(getConsumers(indexed, { file })[0]?.resolution, "undeclared");
   assert.deepEqual(getConsumers(project, { file }), []);
+});
+
+await test("resolution selects the literal before the phase and rejects competing targets", () => {
+  const from = "app.ts";
+  const specifier = "#db";
+  const type = "legacy.cts";
+  const value = "modern.mts";
+  using app = createFixture({
+    files: {
+      "package.json": JSON.stringify({
+        type: "module",
+        imports: {
+          "#db": { import: "./modern.mts", require: "./legacy.cts" },
+          "#mixed": { types: "./legacy.cts", import: "./modern.mts" },
+        },
+      }),
+      [from]: [
+        'import { type DB } from "#db";',
+        'import type { DB as Legacy } from "#db" with { "resolution-mode": "require" };',
+        'import type { DB as Modern } from "#db" with { "resolution-mode": "import" };',
+        'import type { DB as Default } from "#db";',
+        'import { open, type DB as Schema } from "#mixed";',
+      ].join("\r\n"),
+      [value]: "export type DB = number; export const open = () => 1;",
+      [type]: "export type DB = string; export declare const open: () => number;",
+    },
+  });
+  const project = readProject({ root: app.root });
+  const query = { from, specifier, kind: "import", phase: "type" } as const;
+  const [first, second, third, , mixed] = project.imports();
+  assert.ok(first?.specifierAt && second?.specifierAt && third?.specifierAt);
+  assert.deepEqual(second.specifierAt, { file: from, line: 2, column: 35 });
+  assert.equal(resolveImport(project, { ...query, specifierAt: first.specifierAt }), undefined);
+  assert.equal(resolveImport(project, { ...query, specifierAt: second.specifierAt }), type);
+  assert.equal(resolveImport(project, { ...query, specifierAt: third.specifierAt }), value);
+  assert.equal(resolveImport(project, { ...query, resolutionMode: "require" }), type);
+  assert.equal(resolveImport(project, { ...query, resolutionMode: "import" }), value);
+  assert.equal(
+    resolveImport(project, { ...query, resolutionMode: "import", specifierAt: second.specifierAt }),
+    undefined,
+  );
+  assert.ok(mixed?.specifierAt);
+  const shared = { from, specifier: "#mixed", specifierAt: mixed.specifierAt };
+  assert.throws(() => resolveImport(project, shared), /phase/);
+  assert.equal(resolveImport(project, { ...shared, phase: "type" }), type);
+  assert.equal(resolveImport(project, { ...shared, phase: "runtime" }), value);
+  assert.throws(() => resolveImport(project, query), /specifierAt/);
+  assert.throws(
+    () => resolveImport(project, { ...query, specifierAt: { file: from, line: 7, column: 1 } }),
+    /snapshot/,
+  );
 });
 
 await test("factory queries use the public default name for direct and namespace imports", () => {

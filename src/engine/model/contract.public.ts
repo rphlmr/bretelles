@@ -35,6 +35,10 @@ export interface Dependency extends Location {
   readonly namedOnly: boolean;
   /** Module specifier as written, before path aliases and package exports are resolved. */
   readonly specifier: string;
+  /** Opening quote or backtick of the module specifier. Available from readProject. */
+  readonly specifierAt?: Location;
+  /** Explicit TypeScript resolution-mode attribute, if present. */
+  readonly resolutionMode?: "import" | "require";
   /** Resolved root-relative path, or null when no indexed target is known. */
   readonly target: string | null;
   /** How Bretelles classified the import. Check this before assuming a missing target is external. */

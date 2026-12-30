@@ -7,9 +7,8 @@ The terminal separates the native diagnostic from the project instruction, which
 JSON keeps the native `message`, the project `guideline` and the raw diagnostic in `original`.
 Rules without guidance pass through. The native CLI and editor output stay unchanged.
 
-For Oxlint alone, use `linters: [oxlint(configured)]` with the [configuration below](#oxlint). During a migration, add
-`eslint(remainingGuidelines)` for rules still handled by ESLint. Keep plugins in their
-linter's native configuration.
+For Oxlint alone, use `linters: [oxlint(configured)]` with the [configuration below](#oxlint).
+Add `eslint(guidelines)` for rules handled by ESLint. Keep plugins in their linter's native configuration.
 
 `defineBretelles` requires at least one linter. A project with only custom rules can
 [register them as a native plugin](./PLUGINS.md) and call the adapter with no arguments.
@@ -50,6 +49,10 @@ the file without running visitors or building a project index. A file ignored by
 configured adapter fails the lookup. The unfiltered `rules` command stays a root catalog.
 It can list guidance even when the plugins require incompatible source selections.
 Use `check` to validate the shared index and review policy.
+
+The terminal shows active and uncertain rules first. To include disabled rules, use
+`bretelles rules --file <path> --details` or request a specific rule by ID.
+`--json` and `discover` always include disabled entries.
 
 An explicit path follows the host's own lookup. ESLint can load a child config for
 a file in a directory that `eslint .` skips. Oxlint and Bun in Oxlint mode can accept
@@ -176,8 +179,8 @@ export const bretelles = defineBretelles({ linters: [oxlint(configured)] });
 ```
 
 The CLI ID for this review is `oxlint/policy/no-retry`. Each plugin needs a distinct
-namespace. A typo in a managed namespace fails configuration. Other native rule IDs
-remain available to third-party plugins.
+namespace. A misspelled rule under a registered namespace fails configuration.
+Oxlint checks other namespaces, including third-party plugins.
 
 ### Annotate an existing config
 
@@ -241,6 +244,8 @@ const runtime = bun({ "no-console": { guideline: "Use the request logger." } });
 
 - ESLint reads its flat config. On ESLint 10.17, `{ nativeTypeScript: true }` passes
   `--flag unstable_native_nodejs_ts_config` to use Node's native TypeScript loader.
+  A shared package can export the flat config and a named `eslint()` adapter together.
+  Re-export the config from `eslint.config.mjs` and import the adapter in `bretelles.config.ts`.
 - Bun 1.5+ honors `{ flavor: "eslint" }` or `{ flavor: "oxlint" }` first, then
   `[lint].flavor` in `bunfig.toml`. Auto mode prefers Oxlint, including a parent
   config ahead of a local ESLint config. Select ESLint explicitly in that case.
@@ -253,7 +258,7 @@ const runtime = bun({ "no-console": { guideline: "Use the request logger." } });
 
 ## Split targeted checks between linters
 
-During a migration, set `files` on each adapter that owns part of a targeted check.
+Set `files` on each adapter that owns part of a targeted check.
 Use nonempty, positive POSIX globs relative to the checkout.
 
 ```ts

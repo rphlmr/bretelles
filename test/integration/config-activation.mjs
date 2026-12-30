@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { bunTests, success } from "../helpers/consumer.mjs";
 
-export function registerActivationTests({ fixture, cli }) {
+export function registerActivationTests({ fixture, cli, command }) {
   test("review guidance requires a known warning level across the selected files", () => {
     const id = "no-debugger";
     using app = fixture({
@@ -38,6 +38,17 @@ export function registerActivationTests({ fixture, cli }) {
     for (const path of ["infra/start.js", "tests/view.js", "legacy/view.js"])
       assert.ok(!("review" in file(path)));
 
+    const text = (...args) => success(command({ root: app.root, args: ["rules", ...args] }));
+    const compact = text("--file", "tests/view.js");
+    assert.match(compact, /oxlint\/no-console \[warning\]/);
+    assert.doesNotMatch(compact, /oxlint\/no-debugger/);
+    assert.match(compact, /1 disabled rule.*--details/);
+    assert.match(text("--file", "legacy/view.js"), /oxlint\/no-debugger \[unknown\]/);
+
+    for (const option of ["--details", "oxlint/no-debugger"])
+      assert.match(text("--file", "tests/view.js", option), /oxlint\/no-debugger \[disabled\]/);
+
+    assert.equal(file("tests/view.js").status, "disabled");
     assert.equal(entry("discover", "src", "tests").review, true);
 
     for (const dir of ["infra", "legacy"]) {

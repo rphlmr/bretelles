@@ -161,7 +161,7 @@ export function getReferences(project: PluginProject, target: ReferenceTarget): 
 }
 
 /** A specifier can resolve differently between an import and a require in the same file. */
-export interface ImportRequest {
+export interface ImportRequest extends Pick<Dependency, "specifierAt" | "resolutionMode"> {
   readonly from: string;
   readonly specifier: string;
   readonly kind?: Dependency["kind"];
@@ -169,47 +169,102 @@ export interface ImportRequest {
   readonly phase?: Dependency["phase"];
 }
 
-const targets = new WeakMap<PluginModule, Map<string, Dependency[]>>();
+interface Occurrences {
+  readonly all: Dependency[];
+  positions?: Map<string, Dependency[]>;
+}
 
-/**
- * Look up a canonical local target, including workspace and tsconfig aliases.
- * The file may be private. Check the dependency's resolution for export visibility.
- * Index each module lazily. Include the syntax kind for imports with different resolution modes.
- */
-export function resolveImport(
-  project: PluginProject,
-  { from, specifier, kind, phase }: ImportRequest,
-) {
-  const module = readModule(project, from);
+const targets = new WeakMap<PluginModule, Map<string, Occurrences>>();
 
-  if (!module) return;
-
+function occurrences(module: PluginModule, specifier: string) {
   let index = targets.get(module);
 
   if (!index) {
     index = new Map();
 
     for (const edge of module.dependencies) {
-      if (!edge.target) continue;
-
-      const entries = index.get(edge.specifier) ?? [];
-      entries.push(edge);
-      index.set(edge.specifier, entries);
+      // Retain unresolved declarations too. Another occurrence can resolve locally.
+      const entry = index.get(edge.specifier) ?? { all: [] };
+      entry.all.push(edge);
+      index.set(edge.specifier, entry);
     }
 
     targets.set(module, index);
   }
 
-  return (
-    index
-      .get(specifier)
-      ?.find(
-        (edge) =>
-          (kind === undefined || kind === edge.kind) &&
-          (phase === undefined || phase === edge.phase) &&
-          localTarget(project, edge) !== undefined,
-      )?.target ?? undefined
+  return index.get(specifier);
+}
+
+// Both phases of a mixed import have the same literal. Pick the declaration
+// before filtering its phases, even if a different declaration has a type edge.
+function atLiteral(entry: Occurrences, at: Location) {
+  if (entry.all.length === 1) return entry.all;
+
+  if (!entry.positions) {
+    entry.positions = new Map();
+
+    for (const edge of entry.all) {
+      if (!edge.specifierAt) continue;
+
+      const key = `${edge.specifierAt.line}:${edge.specifierAt.column}`;
+      const matches = entry.positions.get(key) ?? [];
+      matches.push(edge);
+      entry.positions.set(key, matches);
+    }
+  }
+
+  return entry.positions.get(`${at.line}:${at.column}`) ?? entry.all;
+}
+
+/**
+ * Look up a canonical local target, including workspace and tsconfig aliases.
+ * The file may be private. Check the dependency's resolution for export visibility.
+ * Pass the literal's position when declarations can resolve differently. An explicit
+ * resolutionMode matches the written attribute before considering unannotated uses.
+ * Ambiguous requests throw. A missing or external target returns undefined.
+ */
+export function resolveImport(
+  project: PluginProject,
+  { from, specifier, kind, phase, specifierAt, resolutionMode }: ImportRequest,
+) {
+  const module = readModule(project, from);
+  const entry = module && occurrences(module, specifier);
+
+  if (!entry) return;
+
+  if (specifierAt && specifierAt.file !== from)
+    throw new Error(`Use a specifierAt location from "${from}".`);
+
+  const occurrencesAtSite = specifierAt ? atLiteral(entry, specifierAt) : entry.all;
+  const edges = occurrencesAtSite.filter(
+    (edge) => (!kind || edge.kind === kind) && (!phase || edge.phase === phase),
   );
+  const explicit = resolutionMode && edges.some((edge) => edge.resolutionMode === resolutionMode);
+  let target: string | null | undefined;
+  let firstPhase: Dependency["phase"] | undefined;
+
+  for (const edge of edges) {
+    if (resolutionMode && edge.resolutionMode !== (explicit ? resolutionMode : undefined)) continue;
+
+    const candidate = localTarget(project, edge) ?? null;
+
+    if (target !== undefined && target !== candidate) {
+      const where = specifierAt ? `${from}:${specifierAt.line}:${specifierAt.column}` : from;
+      const action = !specifierAt
+        ? "Pass kind, phase, specifierAt or resolutionMode to resolveImport."
+        : firstPhase !== edge.phase
+          ? "Pass phase to resolveImport to select the type or runtime target."
+          : "Refresh the project snapshot or provide a custom resolver.";
+      throw new Error(
+        `${where}: ambiguous import "${specifier}" resolves to both ${target ?? "no local file"} and ${candidate ?? "no local file"}. ${action}`,
+      );
+    }
+
+    target = candidate;
+    firstPhase ??= edge.phase;
+  }
+
+  return target ?? undefined;
 }
 
 export function hasInventory(project: PluginProject): asserts project is IndexedProject {

@@ -61,9 +61,10 @@ in checked JavaScript and TypeScript files.
 
 ## Give agents a starting point
 
-Add these two sentences to your project's `AGENTS.md` or equivalent.
+Add this to your project's `AGENTS.md` or equivalent.
 
-> Start with `npx --no-install bretelles rules` for the catalog, then use `npx --no-install bretelles rules --file <path>` for the native settings on an existing file.
+> Before editing an existing file, run `npx --no-install bretelles rules --file <path>`.
+> If you don't have a path yet, run `npx --no-install bretelles rules` for the catalog.
 > After editing, check the affected paths together with `npx --no-install bretelles check <path> [more paths...]`.
 
 `bretelles rules` works before the agent knows which files to change. It loads the
@@ -72,6 +73,7 @@ Once the path is known, `rules --file` checks the native configuration for that 
 including nested configs and overrides. Look for the severity and the config path.
 A `[warning · review]` label means Bretelles routes this warning to the review list.
 An `unknown` status means the host did not provide enough evidence to decide.
+Use `--details` to include disabled rules in the terminal. JSON always includes them.
 For rules that follow imports across files, [`bretelles explain <path>`](./PROJECT.md#inspect-data-without-running-the-linter)
 shows which files belong to the shared index. A projection only previews source settings.
 
@@ -140,9 +142,9 @@ The same `rule` field accepts [a complete linter rule](./PLUGINS.md#use-a-native
 with its options, hooks or autofixes.
 
 For several projects, [publish a typed plugin and a versioned preset](./PLUGINS.md#publish-a-shared-plugin).
-Use `configureRules(recommended, { plugins: [guard] })` to check the preset's rule names.
+Use `configureRules(recommended, { plugins: [guard] })` to check rule names under the registered namespace.
 Add `defaultSeverity` to enable every rule the plugin ships.
-[Split a migration by file type](./LINTERS.md#split-targeted-checks-between-linters) while
+[Route checks by file type](./LINTERS.md#split-targeted-checks-between-linters) while
 keeping incoming imports in scope.
 
 ## Test your guidelines

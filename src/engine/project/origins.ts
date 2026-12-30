@@ -27,7 +27,7 @@ export function getPropertyKey(key: ts.Node): string | null {
 }
 
 /** Only unwrap syntax erased before execution. Calls and dynamic keys stay opaque. */
-export function isExpressionWrapper(node: ts.Node) {
+function isExpressionWrapper(node: ts.Node) {
   return (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
@@ -36,6 +36,15 @@ export function isExpressionWrapper(node: ts.Node) {
     ts.isNonNullExpression(node) ||
     ts.isExpressionWithTypeArguments(node)
   );
+}
+
+/** Find the expression as its caller sees it. Stop at calls and other operations. */
+export function outerExpression(input: ts.Node) {
+  let node = input;
+
+  while (isExpressionWrapper(node.parent) && node.parent.expression === node) node = node.parent;
+
+  return node;
 }
 
 export function unwrapExpression(expression: ts.Expression) {

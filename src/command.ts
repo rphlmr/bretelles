@@ -18,7 +18,7 @@ import { checkedReports, pathIn } from "./definitions/selection.public.ts";
 import { ProjectPathSchema } from "./definitions/contract.public.ts";
 
 const usage = `Usage: bretelles [check|discover|explain] [options] [path ...]
-       bretelles rules [name] [--file path] [--json]
+       bretelles rules [name] [--file path] [--details] [--json]
 
 Use rules to read project conventions before editing. It loads the config without scanning or linting.
 Use rules --file to see the native config and severity. Explicit guidance from the calling directory takes precedence.
@@ -29,7 +29,7 @@ Paths limit the selection, keeping the full graph.
   --file FILE        Inspect native rule settings for one checkout file without linting it.
   --root DIRECTORY   Inspect another source root with explain or --trace-imports.
   --json             Print results as JSON.
-  --details          Include individual reviews in terminal output.
+  --details          Show disabled rules with rules --file, or individual reviews with check and discover.
   --trace-imports    List resolutions from selected sources.
   -h, --help         Print help without loading any config.
 
@@ -197,6 +197,7 @@ async function listRules({ args, load }: CheckerOptions) {
     options: {
       json: { type: "boolean" },
       file: { type: "string" },
+      details: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -243,7 +244,14 @@ async function listRules({ args, load }: CheckerOptions) {
         "Guideline catalog. Some rules may be disabled. Run bretelles rules --file <path> to check which apply.\n",
       );
 
-    for (const rule of rules) printRule(rule);
+    const compact = file && !requested && !values.details;
+    const visible = compact ? rules.filter((rule) => rule.status !== "disabled") : rules;
+    const hidden = rules.length - visible.length;
+
+    for (const rule of visible) printRule(rule);
+
+    if (hidden)
+      console.log(`${count(hidden, "disabled rule")} hidden. Use --details to list all rules.`);
   }
 
   return 0;

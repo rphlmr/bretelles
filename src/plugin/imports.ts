@@ -4,13 +4,44 @@ import type { Dependency } from "../engine/model/contract.public.ts";
 import type { NativeContext, RuleFactory, SyntaxNode } from "./contract.ts";
 import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
-import { stringLiteral } from "./call-target.ts";
+import { staticName, stringLiteral } from "./call-target.ts";
 
 /**
  * One visit per declaration and resolved target. The declaration determines the phase.
  * `import { type T }` can retain a runtime side effect. For individual members use `noImports`.
  */
-export type ImportSite = ImportPaths & Required<ImportRequest>;
+export type ImportSite = ImportPaths &
+  ImportRequest &
+  Required<Pick<ImportRequest, "kind" | "phase">>;
+
+function isNode(value: unknown): value is SyntaxNode {
+  return (
+    value !== null && typeof value === "object" && "type" in value && typeof value.type === "string"
+  );
+}
+
+function attributeValue(entry: SyntaxNode | undefined) {
+  return isNode(entry?.value) ? entry.value : undefined;
+}
+
+function explicitMode(node: SyntaxNode) {
+  // TS import types use a nested options object. Static imports and exports
+  // provide the same attributes as a flat list.
+  const options =
+    node.type === "TSImportType"
+      ? node.options?.properties?.find((property) => {
+          const key = staticName(property.key, property.computed);
+          return key === "with" || key === "assert";
+        })
+      : undefined;
+  const attributes = node.attributes ?? attributeValue(options)?.properties;
+  const mode = attributes?.find(
+    (entry) => staticName(entry.key, entry.computed) === "resolution-mode",
+  );
+  const value = stringLiteral(attributeValue(mode));
+
+  return value === "import" || value === "require" ? value : undefined;
+}
 
 function shadowed(context: NativeContext, node: SyntaxNode) {
   if (!context.sourceCode.getScope)
@@ -63,7 +94,15 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
 
       if (!specifier) return;
 
-      const request = { from, specifier, kind };
+      const start = targetNode.loc?.start;
+      const resolutionMode = explicitMode(node);
+      const request = {
+        from,
+        specifier,
+        kind,
+        ...(start && { specifierAt: { file: from, line: start.line, column: start.column + 1 } }),
+        ...(resolutionMode && { resolutionMode }),
+      };
       function check(phase: Dependency["phase"], previous?: string) {
         const to = input.resolve({ ...request, phase });
 
@@ -82,9 +121,7 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
         if (message)
           context.report({
             node: targetNode,
-            message: incoming
-              ? scopedMessage(context, { file: from, start: targetNode.loc?.start, message })
-              : message,
+            message: incoming ? scopedMessage(context, { file: from, start, message }) : message,
           });
 
         return to;

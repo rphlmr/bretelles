@@ -17,6 +17,36 @@ const boundaryConfig = (text, severity) => `
 
 // These scenarios share one packed SDK and plugin, but each gets a fresh checkout.
 export function registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint }) {
+  test("a shared ESLint preset can export its flat config and adapter together", () => {
+    const file = "src/react.js";
+    using app = fixture({
+      "node_modules/@acme/conventions/package.json": JSON.stringify({
+        name: "@acme/conventions",
+        type: "module",
+        exports: "./index.js",
+      }),
+      "node_modules/@acme/conventions/index.js": `
+        import {eslint} from "bretelles/eslint";
+        import guard from "@acme/eslint-plugin-guard";
+        export default [{plugins:{shop:guard},rules:{"shop/no-retry":"warn"}}];
+        export const adapter=eslint({}, {denyWarnings:true,reviewWarnings:["shop/no-retry"]});`,
+      "eslint.config.mjs": 'export {default} from "@acme/conventions";',
+      "bretelles.config.ts":
+        'import {adapter} from "@acme/conventions"; export default {linters:[adapter]};',
+      [file]: 'import {useEffect} from "react"; useEffect(()=>op.retry(), []);',
+    });
+    const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+    const advice = lookup.rules.find((entry) => entry.name === "eslint/shop/no-retry");
+    assert.equal(advice?.severity, "warning");
+    assert.equal(advice.review, true);
+    const report = JSON.parse(success(cli(app.root, ["check", file])));
+    assert.deepEqual(
+      report.reviews.map(({ rule, guideline }) => [rule, guideline]),
+      [["shop/no-retry", "Allow retry only when requested."]],
+    );
+    assert.deepEqual(report.issues, []);
+  });
+
   test("custom adapter coverage must account for each targeted path across hosts", () => {
     const config = "bretelles.config.ts";
     const page = "app/page.ts";

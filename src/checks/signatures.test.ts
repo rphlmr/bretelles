@@ -62,3 +62,46 @@ await test("Constructor hints honor imported aliases, stream hooks and local sha
     ["transform", "write", "get", "writev"],
   );
 });
+
+await test("signature hints follow expression wrappers and stop at calls and conditions", () => {
+  using fixture = createFixture({
+    files: {
+      "hooks.ts": [
+        'import { Writable as Stream } from "node:stream";',
+        'const save: Handlers["save"] = ((a,b,c)=>{});',
+        "const named: typeof handler = (function inner(a,b,c) {});",
+        "const other: typeof handler = bind(((a,b,c)=>{}));",
+        "new (Stream)(({write: ((a,b,c)=>{})} as Options));",
+        "new Stream(({write(a,b,c){}}));",
+        "new Stream(bind({write: ((a,b,c)=>{})}));",
+        "items.map(((a,b,c)=>{}) satisfies Handler);",
+        "items.map(((a,b,c)=>{}) as Handler);",
+        "new Client((((a,b,c)=>{}))!);",
+        "items.map(((a,b,c)=>{})());",
+        "items.map(enabled ? ((a,b,c)=>{}) : fallback);",
+      ].join("\n"),
+    },
+  });
+  const signatures = readProject({ root: fixture.root }).modules.get("hooks.ts")?.signatures;
+  assert.ok(signatures);
+  assert.deepEqual(
+    signatures.map((s) => [s.line, s.name, s.annotation?.kind, s.callback, s.options?.property]),
+    [
+      [2, "save", "indexed", false, undefined],
+      [3, "inner", "query", false, undefined],
+      [4, "callback", undefined, true, undefined],
+      [5, "write", undefined, false, "write"],
+      [6, "write", undefined, false, "write"],
+      [7, "write", undefined, false, undefined],
+      [8, "callback", undefined, true, undefined],
+      [9, "callback", undefined, true, undefined],
+      [10, "callback", undefined, true, undefined],
+      [11, "callback", undefined, false, undefined],
+      [12, "callback", undefined, false, undefined],
+    ],
+  );
+  assert.deepEqual(
+    signatures.filter(mayHaveExternalSignature).map((s) => s.line),
+    [2, 3, 4, 5, 6, 8, 9, 10],
+  );
+});

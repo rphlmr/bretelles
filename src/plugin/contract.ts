@@ -18,6 +18,8 @@ export interface SyntaxNode {
   readonly imported?: SyntaxNode;
   readonly exportKind?: string;
   readonly specifiers?: readonly SyntaxNode[];
+  readonly attributes?: readonly SyntaxNode[] | null | undefined;
+  readonly options?: SyntaxNode | null | undefined;
   readonly exported?: SyntaxNode | null;
   readonly argument?: SyntaxNode | null | undefined;
   readonly literal?: SyntaxNode;

@@ -245,6 +245,60 @@ await test("an import-only plugin can use its own resolver without creating a pr
   assert.deepEqual(reports, [{ node: source, message: "Private." }]);
 });
 
+function literal(value: string) {
+  return { type: "Literal", value };
+}
+
+await test("custom resolvers and visitors receive the same literal position and explicit mode", () => {
+  const from = "src/app.ts";
+  const { context, reports } = host(from);
+  const plugin = definePlugin({
+    name: "example",
+    resolve: ({ specifierAt, resolutionMode }) =>
+      `${specifierAt?.file}:${specifierAt?.line}:${specifierAt?.column}:${resolutionMode}`,
+    rules: defineRules({
+      modes: {
+        guideline: "Check the mode.",
+        rule: onImport(
+          ({ to, specifierAt, resolutionMode }) =>
+            `${to} -> ${specifierAt?.column}:${resolutionMode}`,
+        ),
+      },
+    }),
+  });
+  const listeners = plugin.rules.modes.create(context);
+  const source = { ...literal("pkg"), loc: { start: { line: 4, column: 12 } } };
+  const key = literal("resolution-mode");
+  const attribute = { type: "ImportAttribute", key, value: literal("require") };
+  listeners.ImportDeclaration?.({
+    type: "ImportDeclaration",
+    importKind: "type",
+    source,
+    attributes: [attribute],
+  });
+  listeners.TSImportType?.({
+    type: "TSImportType",
+    source,
+    options: {
+      type: "ObjectExpression",
+      properties: [
+        {
+          type: "Property",
+          key: { type: "Identifier", name: "with" },
+          value: {
+            type: "ObjectExpression",
+            properties: [{ type: "Property", key, value: literal("import") }],
+          },
+        },
+      ],
+    },
+  });
+  assert.deepEqual(
+    reports.map(({ message }) => message),
+    ["src/app.ts:4:13:require -> 13:require", "src/app.ts:4:13:import -> 13:import"],
+  );
+});
+
 await test("rejects malformed or asynchronous results without emitting or caching partial findings", () => {
   const { context, reports } = host("a.js");
   const files = new Set(["a.js"]);

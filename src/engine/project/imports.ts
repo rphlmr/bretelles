@@ -13,7 +13,7 @@ import type {
 
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
 import { readExports } from "./exports.ts";
-import { getAccess, isExpressionWrapper } from "./origins.ts";
+import { getAccess, outerExpression } from "./origins.ts";
 
 interface ImportSite {
   readonly node: ts.Node;
@@ -80,8 +80,7 @@ function namespaceSelection(node: ts.Identifier, phase: Phase): Selection {
 
   if (name !== null) return { name, phase };
 
-  while (isExpressionWrapper(cursor.parent) && cursor.parent.expression === cursor)
-    cursor = cursor.parent;
+  cursor = outerExpression(cursor);
 
   const { parent } = cursor;
 
@@ -168,6 +167,24 @@ function getNamedClause(node: ts.Node) {
   return ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause)
     ? node.exportClause
     : null;
+}
+
+function explicitMode(node: ts.Node) {
+  if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node) && !ts.isImportTypeNode(node))
+    return;
+
+  const value = node.attributes?.attributes.find(
+    (entry) => entry.name.text === "resolution-mode",
+  )?.value;
+
+  if (
+    value &&
+    ts.isStringLiteralLikeNode(value) &&
+    (value.text === "import" || value.text === "require")
+  )
+    return value.text;
+
+  return undefined;
 }
 
 function describeImport(node: ts.Node): Pick<Dependency, "kind" | "namedOnly"> {
@@ -315,11 +332,14 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
   }
 
   function record({ node, literal, phase }: LiteralSite, destination: ResolvePhase) {
+    const resolutionMode = explicitMode(node);
     const dependency: CollectedEdge = {
       ...locate(node),
       ...destination(phase),
       ...describeImport(node),
       specifier: literal.text,
+      specifierAt: locate(literal),
+      ...(resolutionMode && { resolutionMode }),
       phase,
       selections: [],
     };

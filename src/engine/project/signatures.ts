@@ -2,13 +2,12 @@ import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
 import type { Location, Signature } from "../model/contract.public.ts";
+import { outerExpression, unwrapExpression } from "./origins.ts";
 
-function getName(node: ts.SignatureDeclaration) {
+function getName(node: ts.SignatureDeclaration, parent: ts.Node) {
   if ("name" in node && node.name && ts.isIdentifier(node.name)) {
     return node.name.text;
   }
-
-  const parent = node.parent;
 
   if (
     (ts.isTypeAliasDeclaration(parent) ||
@@ -42,7 +41,7 @@ function typeName(type: ts.TypeNode | undefined) {
     : null;
 }
 
-function readAnnotation(node: ts.SignatureDeclaration): Signature["annotation"] {
+function readAnnotation(node: ts.Node): Signature["annotation"] {
   const parent = node.parent;
 
   if (!ts.isVariableDeclaration(parent) || parent.initializer !== node || !parent.type) return null;
@@ -63,13 +62,14 @@ function readAnnotation(node: ts.SignatureDeclaration): Signature["annotation"] 
   };
 }
 
-function getOptions(node: ts.SignatureDeclaration, checker: Checker): Signature["options"] {
-  const field = ts.isPropertyAssignment(node.parent) ? node.parent : node;
+function getOptions(
+  field: ts.SignatureDeclaration | ts.PropertyAssignment,
+  checker: Checker,
+): Signature["options"] {
   const object = field.parent;
 
   if (
     !ts.isObjectLiteralExpression(object) ||
-    !ts.isNewExpression(object.parent) ||
     !("name" in field) ||
     !field.name ||
     !(ts.isIdentifier(field.name) || ts.isStringLiteralLikeNode(field.name))
@@ -77,8 +77,12 @@ function getOptions(node: ts.SignatureDeclaration, checker: Checker): Signature[
     return null;
   }
 
-  const argument = object.parent.arguments?.indexOf(object) ?? -1;
-  const callee = object.parent.expression;
+  const outer = outerExpression(object);
+
+  if (!ts.isNewExpression(outer.parent)) return null;
+
+  const argument = outer.parent.arguments?.findIndex((item) => item === outer) ?? -1;
+  const callee = unwrapExpression(outer.parent.expression);
 
   if (argument < 0 || !ts.isIdentifier(callee)) {
     return null;
@@ -130,19 +134,21 @@ export function readSignature({
   const parameters = node.parameters.filter(
     (parameter) => !ts.isIdentifier(parameter.name) || parameter.name.text !== "this",
   );
+  const outer = outerExpression(node);
+  const { parent } = outer;
 
   return {
     ...locate(node),
     count: parameters.length,
-    name: getName(node),
+    name: getName(node, parent),
     interfaceName: getInterface(node),
     functionType: ts.isFunctionTypeNode(node),
     parameterTypes: parameters.map((p) => typeName(p.type)),
-    annotation: readAnnotation(node),
+    annotation: readAnnotation(outer),
     decorated: node.parameters.some((p) => p.modifiers?.some(ts.isDecorator)),
     callback:
-      (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) &&
-      !!node.parent.arguments?.some((item) => item === node),
-    options: getOptions(node, checker),
+      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+      !!parent.arguments?.some((item) => item === outer),
+    options: getOptions(ts.isPropertyAssignment(parent) ? parent : node, checker),
   };
 }

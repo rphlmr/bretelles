@@ -57,7 +57,7 @@ interface Group {
 
 // One loader per run. Group by effective registration to avoid a response
 // proportional to the number of files times the number of rules.
-if (import.meta.main) {
+async function inspect() {
   const { files, names, flags, configs, reporters } = Request.parse(
     JSON.parse(readFileSync(0, "utf8")),
   );
@@ -101,6 +101,10 @@ if (import.meta.main) {
     ),
   );
 }
+
+// A flat config can import this module through bretelles/eslint. Let module
+// evaluation finish before ESLint waits for the config to load.
+if (import.meta.main) void inspect();
 
 const Response = z.array(
   z.object({

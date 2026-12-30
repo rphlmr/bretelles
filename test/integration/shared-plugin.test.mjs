@@ -113,6 +113,52 @@ test("a default factory keeps missing registrations visible in full and targeted
   assert.equal(check(["routes.ts"]).failed, false);
 });
 
+test("onImport keeps the resolution mode of each identical specifier in full and targeted checks", () => {
+  const caller = "src/views.ts";
+  const modern = "src/esm.mts";
+  const legacy = "src/legacy.cts";
+  const esm = 'import type { DB as Modern } from "#db" with { "resolution-mode": "import" };';
+  const cjs = 'import type { DB as Legacy } from "#db" with { "resolution-mode": "require" };';
+  const project = {
+    "package.json": JSON.stringify({
+      type: "module",
+      imports: { "#db": { import: `./${modern}`, require: `./${legacy}` } },
+    }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { module: "NodeNext", types: [], noEmit: true },
+      include: ["src"],
+    }),
+    [modern]: 'export type DB = "esm";',
+    [legacy]: 'export type DB = "cjs";',
+    [caller]: [esm, cjs].join("\r\n"),
+    "guard.mjs": `
+      import {definePlugin, defineRules, onImport} from "bretelles/plugin";
+      export default definePlugin({ name:"guard", sources:{include:["src/**"]}, rules:defineRules({
+        legacy:{guideline:"Use ESM.",rule:onImport(site =>
+          site.to.endsWith(".cts") ? "Legacy " + site.kind + " at " + site.specifierAt?.column : undefined)},
+      }) });`,
+    ".oxlintrc.json": JSON.stringify({
+      categories: { correctness: "off" },
+      jsPlugins: ["./guard.mjs"],
+      rules: { "guard/legacy": "error" },
+    }),
+  };
+  const check = (scope) => runLint(oxlint(), { ...installed, files: project, scope });
+  const full = check([]);
+  assert.deepEqual(findings(full), ["guard/legacy"]);
+  const [issue] = full.findings;
+  assert.deepEqual(issue.at, { file: caller, line: 2, column: cjs.indexOf('"#db"') + 1 });
+  assert.equal(issue.message, `Legacy import at ${issue.at.column}`);
+  assert.deepEqual(check([legacy]).findings, full.findings);
+  assert.deepEqual(check([modern]).findings, []);
+  project[caller] = [cjs, esm].join(" /* 🚲 */ ");
+  const reversed = check([caller]);
+  assert.deepEqual(
+    reversed.findings.map((item) => item.at),
+    [{ ...issue.at, line: 1 }],
+  );
+});
+
 test("a targeted cycle check applies the type policy to each ambiguous owner", () => {
   const caller = "src/a/main.ts";
   const relay = "shared/index.ts";
@@ -881,7 +927,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
 registerWarningTests({ fixture, cli, command, installed, oxlint, runLint });
-registerActivationTests({ fixture, cli });
+registerActivationTests({ fixture, cli, command });
 registerStrictTests({ fixture, cli });
 
 test("the installed adapter contract narrows every preparation mode and keeps inspection in the trusted checkout", () => {

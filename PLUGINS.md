@@ -58,6 +58,14 @@ still load the module for side effects, so its phase is `"runtime"`. If a mixed 
 resolves types and values to different files, the type target gets a separate visit.
 Use [a member check](#check-type-imports) for individual bindings.
 
+Two type imports from the same package can select different exports with
+`with { "resolution-mode": "require" }` and `with { "resolution-mode": "import" }`.
+`onImport` and a custom resolver receive the explicit `resolutionMode` when present.
+`specifierAt` points to the opening quote when the parser supplies a location.
+Lines and UTF-16 columns start at one. With an index, `onImport` matches that occurrence.
+If you call `resolveImport(project, request)` yourself, pass `kind`, `phase` and
+`specifierAt` when needed. Ambiguous queries throw. Use `getImports` for all matches.
+
 ## Check callbacks and call order
 
 These checks use the linter's syntax tree and scope information for the current file.
@@ -479,11 +487,13 @@ export const bretelles = defineBretelles({
 });
 ```
 
-The author checks the namespace and rule keys on the preset literal with `satisfies`.
-For a preset with native option tuples, use `satisfies NonNullable<OxlintConfig["rules"]>`
-with `OxlintConfig` imported as a type from `oxlint`. This keeps the tuples mutable
-as required by Oxlint.
-The consumer checks the shared plugin's namespace at compile time and at runtime.
+The author's `satisfies` checks both the namespace and rule keys. On the consumer side,
+`configureRules` validates keys within registered namespaces. Oxlint handles other
+namespaces, so a typo in the namespace itself can reach the linter.
+
+For native option tuples, import `OxlintConfig` as a type from `oxlint`. Use
+`NonNullable<OxlintConfig["rules"]>[string]` in place of `"error" | "warn"` above
+and omit `as const` to keep tuples mutable.
 Adding a helper to `shared` keeps the preset unchanged. Version changes to
 `recommended` separately from adding rules. Teams that want every new rule enabled
 can opt into [plugin defaults](./LINTERS.md#keep-reviews-separate-from-violations).
