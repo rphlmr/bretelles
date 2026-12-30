@@ -26,6 +26,31 @@ export function registerStrictTests({ fixture, cli }) {
     return JSON.parse(result.stdout).issues.map(({ rule, at }) => [rule, at.file, at.line]);
   }
 
+  test("strict guidance follows the checked JavaScript and TypeScript files", () => {
+    const file = "src/view.vue";
+    using app = fixture({
+      "bretelles.config.ts":
+        'import {eslint} from "bretelles/eslint"; export default {linters:[eslint()]};',
+      "eslint.config.mjs":
+        'export default [{files:["**/*.vue","**/*.js"],rules:{"no-debugger":"error"}}];',
+      [file]: "/* eslint-disable no-debugger */ debugger;",
+      "src/app.js": "export {};",
+    });
+
+    for (const [command, expected] of [
+      [["rules", "--file", file], "disabled"],
+      [["discover", file], "disabled"],
+      [["discover", "src"], "enabled"],
+    ]) {
+      const { rules } = JSON.parse(success(cli(app.root, command)));
+      const strict = rules.find(({ name }) => name === "bretelles/no-lint-disable");
+      assert.equal(strict.status, expected);
+      assert.equal(strict.severity, expected === "enabled" ? "error" : undefined);
+    }
+
+    success(cli(app.root, ["check", file]));
+  });
+
   test("strict detects multiline ESLint settings with and without a comma", () => {
     const file = "src/app.js";
     const code = "debugger; console.log(0);";
@@ -56,6 +81,28 @@ export function registerStrictTests({ fixture, cli }) {
   });
 
   for (const host of ["eslint", "oxlint"]) {
+    test(`${host} detects adjacent block and line directives with and without a shared index`, () => {
+      const target = "src/server/db.js";
+      const caller = "src/views/cart.js";
+      const code = 'import "../server/db.js";';
+      const config = `import {${host}} from "bretelles/${host}"; export default {linters:[${host}()]};`;
+      using indexed = fixture({
+        ...configs[host],
+        "bretelles.config.ts": config,
+        [target]: "export const db = {};",
+        [caller]: `/* generated */// eslint-disable-next-line p/no-raw-db\n${code}`,
+      });
+      assert.deepEqual(issues(indexed.root, [target]), [["bretelles/no-lint-disable", caller, 1]]);
+      using plain = fixture({
+        "bretelles.config.ts": config,
+        ...(host === "eslint"
+          ? { "eslint.config.mjs": 'export default [{rules:{"no-debugger":"error"}}];' }
+          : { ".oxlintrc.json": JSON.stringify({ rules: { "no-debugger": "error" } }) }),
+        [caller]: "/* generated *//* eslint-disable no-debugger */\ndebugger;",
+      });
+      assert.deepEqual(issues(plain.root, [caller]), [["bretelles/no-lint-disable", caller, 1]]);
+    });
+
     test(`strict detects an incoming suppression when checking the imported file with ${host}`, () => {
       const target = "src/server/db.js";
       const caller = "src/views/cart.js";

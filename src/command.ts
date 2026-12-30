@@ -2,10 +2,12 @@ import { realpathSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import {
+  checksDirectives,
   noLintDisable,
   sharedSources,
   type Linter,
   type LinterFinding,
+  type LinterReport,
   type PrepareInput,
   type Guidance,
 } from "./linters.ts";
@@ -19,6 +21,7 @@ const usage = `Usage: bretelles [check|discover|explain] [options] [path ...]
        bretelles rules [name] [--file path] [--json]
 
 Use rules to read project conventions before editing. It loads the config without scanning or linting.
+Use rules --file to see the native config and severity. Explicit guidance from the calling directory takes precedence.
 Use check to verify changes. Use discover for a non-blocking assessment.
 
 Load bretelles.config.ts or the named "bretelles" export from oxlint.config.ts or oxlint.config.mts in the calling directory.
@@ -113,26 +116,45 @@ function prepareLinters(config: ConfigInput, request: PrepareInput) {
   return prepared;
 }
 
-function guidedNames(
-  linters: readonly Linter[],
-  options: { strict: boolean; effective: boolean },
-): Convention[] {
+interface GuidanceScope {
+  strict: boolean;
+  file?: string | undefined;
+  reports?: readonly LinterReport[];
+}
+
+function strictRule(linters: readonly Linter[], { file, reports }: GuidanceScope): Guidance {
+  if (!file && !reports) return noLintDisable;
+
+  const active = file
+    ? checksDirectives(file)
+    : reports?.some(
+        (report, index) =>
+          linters[index]?.supportsStrict &&
+          (report.suppressions?.length || report.checkedFiles?.some(checksDirectives)),
+      );
+
+  if (active) return { ...noLintDisable, status: "enabled", severity: "error" };
+
+  const unknown = reports?.some(
+    (report, index) => linters[index]?.supportsStrict && report.checked && !report.checkedFiles,
+  );
+
+  return { ...noLintDisable, status: unknown ? "unknown" : "disabled" };
+}
+
+function guidedNames(linters: readonly Linter[], options: GuidanceScope): Convention[] {
+  const effective = options.file || options.reports;
   const names: Convention[] = linters.flatMap((linter) =>
     (linter.guidance ?? []).map((entry) => ({
       ...entry,
-      ...(options.effective && !entry.status && { status: "unknown" as const }),
+      ...(effective && !entry.status && { status: "unknown" as const }),
       name: `${linter.name}/${entry.name}`,
       linter: linter.name,
     })),
   );
 
-  if (options.strict && linters.some((linter) => linter.supportsStrict)) {
-    names.push(
-      options.effective
-        ? { ...noLintDisable, status: "enabled", severity: "error" }
-        : noLintDisable,
-    );
-  }
+  if (options.strict && linters.some((linter) => linter.supportsStrict))
+    names.push(strictRule(linters, options));
 
   return names;
 }
@@ -178,7 +200,7 @@ async function listRules({ args, load }: CheckerOptions) {
   const config = defineBretelles(await load());
   const conventions = guidedNames(
     prepareLinters(config, { root: realpathSync("."), mode: "rules", ...(file && { file }) }),
-    { strict: config.strict, effective: !!file },
+    { strict: config.strict, file },
   );
 
   const rules =
@@ -319,7 +341,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
             ...linter,
             guidance: reports[i]?.guidance ?? linter.guidance ?? [],
           })),
-          { strict: config.strict, effective: true },
+          { strict: config.strict, reports },
         )
       : [];
 

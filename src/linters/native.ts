@@ -26,6 +26,7 @@ export interface Runner {
   listFiles?: (context: Context) => Command;
   /** A host that lists checked files in its report can skip ignored candidates itself. */
   skipIgnoredArgs?: readonly string[];
+  warningFromStderr?: (stderr: string) => string | undefined;
   decode: (input: unknown, root: string) => NativeReport;
 }
 
@@ -233,6 +234,10 @@ export function runNative(
   }
 
   const report = adapter.decode(JSON.parse(result.stdout), root);
+  const warning = adapter.warningFromStderr?.(result.stderr);
+
+  if (warning) report.warning = warning;
+
   const { checked, findings } = report;
 
   if (!checked) {
@@ -271,7 +276,7 @@ export function runNative(
       failed: result.status === 1,
       files: strict ? (inspected ?? []) : [],
       hidden: [],
-      checkedFiles: direct,
+      checkedFiles: direct ?? (discover ? inspected : undefined),
       inspected,
     };
   }

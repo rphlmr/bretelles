@@ -116,7 +116,8 @@ when the same method name has other meanings.
   dynamically assembled arrays are opaque.
 
 Use the module specifier and original export name for imports. Local aliases and namespace
-members work. You can [share these checks as a preset](#share-an-architecture-preset).
+members work. Property names can use dots, string literals or template literals
+without substitutions. You can [share these checks as a preset](#share-an-architecture-preset).
 
 ## Check parameter limits
 
@@ -188,6 +189,22 @@ export default definePlugin({
     handler: { guideline: "Check the route contract before regrouping parameters.", rule: handler },
   }),
 });
+```
+
+If controllers follow a separate signature policy, use a native override to avoid
+reporting a method twice. This example replaces both generic checks on controller
+files and reviews only direct `@Get()` handlers there.
+
+```ts
+// Inside the Oxlint config with both plugins registered
+overrides: [{
+  files: ["**/*.controller.ts"],
+  rules: {
+    "app/named-parameters": "off",
+    "app/external-signature": "off",
+    "routes/handler": "warn",
+  },
+}],
 ```
 
 ## Use a native rule

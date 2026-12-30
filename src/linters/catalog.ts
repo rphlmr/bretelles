@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readSnapshot } from "../plugin/snapshot.public.ts";
 import { collectPlugins, describePlugins } from "./plugins.ts";
 import { configFiles, type ConfigFile, type Host } from "./config-files.ts";
+import type { Format } from "./config-root.ts";
 import type { Context } from "./native.ts";
 import type { PrepareInput } from "../linters.ts";
 
@@ -13,12 +14,14 @@ async function inspect({
   configs,
   plan,
   explicit,
+  format,
 }: {
   configs: ConfigFile[];
   plan: boolean;
   explicit?: string[];
+  format?: Format;
 }) {
-  const entries = await collectPlugins(configs, explicit);
+  const entries = await collectPlugins({ configs, explicit, format });
   const { plans, ...catalog } = describePlugins(entries);
 
   if (!plan) return catalog;
@@ -52,7 +55,14 @@ if (import.meta.main) {
 type Description = Omit<ReturnType<typeof describePlugins>, "plans"> & { files?: string[] };
 
 export function discover(context: Context & PrepareInput, host: Host) {
-  const { configs, inventory, explicit, roots = [], checkPaths } = configFiles(context, host);
+  const {
+    configs,
+    format,
+    inventory,
+    explicit,
+    roots = [],
+    checkPaths,
+  } = configFiles(context, host);
   const bun = host.engine === "bun";
 
   function read(env: Context["env"], plan: boolean): Description {
@@ -74,7 +84,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
         env,
         encoding: "utf8",
         stdio: ["pipe", "ignore", "pipe", "pipe"],
-        input: JSON.stringify({ configs, plan, explicit }),
+        input: JSON.stringify({ configs, plan, explicit, format }),
         maxBuffer: 64 * 1024 * 1024,
       },
     );
@@ -94,7 +104,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
   return {
     ...metadata,
     checkPaths,
-    format: configs.find(({ kind }) => kind !== "bun")?.kind,
+    format,
     traversal: [
       ...metadata.traversal,
       ...roots.map((directory) => ({ directory, reopened: true })),

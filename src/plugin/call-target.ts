@@ -51,12 +51,19 @@ export function outerExpression(input: SyntaxNode) {
   return node;
 }
 
+export function stringLiteral(node: SyntaxNode | undefined) {
+  if (node?.type === "Literal" && typeof node.value === "string") return node.value;
+
+  if (node?.type === "TemplateLiteral" && node.expressions?.length === 0)
+    return node.quasis?.[0]?.value.cooked ?? undefined;
+
+  return undefined;
+}
+
 export function staticName(key: SyntaxNode | undefined, computed = false) {
   if (!computed && key?.type === "Identifier" && typeof key.name === "string") return key.name;
 
-  if (key?.type === "Literal" && typeof key.value === "string") return key.value;
-
-  return undefined;
+  return stringLiteral(key);
 }
 
 export function isFunction(node: SyntaxNode) {

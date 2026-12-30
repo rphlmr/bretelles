@@ -3,7 +3,7 @@ import type { PluginProject } from "../plugin/modules.public.ts";
 import { getImports, matchesImport, perProject, type ImportQuery } from "../project.ts";
 
 /** All resolved consumers, including importsOnly callers. One reverse index per immutable snapshot. */
-export const incoming = perProject((project: PluginProject) => {
+export const incoming = perProject((project) => {
   const edges = new Map<string, Dependency[]>();
   function add(edge: Dependency) {
     const target = localTarget(project, edge);

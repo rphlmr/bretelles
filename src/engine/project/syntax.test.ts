@@ -93,7 +93,7 @@ await test("comments, object keys and global accesses retain source locations wi
   using fixture = makeProject({
     "component.tsx": [
       'const text = "// in a string"; // trailing',
-      "/* block */ const view = <pre>// not a comment</pre>;",
+      "/* block *//* next */ const view = <pre>// not a comment</pre>; /* after */// last",
       "const host = globalThis;",
       "const { api: service } = host;",
       'service["read"]();',
@@ -102,6 +102,7 @@ await test("comments, object keys and global accesses retain source locations wi
       "const options = { text, ['view']: view, [key]: 1, method(){}, ...extra };",
       "type API = typeof globalThis.api;",
       "declare const injected: Service;",
+      "const pattern = /foo/// after regex",
     ].join("\n"),
   });
   const facts = fixture.scan().modules.get("component.tsx");
@@ -111,6 +112,10 @@ await test("comments, object keys and global accesses retain source locations wi
     [
       [1, "line", "trailing"],
       [2, "block", "block"],
+      [2, "block", "next"],
+      [2, "block", "after"],
+      [2, "line", "last"],
+      [11, "line", "after regex"],
     ],
   );
   assert.deepEqual(

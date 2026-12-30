@@ -110,6 +110,11 @@ export function sharedSources(
   return requested ? first?.sources : undefined;
 }
 
+/** Only JavaScript and TypeScript files have trustworthy suppression locations. */
+export function checksDirectives(file: string) {
+  return /\.[cm]?[jt]sx?$/i.test(file);
+}
+
 export const noLintDisable = {
   name: "bretelles/no-lint-disable",
   guideline: "Fix the cause of the lint finding. Remove the suppression directive.",

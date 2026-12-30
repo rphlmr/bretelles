@@ -8,6 +8,8 @@ import { configFor, eslintIgnores, type ConfigFile } from "./config-files.ts";
 import { nativeName } from "./plugin-name.public.ts";
 import { pathIn } from "../definitions/selection.public.ts";
 import { level, type Level } from "./levels.ts";
+import { bundledPlugin } from "./bun-plugins.ts";
+import type { Format } from "./config-root.ts";
 
 interface Registration extends ScopedPlugin {
   meta: { name: string };
@@ -49,6 +51,7 @@ type Section = {
 export interface Declaration {
   configFile: string;
   files?: string[] | null;
+  plugins?: string[];
   rules: Record<string, Level>;
 }
 
@@ -94,7 +97,15 @@ function otherPlugin(value: unknown, site: { owner: string; alias?: string | und
 
 // Importing a helper in a config is not registration. Keep the consumer of
 // each extended config, since multiple packages can extend the same base.
-export async function collectPlugins(configs: ConfigFile[], explicit: readonly string[] = []) {
+export async function collectPlugins({
+  configs,
+  explicit = [],
+  format,
+}: {
+  configs: ConfigFile[];
+  explicit: readonly string[] | undefined;
+  format: Format | undefined;
+}) {
   const entries: RegistrationSite[] = [];
   const other: OtherRegistration[] = [];
   const declarations: Declaration[] = [];
@@ -149,6 +160,10 @@ export async function collectPlugins(configs: ConfigFile[], explicit: readonly s
       const files = settings.files;
       declarations.push({
         configFile: owner,
+        ...(kind === "oxlint" &&
+          Array.isArray(settings.plugins) && {
+            plugins: settings.plugins.filter((name) => typeof name === "string"),
+          }),
         ...(files !== undefined && {
           files:
             Array.isArray(files) && files.every((item) => typeof item === "string") ? files : null,
@@ -162,7 +177,12 @@ export async function collectPlugins(configs: ConfigFile[], explicit: readonly s
     if (kind === "bun") {
       const list = settings?.plugins;
 
-      if (Array.isArray(list)) for (const item of list) await load(item, file);
+      if (Array.isArray(list))
+        for (const item of list) {
+          if (typeof item === "string" && bundledPlugin(item, format)) continue;
+
+          await load(item, file);
+        }
 
       return;
     }

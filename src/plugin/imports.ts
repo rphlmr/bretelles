@@ -4,18 +4,10 @@ import type { Dependency } from "../engine/model/contract.public.ts";
 import type { NativeContext, RuleFactory, SyntaxNode } from "./contract.ts";
 import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
+import { stringLiteral } from "./call-target.ts";
 
 /** One resolved import, including type imports and re-exports. */
 export type ImportSite = ImportPaths & Required<ImportRequest>;
-
-function literal(node: SyntaxNode) {
-  if (typeof node.value === "string") return node.value;
-
-  if (node.type === "TemplateLiteral" && node.expressions?.length === 0)
-    return node.quasis?.[0]?.value.cooked;
-
-  return;
-}
 
 function shadowed(context: NativeContext, node: SyntaxNode) {
   if (!context.sourceCode.getScope)
@@ -64,7 +56,7 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
       if (!source) return;
 
       const targetNode = source;
-      const specifier = literal(source);
+      const specifier = stringLiteral(source);
 
       if (!specifier) return;
 

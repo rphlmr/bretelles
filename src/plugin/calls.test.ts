@@ -162,6 +162,30 @@ React[hook](() => op.retry());`);
   );
 });
 
+await test("call helpers match static template keys and leave interpolations unresolved", () => {
+  const findings = lint(
+    [
+      'import * as React from "react";',
+      'import * as cf from "@cloudflare/vite-plugin";',
+      "function serveEmbedBuild() {} const ctx = makeContext();",
+      "React[`useEffect`](() => op[`retry`]());",
+      "React.useEffect(() => op[`re${'try'}`]());",
+      "ctx[`db`][`transaction`](tx => ctx[`db`].insert());",
+      "ctx.db.transaction(tx => ctx[`d${'b'}`].insert());",
+      "const bad = { [`plugins`]: [cf[`cloudflare`](), serveEmbedBuild()] };",
+      "const dynamic = { [`plugins${suffix}`]: [cf.cloudflare(), serveEmbedBuild()] };",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    findings.map(({ rule, at }) => [rule, at.line]),
+    [
+      ["app/retry", 4],
+      ["app/transaction", 6],
+      ["app/plugins", 8],
+    ],
+  );
+});
+
 await test("plugin order is local to one literal array and tolerates optional plugins", () => {
   const findings = lint(`import { cloudflare as worker } from "@cloudflare/vite-plugin";
 function serveEmbedBuild() {}

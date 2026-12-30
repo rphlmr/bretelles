@@ -222,6 +222,8 @@ export function createLinter(adapter: Adapter): Linter {
         `Could not confirm that "${key}" is enabled. Check its name and native configuration.`,
     );
 
+    if (report.warning) configWarnings.push(report.warning);
+
     const mapped = findings.map(({ rule, at, severity, original }): LinterFinding => {
       const extra = rule === null ? undefined : (resolved ?? rules).at(rule, at.file);
       return {

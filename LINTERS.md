@@ -56,11 +56,11 @@ config for an explicit file in a directory that `eslint .` skips. Bretelles keep
 directory out of automatic searches for callers. For a targeted `discover`, the status
 covers the requested files and any callers that actually report a related violation.
 
-Run Bretelles from the workspace root when ESLint inherits its flat config from there.
-To run it from a package instead, re-export the shared config in that package.
-Bretelles stops before the host loads an undiscovered ESLint config above the checkout.
-ESLint can resolve a closer config inside the checkout for a targeted path. Bun may
-load the parent even while listing a nested file, so it needs a config at the root.
+Run Bretelles from the workspace root if a package inherits lint settings from there.
+To run it from the package, add a local config that imports the shared one. Bretelles
+stops before the linter implicitly loads a config above the checkout. ESLint can use
+a closer flat config when every targeted path is covered. Oxlint and Bun can load an
+ancestor while listing files, even for a path with a nested config.
 
 In JSON, `rules` contains the ID in `name`, the `guideline` and, for a targeted lookup or
 `discover`, a `status`.
@@ -72,8 +72,9 @@ In JSON, `rules` contains the ID in `name`, the `guideline` and, for a targeted 
 | `unknown` | The host's settings are inconclusive. Run `check` to see actual findings. |
 
 `configFile` identifies the selected native config when unique. A preset or a base config
-may supply the actual setting. Different packages may use different guidelines for the
-same ID. The reporting file chooses the instruction, including for an incoming import.
+may supply the actual setting. The reporting file selects its plugin's guideline,
+including for an incoming import. Explicit adapter guidelines in the calling directory
+take precedence across the checkout, even when a nested config changes the severity.
 ESLint also resolves aliases in separate file groups of a single flat config. Bun
 cannot always identify the plugin behind a reused alias. When the guidelines conflict,
 use distinct aliases or set an explicit guideline for the shared ID.
@@ -84,6 +85,15 @@ and leaves ambiguous extended glob syntax unresolved. Bun can omit JS plugin set
 from its printed config, so Bretelles also reads registered settings. For a multi-file
 Bun run, `discover` avoids a separate process for each file. A native finding always
 confirms activation. The root catalog makes no claim about activation.
+
+Run `bretelles discover` when setting up CI. A rule such as
+`typescript/no-floating-promises` needs type information. With Oxlint, enable
+`options.typeAware: true` in the root config and install the backend required by
+your Oxlint version. A separate `oxlint --type-aware` invocation only affects that run.
+For TypeScript guidelines, Bretelles consults the installed Oxlint rule metadata or
+Bun's `--doctor` output once per inspection. If the host confirms that type information
+is missing, `rules --file` and `discover` mark the rule as disabled. If a scope contains
+both active and skipped files, check each file before assuming a common severity.
 
 ## Oxlint
 
@@ -120,8 +130,9 @@ calling directory.
 
 Oxlint reads the default export directly, including `extends`, `jsPlugins` and `overrides`.
 Keep relative plugin paths in the root config. You can spread `configured.rules` into an override.
-Within one native config, give an ID one guideline. Separate nested configs can
-provide different instructions.
+For different instructions under the same ID, register plugins with their own
+guidelines in each package and omit that ID from the root adapter's guidance.
+Nested `bretelles` exports apply when running from those packages.
 
 ### Package names and aliases
 
@@ -218,8 +229,13 @@ const runtime = bun({ "no-console": { guideline: "Use the request logger." } });
 
 - ESLint reads its flat config. On ESLint 10.17, `{ nativeTypeScript: true }` passes
   `--flag unstable_native_nodejs_ts_config` to use Node's native TypeScript loader.
-- Bun 1.5+ selects the native config, including `bunfig.toml`. If a project has two configs,
-  use `{ flavor: "eslint" }` or `{ flavor: "oxlint" }`. Bretelles passes `--no-script` to avoid
+- Bun 1.5+ honors `{ flavor: "eslint" }` or `{ flavor: "oxlint" }` first, then
+  `[lint].flavor` in `bunfig.toml`. Auto mode prefers Oxlint, including a parent
+  config ahead of a local ESLint config. Select ESLint explicitly in that case.
+  Use ESLint flat config with Bun. Legacy `.eslintrc` and `package.json#eslintConfig`
+  can inherit executable settings outside the checkout. A local `bunfig.toml` bounds
+  inherited Bun lint settings. In Oxlint mode `[lint.rules]` applies after native
+  overrides. Bretelles passes `--no-script` to avoid
   running a package script named `lint`. The Bretelles CLI still requires Node.js 24.24+ on `PATH`
   when launched by `bun run`.
 

@@ -15,6 +15,7 @@ export interface NativeReport {
   /** Only some native reports include a complete list of checked paths. */
   files?: string[];
   findings: NativeFinding[];
+  warning?: string;
   /** ESLint identifies suppressions caused by directives separately from its baseline file. */
   suppressed?: (HiddenReport & { message: string })[];
 }

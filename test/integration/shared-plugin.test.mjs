@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installSharedPlugin } from "../helpers/shared-plugin.mjs";
+import { registerActivationTests } from "./config-activation.mjs";
 import { registerSelectionTests } from "./native-selection.mjs";
 import { registerStrictTests } from "./strict-mode.mjs";
 import { success } from "../helpers/consumer.mjs";
@@ -551,7 +552,17 @@ test("all SDK entries typecheck in an ES2022 app with no ambient Node types", ()
   const entrypoints = Object.keys(consumer.pkg.exports).map((key) => `bretelles${key.slice(1)}`);
   consumer.write(
     "portable.ts",
-    entrypoints.map((name, i) => `export type Entry${i} = typeof import("${name}");`).join("\n"),
+    `${entrypoints.map((name, i) => `export type Entry${i} = typeof import("${name}");`).join("\n")}
+    import { getImports, onProject, perProject } from "bretelles/plugin";
+    import type { Project } from "bretelles";
+    const all = perProject(project => getImports(project, { specifier: "react" }));
+    onProject(({ project }) => all(project).map(at => ({ at, message: "React import." })));
+    const full = perProject((project: Project) => project.imports());
+    onProject(({ project }) => {
+      // @ts-expect-error A plugin snapshot cannot provide the full project API.
+      full(project);
+      return [];
+    });`,
   );
   consumer.write(
     "portable.json",
@@ -688,6 +699,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 });
 
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
+registerActivationTests({ fixture, cli });
 registerStrictTests({ fixture, cli });
 
 test("the installed adapter contract narrows every preparation mode and keeps inspection in the trusted checkout", () => {

@@ -3,74 +3,38 @@ import { createRequire } from "node:module";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import type { PrepareInput } from "../linters.ts";
 import { pathIn } from "../definitions/selection.public.ts";
-import { contains } from "../engine/ownership/contract.public.ts";
+import {
+  configRoot,
+  eslintBoundary,
+  filenames,
+  find,
+  type ConfigFile,
+  type Engine,
+  type Format,
+} from "./config-root.ts";
 import { listNativeFiles, type Context, type Runner } from "./native.ts";
 import { execFileSync } from "node:child_process";
-import { oxlintConfig, oxlintConfigs } from "../definitions/oxlint-config.public.ts";
 
-type Engine = "oxlint" | "eslint" | "bun";
+export type { ConfigFile } from "./config-root.ts";
 export interface Host extends Runner {
   engine: Engine;
   flavor?: Exclude<Engine, "bun"> | undefined;
   disableNestedConfig?: boolean | undefined;
   checkRuntime?: (context: Context) => void;
+  inspectTypes?: (context: Context & { files: readonly string[] }) => ReturnType<Runner["command"]>;
   printConfig?: (
     context: Context & { file: string; config: string },
   ) => ReturnType<Runner["command"]>;
   eslintFlags?: string[];
 }
 
-export interface ConfigFile {
-  kind: Engine;
-  path: string;
-}
-
-const extensions = ["js", "mjs", "cjs", "ts", "mts", "cts"];
-const filenames = {
-  oxlint: oxlintConfigs,
-  eslint: extensions.map((ext) => `eslint.config.${ext}`),
-  bun: ["bunfig.toml"],
-};
-
-function find(root: string, kind: Engine) {
-  const name =
-    kind === "oxlint"
-      ? oxlintConfig(root)
-      : filenames[kind].find((file) => existsSync(join(root, file)));
-  return name ? { kind, path: join(root, name) } : undefined;
-}
-
 interface Selection {
   configs: ConfigFile[];
+  format: Format | undefined;
   inventory?: string[];
   explicit?: string[];
   roots?: string[];
   checkPaths?: ((paths: readonly string[]) => void) | undefined;
-}
-
-// ESLint can load config above cwd. The plugin catalog and its shared index
-// are scoped to this checkout, so stop before an undiscovered config executes.
-function externalESLint(root: string, local: readonly string[]) {
-  for (let dir = dirname(root); dir !== root; dir = dirname(dir)) {
-    const config = find(dir, "eslint");
-
-    if (config)
-      return (paths: readonly string[]) => {
-        if (
-          paths.length &&
-          paths.every((path) => local.some((folder) => contains(folder, pathIn(root, path))))
-        )
-          return;
-
-        throw new Error(
-          `ESLint config ${config.path} is outside this checkout. Run Bretelles from ${dirname(config.path)} or re-export the config in ${root}.`,
-        );
-      };
-
-    if (dirname(dir) === dir) break;
-  }
-
-  return;
 }
 
 function bunFlavor(context: Context) {
@@ -158,32 +122,28 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
   const { root, mode } = context;
   const file = mode === "rules" && context.file ? pathIn(root, context.file) : undefined;
   const { engine, flavor } = host;
-  const base =
-    engine !== "bun"
-      ? find(root, engine)
-      : flavor
-        ? find(root, flavor)
-        : (find(root, "oxlint") ?? find(root, "eslint"));
-  const toml = engine === "bun" ? find(root, "bun") : undefined;
+  const native = mode !== "inspect" && (mode !== "rules" || !!file);
+
+  if (native) host.checkRuntime?.(context);
+
+  const { base, toml, format } = configRoot({ context, engine, flavor, native });
   const configs = [base, toml].filter((entry) => entry !== undefined);
 
-  if (mode === "inspect" || (mode === "rules" && !file)) return { configs };
+  if (!native) return { configs, format };
 
-  host.checkRuntime?.(context);
   const scope =
     mode === "check" || mode === "discover" ? context.scope.map((path) => pathIn(root, path)) : [];
-  const format = base?.kind ?? flavor ?? (engine === "bun" ? undefined : engine);
   const names = format ? filenames[format] : [...filenames.oxlint, ...filenames.eslint];
   const matches = host.disableNestedConfig ? [] : directories({ root, names, file });
-  const checkPaths = !base && format !== "oxlint" ? externalESLint(root, matches) : undefined;
+  const checkPaths = !base && engine === "eslint" ? eslintBoundary(root, matches) : undefined;
 
-  // Bun can consult a parent even when listing a file under a local config.
-  if (engine === "bun") checkPaths?.([]);
-  else if (file) checkPaths?.([file]);
+  if (file) checkPaths?.([file]);
 
-  if (!matches.length && !file) return { configs, checkPaths };
-
+  // With only bunfig.toml or package defaults, Bun can choose either format.
   const kind = format ?? bunFlavor(context);
+
+  if (!matches.length && !file) return { configs, checkPaths, format: kind };
+
   const explicit = kind === "eslint" ? scope : [];
   // An explicit ESLint path can have its own config inside a globally ignored
   // directory. Oxlint keeps its normal inventory even for explicit paths.
@@ -207,7 +167,8 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
         : [];
   const inventory = host.listFiles ? listNativeFiles(host, { ...context, paths }) : undefined;
 
-  if (file && inventory && !inventory.includes(file)) return { configs: [], inventory };
+  if (file && inventory && !inventory.includes(file))
+    return { configs: [], inventory, format: kind };
 
   for (const dir of matches) {
     if (inventory && !inventory.some((path) => path.startsWith(`${dir}/`))) continue;
@@ -216,12 +177,24 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
 
     if (!nested) continue;
 
-    if (file) return { configs: toml ? [nested, toml] : [nested], ...(inventory && { inventory }) };
+    if (file)
+      return {
+        configs: toml ? [nested, toml] : [nested],
+        format: kind,
+        ...(inventory && { inventory }),
+      };
 
     configs.push(nested);
   }
 
-  return { configs, checkPaths, explicit, roots: [...roots], ...(inventory && { inventory }) };
+  return {
+    configs,
+    checkPaths,
+    format: kind,
+    explicit,
+    roots: [...roots],
+    ...(inventory && { inventory }),
+  };
 }
 
 interface NativeIgnores {

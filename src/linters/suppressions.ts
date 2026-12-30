@@ -6,7 +6,7 @@ import type { Finding } from "../diagnostics.ts";
 import type { Comment } from "../engine/model/contract.public.ts";
 import { readComments } from "../engine/project/comments.public.ts";
 import type { PluginProject } from "../plugin/modules.public.ts";
-import { noLintDisable, type LinterFinding } from "../linters.ts";
+import { checksDirectives, noLintDisable, type LinterFinding } from "../linters.ts";
 import { directive, incomingDirectives } from "./directives.ts";
 import { pathIn } from "./native.ts";
 import type { HiddenReport, NativeReport } from "./report.ts";
@@ -50,7 +50,7 @@ export function checkSuppressions({ root, files, hidden, project, findings, form
   const incoming = Map.groupBy(hidden, ({ file }) => file);
 
   for (const file of new Set([...files, ...incoming.keys()])) {
-    if (!/\.[cm]?[jt]sx?$/i.test(file)) continue;
+    if (!checksDirectives(file)) continue;
 
     const reports = incoming.get(file);
     const indexed = project?.modules.get(file)?.comments;

@@ -3,6 +3,7 @@ import { Minimatch } from "minimatch";
 import { isRecord } from "../engine/config/validation.public.ts";
 import type { Guidance } from "../linters.ts";
 import { configFor, type Host } from "./config-files.ts";
+import { requiredPlugin } from "./bun-plugins.ts";
 import { eslintSettings } from "./eslint-config.public.ts";
 import { printedConfig } from "./flat.public.ts";
 import type { Catalog, guidanceFor, Registration } from "./guidance.ts";
@@ -10,6 +11,7 @@ import { level, status, type Level } from "./levels.ts";
 import type { Context } from "./native.ts";
 import type { Declaration } from "./plugins.ts";
 import type { NativeFinding } from "./report.ts";
+import { checkTypeSettings } from "./type-settings.ts";
 
 type Settings = Map<string, Set<Level>>;
 interface Lookup extends Context {
@@ -61,6 +63,7 @@ function sections(config: Record<string, unknown>, canonical: Lookup["canonical"
 
       return {
         global: files === undefined,
+        plugins: Array.isArray(entry.plugins) ? entry.plugins : [],
         matches: matcher(
           files === undefined ? undefined : entry.excludedFiles || entry.ignores ? null : patterns,
         ),
@@ -86,27 +89,24 @@ function resolveSettings({
   const file = files[0];
   const result: Settings = new Map();
 
-  if (!file || !host.printConfig) return result;
+  if (!file || !host.printConfig) return { levels: result, config: undefined };
 
   // Bun's ESLint flavor requires one print per file. Never fan out a command
   // per source for discover. Actual diagnostics still establish activation.
-  const print = !bun || lookup.files.length === 1;
+  const eslint = bun && plugins.format === "eslint";
+  const print = !eslint || lookup.files.length === 1;
   const config = print
     ? printedConfig({ root, env, ...host.printConfig({ root, env, file, config: owner }) })
     : {};
   const native = sections(config, canonical);
-  const eslint =
-    bun &&
-    (host.flavor === "eslint" ||
-      owner.startsWith("eslint.config.") ||
-      owner.includes("/eslint.config.") ||
-      "linterOptions" in config);
   const local =
     bun && !eslint
       ? plugins.declarations
           .filter((s) => s.configFile === owner || s.configFile === "bunfig.toml")
           .map((s) => ({
+            toml: s.configFile === "bunfig.toml",
             global: s.files === undefined,
+            plugins: s.plugins ?? [],
             matches: matcher(
               s.files?.map((pattern) =>
                 pattern.includes("/") ? pattern.replace(/^\.\//, "") : `**/${pattern}`,
@@ -125,11 +125,23 @@ function resolveSettings({
     result.set(id, levels);
     // Bun may omit JS plugin settings and inherited overrides in its Oxlint
     // printout. Recover those explicit settings from the declaring sections.
-    const declared = local.filter((s) => Object.hasOwn(s.rules, id));
+    const declared = local.filter((s) => !s.toml && Object.hasOwn(s.rules, id));
+    const toml = local.filter((s) => s.toml && Object.hasOwn(s.rules, id));
     const printed = native.filter((s) => Object.hasOwn(s.rules, id));
     const globals = printed.some((s) => s.global) ? printed : declared;
     const overrides = declared.some((s) => !s.global) ? declared : printed;
-    const ordered = [...globals.filter((s) => s.global), ...overrides.filter((s) => !s.global)];
+    // Bun applies [lint.rules] last, even after inherited overrides.
+    const required = bun && !eslint && requiredPlugin(id);
+    const ordered = [
+      ...globals.filter((s) => s.global),
+      ...overrides.filter((s) => !s.global),
+      ...toml,
+    ].filter(
+      (section) =>
+        !required ||
+        native[0]?.plugins.includes(required) ||
+        section.plugins.some((name) => canonical(`${name}/`) === `${required}/`),
+    );
 
     if (!ordered.length) {
       levels.add(
@@ -155,7 +167,7 @@ function resolveSettings({
     }
   }
 
-  return result;
+  return { levels: result, config };
 }
 
 interface Scope extends Registration {
@@ -176,12 +188,19 @@ function read(lookup: Lookup, reporters: string[]): Scope[] {
     });
 
   const scopes: Scope[] = [];
+  let rootConfig: Record<string, unknown> | undefined;
 
   for (const [owner, group] of Map.groupBy(
     files,
     (file) => configFor(file, plugins.configFiles) ?? "",
-  ))
-    scopes.push({ owner, levels: resolveSettings({ lookup, owner, files: group }) });
+  )) {
+    const { levels, config } = resolveSettings({ lookup, owner, files: group });
+    scopes.push({ owner, levels });
+
+    if (!owner.includes("/")) rootConfig = config;
+  }
+
+  checkTypeSettings({ ...lookup, format: plugins.format, scopes, rootConfig });
 
   return scopes;
 }

@@ -8,7 +8,9 @@ export function readComments(source: ts.SourceFile, file: string) {
   let end = 0;
 
   // Ask the parser about each possible start. Strings, JSX text and template literals are not trivia.
-  for (const match of text.matchAll(/\/[/*]/g)) {
+  // Match just the first slash so that the end of one block cannot consume
+  // the start of an adjacent block or line comment.
+  for (const match of text.matchAll(/\/(?=[/*])/g)) {
     if (match.index < end) continue;
 
     const token = ts.getTokenAtPosition(source, match.index);

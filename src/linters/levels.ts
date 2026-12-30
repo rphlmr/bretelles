@@ -1,6 +1,6 @@
 import type { Guidance } from "../linters.ts";
 
-export type Level = "error" | "warning" | "disabled" | "unknown";
+export type Level = "error" | "warning" | "enabled" | "disabled" | "unknown";
 
 export function level(setting: unknown): Level {
   const value: unknown = Array.isArray(setting) ? setting[0] : setting;
@@ -16,6 +16,8 @@ export function level(setting: unknown): Level {
 
 /** Merge evidence from multiple files without claiming a uniform severity. */
 export function status(levels: ReadonlySet<Level>): Pick<Guidance, "status" | "severity"> {
+  if (levels.has("enabled")) return { status: "enabled" };
+
   const error = levels.has("error");
   const warning = levels.has("warning");
 

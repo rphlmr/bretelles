@@ -384,6 +384,7 @@ export function oxlint(
     files: parsed.files,
     warnings,
     engine: "oxlint",
+    inspectTypes: localCommand({ ...binary, args: ["--rules", "--format", "json"] }),
     disableNestedConfig,
     printConfig(context) {
       const command = print(context);

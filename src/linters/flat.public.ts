@@ -23,7 +23,7 @@ export type FlatNames<C> = C extends readonly (infer S)[]
   ? Keys<S>
   : Keys<C> | (C extends { readonly overrides: readonly (infer O)[] } ? Keys<O> : never);
 
-export function printedConfig({
+export function nativeJson({
   program,
   args,
   root,
@@ -36,7 +36,11 @@ export function printedConfig({
     stdio: "pipe",
     maxBuffer: 64 * 1024 * 1024,
   });
-  const config: unknown = JSON.parse(output);
+  return JSON.parse(output) as unknown;
+}
+
+export function printedConfig(input: Parameters<typeof nativeJson>[0]) {
+  const config = nativeJson(input);
 
   if (!isRecord(config)) throw new Error("Expected a resolved lint configuration.");
 

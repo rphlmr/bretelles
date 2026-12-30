@@ -108,6 +108,12 @@ export function registerSelectionTests({ fixture, cli, files, installed, oxlint,
           ["no-debugger"],
         );
       }
+
+      writeFileSync(join(app.root, "bunfig.toml"), '[lint.rules]\n"no-debugger"="off"\n');
+      const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", "src/app.js"])));
+      assert.equal(lookup.rules.find(({ name }) => name === "bun/no-debugger")?.status, "disabled");
+      const result = JSON.parse(success(cli(app.root, ["check", "src/app.js"])));
+      assert.deepEqual([...result.issues, ...result.warnings], []);
     },
   );
 

@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { bunTests, success } from "../helpers/consumer.mjs";
+
+export function registerActivationTests({ fixture, cli }) {
+  test("Bun auto resolves native review IDs without a separate linter config", bunTests(), () => {
+    const file = "src/adapter.js";
+    const id = "eslint/no-debugger";
+    using app = fixture({
+      "package.json": '{"type":"module","private":true,"devDependencies":{"oxlint":"1.98.0"}}',
+      "bretelles.config.ts": `import {bun} from "bretelles/bun";
+        export default {linters:[bun({"${id}":{guideline:"Remove breakpoints."},"react-hooks/rules-of-hooks":{guideline:"Check hook usage."}},{denyWarnings:true,reviewWarnings:["${id}"]})]};`,
+      [file]: "debugger;",
+    });
+
+    for (const toml of [false, true]) {
+      if (toml)
+        writeFileSync(
+          join(app.root, "bunfig.toml"),
+          '[lint.rules]\n"eslint/no-debugger"="warn"\n"react-hooks/rules-of-hooks"="warn"\n',
+        );
+
+      const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+      const entry = lookup.rules.find(({ name }) => name === `bun/${id}`);
+      assert.deepEqual([entry.status, entry.severity], ["enabled", "warning"]);
+      assert.equal(
+        lookup.rules.find(({ name }) => name === "bun/react-hooks/rules-of-hooks").status,
+        "disabled",
+      );
+      const result = JSON.parse(success(cli(app.root, ["check", file])));
+      assert.deepEqual(
+        result.reviews.map(({ rule }) => rule),
+        [id],
+      );
+      assert.deepEqual(result.warnings, []);
+      assert.ok(!result.configWarnings?.some(({ message }) => message.includes(id)));
+    }
+  });
+
+  for (const host of ["oxlint", "bun"]) {
+    test(
+      `${host} blocks an implicit Oxlint parent before native discovery`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const file = "src/app.js";
+        using app = fixture({
+          "oxlint.config.ts":
+            'import {writeFileSync} from "node:fs"; writeFileSync(new URL("./outside",import.meta.url),"loaded"); export default {};',
+          "work/bretelles.config.ts": `import {${host}} from "bretelles/${host}"; export default {linters:[${host}()]};`,
+          "work/eslint.config.mjs": 'export default [{rules:{"no-debugger":"error"}}];',
+          "work/src/.oxlintrc.json": "{}",
+          [`work/${file}`]: "debugger;",
+        });
+        const root = join(app.root, "work");
+
+        for (const args of [["rules", "--file", file], ["check", file], ["discover"]]) {
+          const result = cli(root, args);
+          assert.equal(result.status, 2, result.stderr + result.stdout);
+          assert.match(result.stderr, /oxlint\.config\.ts.*outside.*checkout/i);
+          assert.equal(existsSync(join(app.root, "outside")), false);
+        }
+
+        if (host === "bun") {
+          writeFileSync(join(root, "bunfig.toml"), '[lint]\nflavor="eslint"\n');
+          const result = cli(root, ["check", file]);
+          assert.equal(result.status, 1, result.stderr + result.stdout);
+          assert.equal(JSON.parse(result.stdout).issues[0]?.rule, "no-debugger");
+          assert.equal(existsSync(join(app.root, "outside")), false);
+        }
+      },
+    );
+  }
+
+  test(
+    "Bun refuses undiscovered parent lint settings and honors local boundaries",
+    bunTests(),
+    () => {
+      const file = "app.js";
+      using app = fixture({
+        "bunfig.toml": '[lint.rules]\n"no-debugger"="off"\n',
+        "work/bretelles.config.ts":
+          'import {bun} from "bretelles/bun"; export default {linters:[bun()]};',
+        "work/.oxlintrc.json": '{"rules":{"no-debugger":"error"}}',
+        [`work/${file}`]: "debugger;",
+      });
+      const root = join(app.root, "work");
+      const refused = cli(root, ["check", file]);
+      assert.equal(refused.status, 2, refused.stderr + refused.stdout);
+      assert.match(refused.stderr, /bunfig\.toml.*outside.*checkout/i);
+
+      for (const [name, text] of [
+        ["../bunfig.toml", "[test]"],
+        ["bunfig.toml", "[lint]"],
+        ["../bunfig.toml", '[lint.rules]\n"no-debugger"="off"\n'],
+      ]) {
+        writeFileSync(join(root, name), text);
+        const result = cli(root, ["check", file]);
+        assert.equal(result.status, 1, result.stderr + result.stdout);
+        assert.equal(JSON.parse(result.stdout).issues[0]?.rule, "no-debugger");
+      }
+    },
+  );
+
+  test(
+    "Bun recognizes legacy parent ESLint settings before loading a nested package",
+    bunTests(),
+    () => {
+      using app = fixture({
+        "package.json": '{"private":true,"eslintConfig":{"rules":{"no-debugger":"off"}}}',
+        "work/bretelles.config.ts":
+          'import {bun} from "bretelles/bun"; export default {linters:[bun()]};',
+        "work/app.js": "debugger;",
+      });
+      const root = join(app.root, "work");
+      const check = () => cli(root, ["check", "app.js"]);
+      assert.match(check().stderr, /package\.json.*outside.*checkout/i);
+      writeFileSync(join(app.root, ".eslintrc.cjs"), 'throw new Error("external config executed")');
+      assert.match(check().stderr, /\.eslintrc\.cjs.*outside.*checkout/i);
+      writeFileSync(join(root, ".eslintrc.json"), "{}");
+      assert.match(check().stderr, /flat config/i);
+      writeFileSync(
+        join(root, "eslint.config.mjs"),
+        'export default [{rules:{"no-debugger":"error"}}];',
+      );
+      assert.equal(JSON.parse(check().stdout).issues[0]?.rule, "no-debugger");
+    },
+  );
+
+  test(
+    "Bun respects native plugin activation in individual overrides and bunfig.toml",
+    bunTests(),
+    () => {
+      const file = "src/App.jsx";
+      const id = "react-hooks/rules-of-hooks";
+      using app = fixture({
+        "bretelles.config.ts": `import {bun} from "bretelles/bun"; export default {linters:[bun({"${id}":{guideline:"Check hook usage."}})]};`,
+        ".oxlintrc.json": JSON.stringify({
+          categories: { correctness: "off" },
+          plugins: [],
+          overrides: [
+            { files: ["*.jsx"], plugins: ["react"], rules: { [id]: "warn" } },
+            { files: ["*.jsx"], rules: { [id]: "error" } },
+          ],
+        }),
+        [file]:
+          'import React from "react";export function App(){ if (flag) React.useEffect(() => {}, []);return null; }',
+      });
+
+      for (const [toml, severity] of [
+        ["[lint]", "warning"],
+        [
+          '[lint]\nplugins=["react-hooks"]\n[lint.rules]\n"react-hooks/rules-of-hooks"="error"',
+          "error",
+        ],
+      ]) {
+        writeFileSync(join(app.root, "bunfig.toml"), toml);
+        const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+        assert.equal(lookup.rules.find(({ name }) => name === `bun/${id}`)?.severity, severity);
+        const result = cli(app.root, ["check", file]);
+        assert.equal(result.status, severity === "error" ? 1 : 0, result.stderr + result.stdout);
+        const { issues, warnings } = JSON.parse(result.stdout);
+        assert.deepEqual(
+          [...issues, ...warnings].map((item) => [item.rule, item.severity]),
+          [[id, severity]],
+        );
+      }
+    },
+  );
+
+  for (const host of ["oxlint", "bun"]) {
+    test(
+      `${host} distinguishes configured TypeScript rules from rules that require types`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const id = "@typescript-eslint/no-floating-promises";
+        const regular = "typescript/no-explicit-any";
+        const file = "src/page.ts";
+        const native = {
+          categories: { correctness: "off" },
+          plugins: ["typescript"],
+          rules: { [id]: "error", [regular]: "warn" },
+        };
+        using app = fixture({
+          "bretelles.config.ts": `import {${host}} from "bretelles/${host}"; export default {linters:[${host}({"${id}":{guideline:"Handle promises."},"${regular}":{guideline:"Use unknown."}})]};`,
+          ".oxlintrc.json": JSON.stringify({ options: { typeAware: false } }),
+          "src/.oxlintrc.json": JSON.stringify(native),
+          "tsconfig.json": "{}",
+          [file]: "async function run(){return 1;} run();",
+          "src/other.ts": "export {};",
+        });
+
+        for (const args of [
+          ["rules", "--file", file],
+          ["discover", "src"],
+        ]) {
+          const result = JSON.parse(success(cli(app.root, args)));
+          const entry = (name) => result.rules.find((item) => item.name === `${host}/${name}`);
+          assert.equal(entry(id).status, "disabled");
+          assert.equal(entry(id).severity, undefined);
+          assert.equal(entry(regular).severity, "warning");
+
+          if (result.issues) assert.deepEqual(result.issues, []);
+        }
+
+        writeFileSync(
+          join(app.root, ".oxlintrc.json"),
+          JSON.stringify({ options: { typeAware: true } }),
+        );
+        const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+        assert.equal(lookup.rules.find(({ name }) => name === `${host}/${id}`)?.severity, "error");
+
+        if (host === "bun") {
+          const result = cli(app.root, ["check", file]);
+          assert.equal(result.status, 1, result.stderr + result.stdout);
+          assert.deepEqual(
+            JSON.parse(result.stdout).issues.map(({ rule }) => rule),
+            [id],
+          );
+        }
+      },
+    );
+  }
+
+  test("Bun ESLint can skip a typed rule for just part of a flat config", bunTests(), () => {
+    const id = "@typescript-eslint/no-floating-promises";
+    const file = "src/page.ts";
+    using app = fixture({
+      "bretelles.config.ts": `import {bun} from "bretelles/bun"; export default {linters:[bun({"${id}":{guideline:"Handle promises."}},{flavor:"eslint"})]};`,
+      "eslint.config.mjs": `export default [
+        {files:["**/*.ts"],plugins:{"@typescript-eslint":{}}, rules:{"${id}":"error"}},
+        {files:["**/other.ts"],languageOptions:{parserOptions:{projectService:true}}},
+      ];`,
+      "tsconfig.json": "{}",
+      [file]: "async function run(){return 1;} run();",
+      "src/other.ts": "export {};",
+    });
+    const lookup = (...args) =>
+      JSON.parse(success(cli(app.root, args))).rules.find(({ name }) => name === `bun/${id}`);
+    assert.equal(lookup("rules", "--file", file).status, "disabled");
+    assert.equal(lookup("rules", "--file", "src/other.ts").severity, "error");
+    const mixed = lookup("discover", "src");
+    assert.equal(mixed.status, "enabled");
+    assert.equal(mixed.severity, undefined);
+    const skipped = JSON.parse(success(cli(app.root, ["check", file])));
+    assert.ok(skipped.configWarnings.some(({ message }) => message.includes("type information")));
+  });
+}

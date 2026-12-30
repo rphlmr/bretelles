@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import * as z from "zod";
 
 import type { Linter } from "../linters.ts";
@@ -76,6 +77,14 @@ export function bun<C extends object = object>(
       });
     },
     checkRuntime: checkBun,
+    warningFromStderr(stderr) {
+      const message = /^warn: (Skipped \d+ rules? that needs? type information)/m.exec(stderr)?.[1];
+      return message && `${message}. Run bretelles discover to check rule activation.`;
+    },
+    inspectTypes: ({ root, files }) => ({
+      program: "bun",
+      args: [...args, "--doctor", "--format=json", ...files.map((file) => resolve(root, file))],
+    }),
     printConfig: ({ file }) => ({ program: "bun", args: [...args, `--print-config=${file}`] }),
     command() {
       return {

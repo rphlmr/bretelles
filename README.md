@@ -22,6 +22,8 @@ npm install -D bretelles
 ```
 
 Bretelles requires Node.js 24.24+ and uses the linter installed in your project.
+Check your linter's file selection before the first run. For example, add `node_modules/`
+to `.gitignore` so Oxlint skips installed packages.
 
 ## Give a rule a guideline
 

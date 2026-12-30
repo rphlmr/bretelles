@@ -13,6 +13,7 @@ import type {
 } from "./engine/model/contract.public.ts";
 import { sameBinding } from "./engine/model/contract.public.ts";
 import { contains } from "./engine/ownership/contract.public.ts";
+import type { PluginProject } from "./plugin/modules.public.ts";
 
 /** Optional filters combined with AND. Paths are exact, root-relative source paths. */
 export type ImportQuery = {
@@ -152,7 +153,7 @@ export function readProject(input: ScanOptions = {}): Project {
 }
 
 /** Compute a project-specific lookup once for each immutable snapshot. */
-export function perProject<T, P extends object = Project>(derive: (project: P) => T) {
+export function perProject<T, P extends object = PluginProject>(derive: (project: P) => T) {
   assertVisitor(derive);
   const values = new WeakMap<P, { value: T }>();
 
