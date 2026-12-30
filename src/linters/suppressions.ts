@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { ConfigCommentParser } from "@eslint/plugin-kit";
 import { API } from "typescript/sync";
 
 import type { Finding } from "../diagnostics.ts";
@@ -8,7 +9,26 @@ import { readComments } from "../engine/project/comments.public.ts";
 import type { PluginProject } from "../plugin/modules.public.ts";
 import { noLintDisable, type LinterFinding } from "../linters.ts";
 import { pathIn } from "./native.ts";
-import type { NativeReport } from "./report.ts";
+import type { HiddenReport, NativeReport } from "./report.ts";
+
+const parser = new ConfigCommentParser();
+
+function disablesRule(text: string) {
+  const parsed = parser.parseDirective(text);
+
+  if (parsed?.label !== "eslint") return false;
+
+  // Use ESLint's comment grammar, including comma-free settings and justifications.
+  const result = parser.parseJSONLikeConfig(parsed.value);
+
+  return (
+    result.ok &&
+    Object.values(result.config).some((setting) => {
+      const level = Array.isArray(setting) ? setting[0] : setting;
+      return level === 0 || level === "off";
+    })
+  );
+}
 
 function directive(comment: Comment, format: NativeReport["format"]) {
   const text = comment.text.trimStart();
@@ -18,17 +38,7 @@ function directive(comment: Comment, format: NativeReport["format"]) {
   if (format === "eslint") {
     if (name?.startsWith("oxlint")) return;
 
-    // ESLint also accepts file-wide rule configuration in a block comment.
-    if (comment.kind === "block" && /^eslint\s/.test(text)) {
-      const [settings] = text.slice(6).split(/\s+--\s+/, 1);
-
-      if (
-        /(?:^|,)\s*["']?[\w@./-]+["']?\s*:\s*(?:\[\s*)?(?:["']off["']|off|0)(?=\s*(?:,|\]|$))/.test(
-          settings ?? "",
-        )
-      )
-        return "eslint";
-    }
+    if (comment.kind === "block" && /^eslint\s/.test(text) && disablesRule(text)) return "eslint";
   }
 
   return name;
@@ -38,16 +48,49 @@ interface Check {
   root: string;
   format: NativeReport["format"];
   files: readonly string[];
+  hidden: readonly HiddenReport[];
   project?: PluginProject | undefined;
   findings: readonly LinterFinding[];
 }
 
+// Only attribute a directive after the host has filtered an actual incoming report.
+// In particular, a candidate file may also contain unrelated or unused disables.
+function suppresses(
+  comment: Comment,
+  { format, report }: { format: NativeReport["format"]; report: HiddenReport },
+) {
+  const name = directive(comment, format);
+
+  if (!name || name === "eslint") return false;
+
+  const { line, column, rule } = report;
+
+  if (name.endsWith("-next-line")) {
+    if (line !== comment.line + comment.text.split(/\r\n|[\n\r\u2028\u2029]/u).length) return false;
+  } else if (name.endsWith("-line")) {
+    if (line !== comment.line) return false;
+  } else if (
+    (format === "eslint" && comment.kind === "line") ||
+    comment.line > line ||
+    (comment.line === line && comment.column >= column)
+  )
+    return false;
+
+  const value = parser.parseDirective(comment.text)?.value;
+
+  if (value === undefined) return false;
+
+  const names = parser.parseListConfig(value);
+
+  return !Object.keys(names).length || Object.hasOwn(names, rule);
+}
+
 // A directive can silence the very rule that would flag it. Inspect the native
 // file selection independently and reuse the project's parsed comments when possible.
-export function checkSuppressions({ root, files, project, findings, format }: Check) {
+export function checkSuppressions({ root, files, hidden, project, findings, format }: Check) {
   const suppressions: Finding[] = [];
 
-  if (!files.length) return { diagnostics: findings, suppressions };
+  if (!files.length && !hidden.length) return { diagnostics: findings, suppressions };
 
   const diagnostics = [...findings];
   using resources = new DisposableStack();
@@ -72,10 +115,22 @@ export function checkSuppressions({ root, files, project, findings, format }: Ch
     return readComments(source.sourceFile, file);
   }
 
-  for (const file of new Set(files)) {
+  const incoming = Map.groupBy(hidden, ({ file }) => file);
+
+  for (const file of new Set([...files, ...incoming.keys()])) {
     if (!/\.[cm]?[jt]sx?$/i.test(file)) continue;
 
-    for (const comment of comments(file)) {
+    const all = comments(file);
+    const reports = incoming.get(file);
+    const selected =
+      reports &&
+      new Set(
+        reports.map((report) => all.findLast((comment) => suppresses(comment, { format, report }))),
+      );
+
+    for (const comment of all) {
+      if (selected && !selected.has(comment)) continue;
+
       const name = directive(comment, format);
 
       if (!name) continue;

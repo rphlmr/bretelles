@@ -121,6 +121,7 @@ export function runNative(
     scope,
     strict,
     expand,
+    incoming,
     relatedFiles,
     inventory: listed,
     traversal,
@@ -132,6 +133,7 @@ export function runNative(
     scope: readonly string[];
     strict: boolean;
     expand: boolean;
+    incoming?: string | undefined;
     relatedFiles?: ReadonlySet<string> | undefined;
     inventory?: readonly string[] | undefined;
     traversal: readonly { directory: string; reopened: boolean }[];
@@ -143,7 +145,11 @@ export function runNative(
 ) {
   const { label } = adapter;
   const token = expand ? randomUUID() : undefined;
-  const context = { root, env: { ...env, BRETELLES_SCOPE_TOKEN: token } };
+  const trace = expand && strict ? incoming : undefined;
+  const context = {
+    root,
+    env: { ...env, BRETELLES_SCOPE_TOKEN: token, BRETELLES_INCOMING_REPORTS: trace },
+  };
   const command = adapter.command(context);
   const paths = scope.map((file) => pathIn(root, file));
   // An explicit path can bypass native ignores. Intersect with the host's discovery
@@ -258,6 +264,7 @@ export function runNative(
       report,
       failed: result.status === 1,
       files: strict ? (inspected ?? []) : [],
+      hidden: [],
       checkedFiles: direct,
       inspected,
     };
@@ -270,6 +277,7 @@ export function runNative(
     paths,
     strict,
     token,
+    trace,
     accepts,
     denyWarnings,
     failed: result.status === 1,

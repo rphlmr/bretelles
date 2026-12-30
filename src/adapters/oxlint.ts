@@ -12,12 +12,16 @@ import {
   type Rules,
 } from "../linters/adapter.public.ts";
 import { unconfirmedRules, type FlatNames } from "../linters/flat.public.ts";
-import { canonical, oxlintReport } from "../linters/oxlint-report.public.ts";
+import { oxlintReport } from "../linters/oxlint-report.public.ts";
+import { canonical, type AliasIds, type Canonical } from "../linters/oxlint-rules.public.ts";
 import { nativeName, type NativeName } from "../linters/plugin-name.public.ts";
 
 type Native = NonNullable<OxlintConfig["rules"]>;
+// Oxlint accepts arbitrary plugin names. Strip its string index to keep literal completions.
+type Builtin = keyof { [K in keyof Native as string extends K ? never : K]: true };
+type Settings = Native & { [K in AliasIds<Builtin>]?: Native[Canonical<K>] };
 type Definitions = {
-  [K in keyof Native]: Native[K] | { rule: NonNullable<Native[K]>; guideline: string };
+  [K in keyof Settings]: Settings[K] | { rule: NonNullable<Settings[K]>; guideline: string };
 };
 
 /** Native settings, inline guidance and plugin warnings selected for review. */
@@ -251,6 +255,20 @@ export function configureRules(
     guidelines.push([name, { guideline: entry.guideline }]);
   }
 
+  const identities = new Map<string, string>();
+
+  for (const id of native.keys()) {
+    const key = canonical(id);
+    const previous = identities.get(key);
+
+    if (previous !== undefined)
+      throw new TypeError(
+        `Duplicate Oxlint settings for "${previous}" and "${id}". Configure this rule once.`,
+      );
+
+    identities.set(key, id);
+  }
+
   return {
     rules: Object.fromEntries(native),
     guidelines: Object.fromEntries(guidelines),
@@ -258,12 +276,9 @@ export function configureRules(
   };
 }
 
-// Oxlint accepts arbitrary plugin names. Strip its string index to keep literal completions.
-type Builtin = keyof { [K in keyof Native as string extends K ? never : K]: true };
 type Plugin<C> = C extends { readonly plugins: readonly (infer P)[] } ? P : string;
 type Available<K, P> = K extends `${infer Prefix}/${string}` ? (Prefix extends P ? K : never) : K;
-type Normalize<K> = K extends `eslint/${infer Name}` ? Name : K;
-type Declared<C> = C extends { readonly rules: infer R } ? Normalize<keyof R> : never;
+type Declared<C> = C extends { readonly rules: infer R } ? Canonical<keyof R> : never;
 
 /** Include configured plugins and overrides. Only Oxlint knows which categories apply. */
 export type OxlintRuleName<C extends object = object> =
@@ -343,7 +358,6 @@ export function oxlint(
     warnings,
     engine: "oxlint",
     disableNestedConfig,
-    canonical,
     printConfig(context) {
       const command = print(context);
       return context.config

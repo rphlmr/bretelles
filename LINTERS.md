@@ -120,9 +120,14 @@ provide different instructions.
 ### Package names and aliases
 
 The keys in `plugin.rules` and `plugin.guidelines` are local, such as `"no-retry"`.
-Use the ID the linter reports in native settings, `review` and `reviewWarnings`.
+Use the configured ID in `review` and `reviewWarnings`.
 Oxlint shortens `@acme/eslint-plugin-guard` to `@acme/guard`. An explicit alias
 replaces that namespace. ESLint always uses the flat config key.
+
+For built-ins, Oxlint accepts both `react/rules-of-hooks` and `react-hooks/rules-of-hooks`.
+Pick one spelling per `configureRules` call. Bretelles uses that spelling in `rules --file`,
+guidelines and guided findings, and keeps Oxlint's report code in `original.code`.
+You can change severity in a separate override. ESLint plugin aliases remain independent.
 
 ```ts
 import { defineConfig } from "oxlint";
@@ -246,6 +251,15 @@ An adapter without `files` keeps responsibility for the whole request. For a ful
 unused directives and attempts to turn off the rule that reports them. The check runs
 on JavaScript and TypeScript sources selected by each configured adapter, including
 tests. It ignores string literals, JSX text, formatting directives and ordinary comments.
+
+In ESLint mode this includes multiline `/* eslint ... */` settings that set a rule to
+`0` or `"off"`. A zero inside rule options is allowed.
+
+For `check src/server/db.ts`, a directive in `src/views/cart.js` counts if it hides
+an incoming report about `db.ts` from an indexed Bretelles rule. Unrelated or unused
+directives in the importer stay outside the selection. An ESLint setting such as
+`/* eslint policy/no-raw-db: 0 */` can prevent the rule from running at all. Check
+the importer directly or run the full check in CI to catch those settings.
 
 When a native error already reports a directive, Bretelles supplies the missing guidance.
 Otherwise it reports `bretelles/no-lint-disable`. The CLI includes these in `issues`.

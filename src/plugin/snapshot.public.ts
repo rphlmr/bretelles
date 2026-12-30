@@ -67,7 +67,12 @@ export function shareSnapshot(snapshot: Snapshot, format: SnapshotFormat) {
     const data = { ...snapshot, project };
     const payload = format === "json" ? JSON.stringify(data, encodeCollection) : serialize(data);
     writeFileSync(path, payload, { mode: 0o600 });
-    return { project, env: { [key]: path }, [Symbol.dispose]: () => dir.remove() };
+    return {
+      project,
+      env: { [key]: path },
+      incoming: join(dir.path, "incoming.jsonl"),
+      [Symbol.dispose]: () => dir.remove(),
+    };
   } catch (error) {
     dir.remove();
     throw error;

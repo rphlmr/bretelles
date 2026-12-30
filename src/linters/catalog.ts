@@ -93,6 +93,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
 
   return {
     ...metadata,
+    format: configs.find(({ kind }) => kind !== "bun")?.kind,
     traversal: [
       ...metadata.traversal,
       ...roots.map((directory) => ({ directory, reopened: true })),

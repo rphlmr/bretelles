@@ -48,6 +48,38 @@ await test("inline guidelines split from native settings without mutating config
   }
 });
 
+await test("Oxlint rejects conflicting native aliases without merging independent settings", () => {
+  for (const [first, second] of [
+    ["react/rules-of-hooks", "react-hooks/rules-of-hooks"],
+    ["typescript/no-explicit-any", "@typescript-eslint/no-explicit-any"],
+    ["no-unused-vars", "typescript/no-unused-vars"],
+    ["@typescript-eslint/no-shadow", "eslint/no-shadow"],
+    ["import/no-cycle", "import-x/no-cycle"],
+    ["@next/next/no-img-element", "nextjs/no-img-element"],
+    ["jsx-a11y-x/alt-text", "jsx_a11y/alt-text"],
+    ["react_perf/jsx-no-new-array-as-prop", "react-perf/jsx-no-new-array-as-prop"],
+  ] as const) {
+    assert.throws(
+      () => configureRules({ [first]: "warn", [second]: "off" }),
+      /Duplicate Oxlint settings/,
+    );
+    assert.throws(
+      () => oxlint({ [first]: { guideline: "A" }, [second]: { guideline: "B" } }),
+      /Duplicate Oxlint guidance/,
+    );
+  }
+
+  const separate = {
+    "require-await": "error",
+    "typescript/require-await": "warn",
+    "no-implied-eval": "warn",
+    "@typescript-eslint/no-implied-eval": "error",
+    "@team/react/rules-of-hooks": "off",
+    "@team/react-hooks/rules-of-hooks": "warn",
+  } as const;
+  assert.deepEqual(configureRules(separate).rules, separate);
+});
+
 await test("plugin defaults cover each namespace, allow overrides and reject unknown or duplicate IDs", () => {
   const shop = { meta: { name: "shop" }, rules: { internal: {}, external: {} } } as const;
   const routes = { meta: { name: "routes" }, rules: { load: {}, path: {} } } as const;

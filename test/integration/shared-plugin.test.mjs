@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync } from "node:fs";
+import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { installSharedPlugin } from "../helpers/shared-plugin.mjs";
 import { registerSelectionTests } from "./native-selection.mjs";
+import { registerStrictTests } from "./strict-mode.mjs";
 import { success } from "../helpers/consumer.mjs";
 
 const consumer = installSharedPlugin();
@@ -159,21 +160,133 @@ test("verifyLint resolves checkout plugins while overrides, Git and ignores use 
   }
 });
 
+const typedConfig = JSON.stringify({
+  compilerOptions: {
+    module: "NodeNext",
+    target: "ES2024",
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    types: ["node"],
+    noEmit: true,
+  },
+  include: ["oxlint.config.ts", "src/*.ts"],
+});
+
+function typecheck(root) {
+  success(command({ root, entry: "typescript/bin/tsc", args: ["-p", "tsconfig.json"] }));
+}
+
+for (const name of ["react", "react-hooks"]) {
+  test(`Oxlint hook reviews keep the configured ${name} ID in file lookup and diagnostics`, () => {
+    const id = `${name}/rules-of-hooks`;
+    const file = "src/App.tsx";
+    const guideline = "Call hooks unconditionally.";
+    using app = fixture({
+      "tsconfig.json": typedConfig,
+      [file]:
+        'import React from "react"; export function App(){ if (flag) { React.useEffect(() => {}, []); } return null; }',
+      "oxlint.config.ts": `
+        import {defineConfig} from "oxlint";
+        import {defineBretelles} from "bretelles";
+        import {configureRules,oxlint} from "bretelles/oxlint";
+        const configured=configureRules({"${id}":{rule:"warn",guideline:"${guideline}"}});
+        if (false) {
+          // @ts-expect-error Neither spelling accepts an options object.
+          configureRules({"${id}":{rule:["warn",{max:2}],guideline:"Check hook usage."}});
+          // @ts-expect-error Review IDs keep the spelling in this configuration.
+          oxlint(configured,{reviewWarnings:["${name === "react" ? "react-hooks" : "react"}/rules-of-hooks"]});
+        }
+        export default defineConfig({categories:{correctness:"off"},plugins:["react"],rules:configured.rules});
+        export const bretelles=defineBretelles({linters:[oxlint(configured,{denyWarnings:true,reviewWarnings:["${id}"]})]});
+      `,
+    });
+    typecheck(app.root);
+    const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+    const rule = lookup.rules.find((entry) => entry.name === `oxlint/${id}`);
+    assert.deepEqual(
+      [rule.status, rule.severity, rule.guideline],
+      ["enabled", "warning", guideline],
+    );
+    const check = JSON.parse(success(cli(app.root, ["check", file])));
+    assert.deepEqual(check.warnings, []);
+    assert.deepEqual(
+      check.reviews.map((item) => [item.rule, item.guideline, item.original.code]),
+      [[id, guideline, "react-hooks(rules-of-hooks)"]],
+    );
+  });
+}
+
+test("TypeScript aliases preserve native option types, completions and the declared review IDs", () => {
+  const file = "src/demo.ts";
+  using app = fixture({
+    "tsconfig.json": typedConfig,
+    [file]: "const ignored: any = 0;",
+    "oxlint.config.ts": `
+      import {defineConfig} from "oxlint";
+      import {configureRules,oxlint,type OxlintRuleName} from "bretelles/oxlint";
+      const configured = configureRules({
+        "@typescript-eslint/no-explicit-any": {rule:"warn",guideline:"Use unknown."},
+        "typescript/no-unused-vars": {rule:["warn",{args:"none"}],guideline:"Keep used bindings."},
+        "react-hooks/rules-of-hooks": "off",
+      });
+      const config = defineConfig({categories:{correctness:"off"},plugins:["typescript","react"],rules:configured.rules} as const);
+      type Name = OxlintRuleName<typeof config>;
+      const id:Name = "@typescript-eslint/no-explicit-any";
+      // @ts-expect-error Disabled aliases must exclude the canonical ID too.
+      const disabled:Name = "react/rules-of-hooks";
+      if (false) {
+        // @ts-expect-error The TypeScript alias shares the core options.
+        configureRules({"@typescript-eslint/no-unused-vars":["warn",{max:2}]});
+      }
+      export default config;
+      export const bretelles={linters:[oxlint(configured,{denyWarnings:true,reviewWarnings:[id,"typescript/no-unused-vars"]})]};
+    `,
+  });
+  typecheck(app.root);
+  const data = JSON.parse(success(cli(app.root, ["check", file])));
+  assert.deepEqual(data.reviews.map((item) => item.rule).toSorted(), [
+    "@typescript-eslint/no-explicit-any",
+    "typescript/no-unused-vars",
+  ]);
+  assert.equal(data.configWarnings, undefined);
+});
+
+test("noCallsInCallback follows a local overloaded callback to its implementation", () => {
+  const file = "src/effect.ts";
+  using app = fixture({
+    "tsconfig.json": typedConfig,
+    "bretelles.config.ts":
+      'import {oxlint} from "bretelles/oxlint"; export default {linters:[oxlint()]};',
+    ".oxlintrc.json": JSON.stringify({ ...native, rules: { "@acme/guard/no-retry": "error" } }),
+    "src/react.d.ts":
+      'declare module "react" { export function useEffect(handler: () => void, deps: unknown[]): void; }',
+  });
+
+  for (const overload of ["", "function trigger(): void;"]) {
+    writeFileSync(
+      join(app.root, file),
+      `import { useEffect } from "react";
+      declare const api: { retry():void };
+      ${overload}
+      function trigger(): void { api.retry(); }
+      useEffect(trigger, []);`,
+    );
+    typecheck(app.root);
+    const result = cli(app.root, ["check", file]);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.deepEqual(
+      JSON.parse(result.stdout).issues.map((item) => item.rule),
+      ["@acme/guard/no-retry"],
+    );
+  }
+});
+
 function reviewConfig(short) {
   const moduleName = `@acme/eslint-plugin-guard${short ? "/short" : ""}`;
   const rule = "@acme/guard/no-retry";
 
   return {
-    "tsconfig.json": JSON.stringify({
-      compilerOptions: {
-        module: "NodeNext",
-        target: "ES2024",
-        strict: true,
-        types: ["node"],
-        noEmit: true,
-      },
-      include: ["oxlint.config.ts"],
-    }),
+    "tsconfig.json": typedConfig,
     "src/views/action.js": 'import {useEffect} from "react"; useEffect(()=>op.retry(), []);',
     "oxlint.config.ts": `
       import {defineConfig} from "oxlint";
@@ -194,12 +307,7 @@ for (const short of [true, false]) {
       : "A typed review with a package-style namespace must resolve at runtime",
     () => {
       using app = fixture(reviewConfig(short));
-      const types = command({
-        root: app.root,
-        entry: "typescript/bin/tsc",
-        args: ["-p", "tsconfig.json"],
-      });
-      assert.equal(types.status, 0, types.stdout + types.stderr);
+      typecheck(app.root);
       const catalog = cli(app.root, ["rules"]);
       assert.equal(catalog.status, 0, catalog.stderr + catalog.stdout);
       const check = cli(app.root, ["check", "src"]);
@@ -483,6 +591,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 });
 
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
+registerStrictTests({ fixture, cli });
 
 test("the installed adapter contract narrows every preparation mode and keeps inspection in the trusted checkout", () => {
   using app = fixture({

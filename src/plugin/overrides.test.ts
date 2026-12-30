@@ -16,14 +16,19 @@ function check({
   overrides = [],
   scope,
   ignorePatterns = [],
+  source = 'debugger;\nimport "../store/private.ts";\nimport "./local.ts";',
+  strict = true,
 }: {
   overrides?: object[];
   scope: string[];
   ignorePatterns?: string[];
+  source?: string;
+  strict?: boolean;
 }) {
   const rules = { "shop/first": "error", "shop/fallback": "error", "shop/direct": "error" };
   return runLint(oxlint(), {
     dependencies: ["oxlint"],
+    strict,
     scope,
     files: {
       "plugin.ts": plugin("imports"),
@@ -35,13 +40,42 @@ function check({
         overrides,
       })}`,
       [target]: "export const key = 1;",
-      [caller]: 'debugger;\nimport "../store/private.ts";\nimport "./local.ts";',
+      [caller]: source,
       "src/view/local.ts": "debugger;",
     },
   });
 }
 
 const off = { "shop/first": "off", "shop/fallback": "off", "shop/direct": "off" };
+await test("strict only includes directives masking active incoming reports and keeps coverage local", () => {
+  const source = [
+    "// oxlint-disable-next-line no-debugger",
+    "debugger;",
+    "// oxlint-disable-next-line shop/direct, shop/first",
+    'import "../store/private.ts";',
+    'import "./local.ts"; // oxlint-disable-line shop/direct',
+  ].join("\n");
+  const options = { scope: [target], source };
+  const report = check(options);
+  assert.equal(report.failed, true);
+  assert.deepEqual(report.checkedFiles, [target]);
+  assert.deepEqual(report.findings, []);
+  assert.deepEqual(
+    report.suppressions?.map(({ at }) => [at.file, at.line]),
+    [[caller, 3]],
+  );
+
+  for (const extra of [
+    { strict: false },
+    { ignorePatterns: [caller] },
+    { overrides: [{ files: [caller], rules: off }] },
+  ]) {
+    const bypass = check({ ...options, ...extra });
+    assert.equal(bypass.failed, false);
+    assert.equal(bypass.suppressions, undefined);
+  }
+});
+
 await test("a target cannot reactivate rules disabled on the importer", () => {
   const report = check({ overrides: [{ files: [caller], rules: off }], scope: [target] });
   assert.equal(report.checked, 2);
@@ -148,6 +182,17 @@ await test("a shared project query keeps the declaring file's severity and drops
   assert.equal(denied.checked, 2);
   assert.equal(denied.failed, true);
   assert.deepEqual(denied.findings, warn.findings);
+
+  // Oxlint leaves this zero-width, first-column diagnostic visible.
+  const sameLine = runLint(oxlint(), {
+    ...options,
+    files: {
+      ...files,
+      [caller]: "export const page = 1; // oxlint-disable-line shop/register\ndebugger;",
+    },
+  });
+  assert.deepEqual(sameLine.findings, warn.findings);
+  assert.equal(sameLine.suppressions, undefined);
 });
 
 await test("registry, group cycles and importsOnly preserve the reporter even without a direct import", () => {

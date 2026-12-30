@@ -4,6 +4,7 @@ import type { PluginProject, ImportRequest } from "./modules.public.ts";
 /** Minimal ESLint-compatible AST surface. Nodes are used only during the native visit. */
 export interface SyntaxNode {
   readonly type: string;
+  readonly loc?: { readonly start: Position } | null | undefined;
   readonly parent?: SyntaxNode | null | undefined;
   readonly value?: unknown;
   readonly name?: string | SyntaxNode;

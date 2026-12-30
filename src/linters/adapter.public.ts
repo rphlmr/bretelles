@@ -19,6 +19,7 @@ import { inspectGuidance } from "./activation.ts";
 import { guidanceFor, type Catalog } from "./guidance.ts";
 import { shareSnapshot } from "../plugin/snapshot.public.ts";
 import { runNative, type Context } from "./native.ts";
+import { canonical as oxlintId } from "./oxlint-rules.public.ts";
 import type { NativeReport } from "./report.ts";
 import { checkSuppressions } from "./suppressions.ts";
 
@@ -107,38 +108,61 @@ interface Adapter extends Host {
   unconfirmed: (
     context: Context & { report: NativeReport; unresolved: ReadonlySet<string> },
   ) => Iterable<string>;
-  canonical?: (name: string) => string;
+}
+
+function ruleNames({
+  adapter,
+  entries,
+  oxlint,
+}: {
+  adapter: Adapter;
+  entries: readonly Guidance[];
+  oxlint: boolean;
+}) {
+  const canonical = oxlint ? oxlintId : (key: string) => key;
+  const explicit = new Map<string, Guidance>();
+
+  for (const entry of entries) {
+    const key = canonical(entry.name);
+
+    if (explicit.has(key)) throw new Error(`Duplicate ${adapter.label} guidance for "${key}".`);
+
+    explicit.set(key, entry);
+  }
+
+  return { canonical, explicit, review: new Set(adapter.warnings.reviewWarnings.map(canonical)) };
 }
 
 /** Run the native linter once and retain the diagnostics and failures relevant to the requested paths. */
 export function createLinter(adapter: Adapter): Linter {
-  const { label, canonical = (key) => key } = adapter;
+  const { label } = adapter;
   const linter = adapter.engine;
   const patterns = adapter.files?.map((pattern) => pattern.replace(/^\.\//, ""));
   const accepts =
     patterns && ((file: string) => patterns.some((pattern) => posix.matchesGlob(file, pattern)));
-  const explicit = new Map<string, Guidance>();
-
-  for (const checked of annotations(label, adapter.rules)) {
-    const key = canonical(checked.name);
-
-    if (explicit.has(key)) throw new Error(`Duplicate ${label} guidance for "${key}".`);
-
-    explicit.set(key, checked);
-  }
-
-  const review = new Set(adapter.warnings.reviewWarnings.map(canonical));
+  const entries = annotations(label, adapter.rules);
+  const format = linter === "bun" ? adapter.flavor : linter;
+  const defaults = ruleNames({ adapter, entries, oxlint: format === "oxlint" });
 
   function summarize(
-    { report, failed, files, checkedFiles, inspected }: NonNullable<ReturnType<typeof runNative>>,
+    {
+      report,
+      failed,
+      files,
+      checkedFiles,
+      inspected,
+      hidden,
+    }: NonNullable<ReturnType<typeof runNative>>,
     {
       root,
       env,
+      names: { explicit, canonical, review },
       project,
       rules,
       plugins,
       discovery,
     }: Context & {
+      names: ReturnType<typeof ruleNames>;
       project: SharedProject["project"] | undefined;
       rules: ReturnType<typeof guidanceFor>;
       plugins: Catalog;
@@ -217,6 +241,7 @@ export function createLinter(adapter: Adapter): Linter {
     const { diagnostics, suppressions } = checkSuppressions({
       root,
       files,
+      hidden,
       format: report.format,
       project,
       findings: mapped,
@@ -250,6 +275,7 @@ export function createLinter(adapter: Adapter): Linter {
       ...process.env,
       PATH: [join(root, "node_modules/.bin"), process.env.PATH].filter(Boolean).join(delimiter),
       BRETELLES_PLUGIN_SNAPSHOT: undefined,
+      BRETELLES_INCOMING_REPORTS: undefined,
     };
     const plugins = discover({ ...input, root, env }, adapter);
 
@@ -257,7 +283,13 @@ export function createLinter(adapter: Adapter): Linter {
 
     const sources =
       input.mode === "rules" ? undefined : sharedSources(input.sources, plugins.sources);
-    const rules = guidanceFor({ plugins, explicit, canonical, label });
+    // In auto mode the same Bun adapter can load Oxlint or ESLint in different checkouts.
+    const names =
+      !format && plugins.format === "oxlint"
+        ? ruleNames({ adapter, entries, oxlint: true })
+        : defaults;
+    const { canonical, review } = names;
+    const rules = guidanceFor({ plugins, explicit: names.explicit, canonical, label });
 
     if (adapter.engine === "bun" && (file || checking)) rules.assertUnambiguous();
 
@@ -314,6 +346,7 @@ export function createLinter(adapter: Adapter): Linter {
           discover: input.mode === "discover",
           accepts: scope.length ? accepts : undefined,
           expand,
+          incoming: shared?.incoming,
           relatedFiles: expand ? plugins.relatedFiles(nativeEnv) : undefined,
           inventory: plugins.inventory,
           traversal: plugins.traversal,
@@ -326,6 +359,7 @@ export function createLinter(adapter: Adapter): Linter {
         return summarize(result, {
           root,
           env: nativeEnv,
+          names,
           rules,
           project: index,
           plugins,
@@ -338,7 +372,7 @@ export function createLinter(adapter: Adapter): Linter {
   return {
     name: linter,
     supportsStrict: true,
-    guidance: Object.freeze([...explicit.values()]),
+    guidance: Object.freeze(entries),
     prepare,
     run(input) {
       const prepared = prepare({ root: input.root, mode: "check", scope: input.scope });

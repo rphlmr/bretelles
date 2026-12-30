@@ -90,9 +90,16 @@ function resolveSettings({
     ? printedConfig({ root, env, ...host.printConfig({ root, env, file, config: owner }) })
     : {};
   const native = sections(config, canonical);
-  const local = plugins.declarations.filter(
-    (s) => s.configFile === owner || s.configFile === "bunfig.toml",
-  );
+  const local = bun
+    ? plugins.declarations
+        .filter((s) => s.configFile === owner || s.configFile === "bunfig.toml")
+        .map((s) => ({
+          ...s,
+          rules: Object.fromEntries(
+            Object.entries(s.rules).map(([id, value]) => [canonical(id), value]),
+          ),
+        }))
+    : [];
   const eslint =
     bun &&
     (host.flavor === "eslint" ||

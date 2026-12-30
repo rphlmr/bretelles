@@ -96,6 +96,25 @@ export function shadow(sync, op) { sync(() => op.retry()); }`);
   assert.match(findings[0]?.message ?? "", /useEffect.*retry/);
 });
 
+await test("callback resolution stays on the local binding across TypeScript declarations", () => {
+  const findings = lint(`import { useEffect } from "react";
+function run() { api.retry(); }
+function view() {
+  function run(): void;
+  function run() { api.read(); }
+  useEffect(run, []);
+}
+declare function external(): void;
+useEffect(external, []);
+type Reload = () => void;
+const Reload: Reload = () => api.retry();
+useEffect(() => Reload(), []);`);
+  assert.deepEqual(
+    findings.map(({ at }) => at.line),
+    [11],
+  );
+});
+
 await test("only the chosen callback argument is checked, including aliased imports and typed calls", () => {
   const findings = lint(`import { useSelector as select } from "@xstate/react";
 import React from "react";

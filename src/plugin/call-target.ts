@@ -68,7 +68,11 @@ export function isFunction(node: SyntaxNode) {
 export function localFunction(context: NativeContext, node: SyntaxNode) {
   if (isFunction(node)) return node;
 
-  const definition = variable(context, node)?.defs[0];
+  // An overload or a type alias can precede the value in the same lexical binding.
+  const definition = variable(context, node)?.defs.find(
+    (entry) =>
+      entry.type === "Variable" || (entry.type === "FunctionName" && isFunction(entry.node)),
+  );
 
   if (definition?.type === "FunctionName") return definition.node;
 

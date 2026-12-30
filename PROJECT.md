@@ -67,6 +67,13 @@ available when an indexed rule might run there. A project that disables inline
 configuration globally with `linterOptions: { noInlineConfig: true }` can skip the
 index when its ESLint settings activate only syntax checks.
 
+During a [strict targeted check](./LINTERS.md#strict-mode), the plugin records the
+rule ID and location of incoming reports in files containing disable directives.
+Bretelles compares them with the native result before removing the temporary index.
+The importer keeps its own ignores, overrides and severity. It does not count towards
+coverage of the requested paths. A rule disabled before it runs produces no report
+to compare, so CI should also run a full check.
+
 For an independent parser, provide a `project(root)` loader instead of `sources`.
 Bretelles still discovers the guidelines and leaves the loader in charge of its data.
 

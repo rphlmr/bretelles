@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { bunTests, success } from "../helpers/consumer.mjs";
 
@@ -15,6 +17,61 @@ const boundaryConfig = (text, severity) => `
 
 // These scenarios share one packed SDK and plugin, but each gets a fresh checkout.
 export function registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint }) {
+  test("Bun alias settings follow the detected or explicit Oxlint flavor", bunTests(), () => {
+    const file = "src/App.jsx";
+    const id = "react-hooks/rules-of-hooks";
+    using app = fixture({
+      ".oxlintrc.json": JSON.stringify({
+        categories: { correctness: "off" },
+        plugins: ["react"],
+        rules: { [id]: "warn" },
+      }),
+      [file]:
+        'import React from "react";export function App(){ if (flag) React.useEffect(() => {}, []);return null; }',
+    });
+
+    for (const flavor of [undefined, "oxlint"]) {
+      writeFileSync(
+        join(app.root, "bretelles.config.ts"),
+        `
+        import {bun} from "bretelles/bun";
+        export default {linters:[bun({"${id}":{guideline:"Check hook usage."}}, ${JSON.stringify({ flavor, denyWarnings: true, reviewWarnings: [id] })})]};
+      `,
+      );
+      const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+      assert.equal(lookup.rules.find((entry) => entry.name === `bun/${id}`)?.status, "enabled");
+      const result = JSON.parse(success(cli(app.root, ["check", file])));
+      assert.deepEqual(
+        result.reviews.map(({ rule }) => rule),
+        [id],
+      );
+      assert.equal(result.configWarnings, undefined);
+    }
+  });
+
+  test("ESLint owns its independent react and react-hooks plugin aliases", () => {
+    const page = "src/views/cart.js";
+    using app = fixture({
+      ...files,
+      "bretelles.config.ts": `import {eslint} from "bretelles/eslint";
+        export default {linters:[eslint({
+          "react/no-raw-db": {guideline:"First."},
+          "react-hooks/no-raw-db": {guideline:"Second."},
+        }, {reviewWarnings:["react-hooks/no-raw-db"]})]};`,
+      "eslint.config.mjs": `import guard from "@acme/eslint-plugin-guard";
+        export default [{plugins:{react:guard,"react-hooks":guard},rules:{"react/no-raw-db":"warn","react-hooks/no-raw-db":"warn"}}];`,
+    });
+    const data = JSON.parse(success(cli(app.root, ["check", page])));
+    assert.deepEqual(
+      data.warnings.map(({ rule, guideline }) => [rule, guideline]),
+      [["react/no-raw-db", "First."]],
+    );
+    assert.deepEqual(
+      data.reviews.map(({ rule, guideline }) => [rule, guideline]),
+      [["react-hooks/no-raw-db", "Second."]],
+    );
+  });
+
   test("targeted migration routes JS and TS separately while keeping incoming reports and coverage", () => {
     const page = "src/views/cart.js";
     const target = "src/server/db.ts";
@@ -55,6 +112,21 @@ export function registerSelectionTests({ fixture, cli, files, installed, oxlint,
       [["policy/no-raw-db", page]],
     );
     assert.equal(data.index.selected, 1);
+    writeFileSync(
+      join(app.root, page),
+      `// eslint-disable-next-line policy/no-raw-db\n${config[page]}`,
+    );
+    assert.deepEqual(JSON.parse(success(cli(app.root, ["check", target]))).issues, []);
+    const options = "bretelles.config.ts";
+    writeFileSync(join(app.root, options), config[options].replace("strict:false", "strict:true"));
+    const hidden = cli(app.root, ["check", target]);
+    assert.equal(hidden.status, 1, hidden.stderr + hidden.stdout);
+    assert.deepEqual(
+      JSON.parse(hidden.stdout).issues.map(({ rule, at }) => [rule, at.file, at.line]),
+      [["bretelles/no-lint-disable", page, 1]],
+    );
+    writeFileSync(join(app.root, page), config[page]);
+    writeFileSync(join(app.root, options), config[options]);
     const onlyTs = JSON.parse(success(cli(app.root, ["check", "src/server/other.ts"])));
     assert.deepEqual(
       onlyTs.linters.map((l) => l.checked),

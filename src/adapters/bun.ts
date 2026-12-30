@@ -12,7 +12,8 @@ import {
 } from "../linters/adapter.public.ts";
 import { unconfirmedRules, type FlatNames } from "../linters/flat.public.ts";
 import { eslintReport } from "../linters/eslint-report.public.ts";
-import { canonical, oxlintReport } from "../linters/oxlint-report.public.ts";
+import { oxlintReport } from "../linters/oxlint-report.public.ts";
+import { canonical } from "../linters/oxlint-rules.public.ts";
 
 interface Flags extends PluginFlags {
   /** Select an installed config format explicitly. Omit to use Bun's own configuration discovery. */
@@ -60,7 +61,6 @@ export function bun<C extends object = object>(
     rules: rules === undefined ? {} : rules,
     engine: "bun",
     flavor,
-    ...(flavor === "oxlint" && { canonical }),
     unconfirmed(context) {
       const { files } = context.report;
 

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod";
 import { pathIn, type NativeReport } from "./adapter.public.ts";
+import { canonical } from "./oxlint-rules.public.ts";
 
 const Span = z.object({
   line: z.number().int().positive(),
@@ -21,13 +22,6 @@ const Report = z.object({
     }),
   ),
 });
-
-export function canonical(name: string) {
-  return name
-    .replace(/^eslint\//, "")
-    .replace(/^jsx_a11y\//, "jsx-a11y/")
-    .replace(/^react_perf\//, "react-perf/");
-}
 
 function ruleName(code: string) {
   const match = /^(.+)\(([^()]+)\)$/.exec(code);

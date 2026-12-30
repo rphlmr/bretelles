@@ -87,7 +87,9 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
         if (message)
           context.report({
             node: targetNode,
-            message: incoming ? scopedMessage(message) : message,
+            message: incoming
+              ? scopedMessage(context, { file: from, start: targetNode.loc?.start, message })
+              : message,
           });
 
         return to;

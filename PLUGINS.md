@@ -102,8 +102,9 @@ in `**/vite.config.ts`. Start with a [review warning](./LINTERS.md#keep-reviews-
 when the same method name has other meanings.
 
 - `noCallsInCallback` flags `useEffect(() => op.retry(), [])` and `useEffect(op.retry, [])`.
-  It follows direct calls to local functions and `const` functions. A function passed to an
-  event listener stays separate. Methods match by static name on any object. Use
+  It follows direct calls to local functions and `const` functions, including the
+  implementation of an overloaded TypeScript function. A function passed to an event
+  listener stays separate. Methods match by static name on any object. Use
   `argumentIndex: 1` for the second argument. Both callback helpers default to index zero.
 - `noReceiverInCallback` flags `db.transaction(tx => db.insert(table))` and allows
   `db.transaction(tx => tx.insert(table))`. It checks references to the original binding in
