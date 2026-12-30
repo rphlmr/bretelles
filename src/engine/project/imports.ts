@@ -13,6 +13,7 @@ import type {
 
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
 import { readExports } from "./exports.ts";
+import { getAccess, isExpressionWrapper } from "./origins.ts";
 
 interface ImportSite {
   readonly node: ts.Node;
@@ -64,26 +65,33 @@ function getImportSite(node: ts.Node): ImportSite | null {
   return null;
 }
 
-function getMember(node: ts.Identifier): string | null {
-  const { parent } = node;
+function namespaceSelection(node: ts.Identifier, phase: Phase): Selection {
+  let cursor: ts.Node = node;
+  let name: string | null = null;
 
-  if (ts.isQualifiedName(parent) && parent.left === node) {
-    return parent.right.text;
+  // Keep the first member of a qualified type name. A runtime typeof is an expression.
+  while (ts.isQualifiedName(cursor.parent) && cursor.parent.left === cursor) {
+    name ??= cursor.parent.right.text;
+    cursor = cursor.parent;
   }
 
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
-    return parent.name.text;
-  }
+  if (ts.isTypeQueryNode(cursor.parent) || ts.isTypeReferenceNode(cursor.parent))
+    return { name, phase: "type" };
+
+  if (name !== null) return { name, phase };
+
+  while (isExpressionWrapper(cursor.parent) && cursor.parent.expression === cursor)
+    cursor = cursor.parent;
+
+  const { parent } = cursor;
 
   if (
-    ts.isElementAccessExpression(parent) &&
-    parent.expression === node &&
-    ts.isStringLiteralLikeNode(parent.argumentExpression)
-  ) {
-    return parent.argumentExpression.text;
-  }
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+    parent.expression === cursor
+  )
+    name = getAccess(parent)?.key ?? null;
 
-  return null;
+  return { name, phase };
 }
 
 interface Namespace {
@@ -131,9 +139,16 @@ function readNamespaceUses(
     const symbol = symbols[index];
     const namespace = symbol && owners.get(symbol.id);
 
-    if (namespace && namespace.name !== use && !ts.isExportSpecifier(use.parent)) {
-      namespace.selections.push({ name: getMember(use), phase: namespace.phase });
-    }
+    if (!namespace || namespace.name === use || ts.isExportSpecifier(use.parent)) continue;
+
+    // A type declaration can share a symbol with the imported namespace.
+    if (
+      (ts.isTypeAliasDeclaration(use.parent) || ts.isInterfaceDeclaration(use.parent)) &&
+      use.parent.name === use
+    )
+      continue;
+
+    namespace.selections.push(namespaceSelection(use, namespace.phase));
   }
 }
 

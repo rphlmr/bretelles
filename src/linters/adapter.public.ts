@@ -3,7 +3,7 @@ import { delimiter, join, posix } from "node:path";
 import * as z from "zod";
 
 import { isRecord } from "../engine/config/validation.public.ts";
-import { assertCoverage } from "../definitions/selection.public.ts";
+import { checkedReports } from "../definitions/selection.public.ts";
 import {
   sharedSources,
   type Guidance,
@@ -347,7 +347,7 @@ export function createLinter(adapter: Adapter): Linter {
     };
     const plugins = discover({ ...input, root, env }, adapter);
 
-    if (file && plugins.inventory && !plugins.inventory.includes(file)) return;
+    if (file && plugins.inventory && !plugins.inventory.files.includes(file)) return;
 
     const sources =
       input.mode === "rules" ? undefined : sharedSources(input.sources, plugins.sources);
@@ -418,7 +418,6 @@ export function createLinter(adapter: Adapter): Linter {
           env: nativeEnv,
           scope,
           strict: strict ?? false,
-          verify: strict !== undefined,
           discover: input.mode === "discover",
           accepts: scope.length ? accepts : undefined,
           expand,
@@ -456,8 +455,13 @@ export function createLinter(adapter: Adapter): Linter {
 
       if (!prepared) throw new Error(`${label} did not prepare a check.`);
 
-      const report = prepared.run(input);
-      assertCoverage({ root: input.root, scope: input.scope, reports: [report] });
+      const raw = prepared.run(input);
+      const [report = raw] = checkedReports({
+        root: input.root,
+        scope: input.scope,
+        reports: [raw],
+        label,
+      });
 
       return report;
     },

@@ -40,6 +40,10 @@ References outside the checkout do not add project owners.
   runtime destinations can differ for conditional exports. Inline type members preserve their
   own phase, even when the statement retains runtime side effects. These phases describe
   the written syntax. Bretelles does not predict whether a compiler removes an unused import.
+- A namespace selection records the first static member, including through parentheses,
+  assertions and non-null expressions. `type K = typeof api.key` selects `key` as a type.
+  `void typeof api.key` selects it at runtime. Dynamic keys and passing the namespace
+  itself to another function keep the selection open.
 - A dependency records its original specifier, location, kind, requested bindings, phase,
   canonical target when known, and resolution. A workspace subpath can resolve to a file while
   remaining `undeclared`. If the inventory confirms that target, boundary rules see it
@@ -54,7 +58,10 @@ References outside the checkout do not add project owners.
 
 Graph cycles are strongly connected components with one closed witness per component. With types
 enabled, the graph also reports components added or enlarged by type edges. A grouped graph can
-follow named reexports through unowned modules. Ambiguous forwarding is returned separately.
+follow named reexports through unowned modules. A runtime selection follows a single
+`export *` even alongside `export type *`. Multiple possible providers produce an
+ambiguous forwarding entry with a `phase`. A type-only path never contributes a
+runtime cycle. `findCycles` and `cycleFiles` apply `includeTypes` to both kinds of result.
 A scoped scan retains the full graph and selects cycles touching the requested owners or relays.
 The same dependency represents a cycle in full and focused checks so native overrides stay stable.
 

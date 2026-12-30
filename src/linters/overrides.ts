@@ -36,14 +36,15 @@ function matcher(input: Override["files"]) {
   if (!input) return () => undefined;
 
   const tests = input.map((pattern) => {
-    if (/[!()[\]\\|]|\{[^}]*\.\./.test(pattern)) {
-      // Even if we cannot evaluate legacy/[a-z]*.ts, it cannot apply to src/.
-      // Never assume a literal prefix for a negation or parent traversal.
-      const prefix = pattern.split("/").includes("..")
-        ? undefined
-        : /^(?:[\w.@+-]+\/)+/.exec(pattern)?.[0];
+    // Only simple literal lists like *.{js,ts} agree across the native engines.
+    // A globstar inside an alternative can match a different number of directories.
+    const simple = pattern.replace(/\{[\w.@+-]+(?:,[\w.@+-]+)+\}/g, "");
+    const uncertain = /[!()[\]\\|{}]/.test(simple) || /\{[^}]*\.\./.test(pattern);
+    // An unsupported pattern under legacy/ still cannot affect src/.
+    const prefix = pattern.includes("..") ? undefined : /^(?:[\w.@+-]+\/)+/.exec(pattern)?.[0];
+
+    if (uncertain)
       return (file: string) => (prefix && !file.startsWith(prefix) ? false : undefined);
-    }
 
     const glob = new Minimatch(pattern, {
       platform: "linux",
@@ -56,7 +57,14 @@ function matcher(input: Override["files"]) {
       optimizationLevel: 0,
     });
 
-    return (file: string) => glob.match(file);
+    // '?' can count bytes or characters, depending on the host.
+    if (!pattern.includes("?")) return (file: string) => glob.match(file);
+
+    return (file: string) => {
+      if (prefix && !file.startsWith(prefix)) return false;
+
+      return /\P{ASCII}/u.test(file) ? undefined : glob.match(file);
+    };
   });
 
   return (file: string) => {

@@ -303,21 +303,23 @@ export function checkNested(app, { adapter, flavor = adapter }) {
   if (ox) write(".gitignore", "node_modules/\nlayers/views/\n");
   else write("eslint.config.mjs", 'export default [{ignores:["layers/views/**"]}];');
 
-  const explicit = cli("rules", "--file", caller, "--json");
+  assert.deepEqual(JSON.parse(success(cli("rules", "--file", caller, "--json"))), scoped);
+
+  for (const file of ox ? [caller] : [caller, "layers/views"]) {
+    const selected = checkJson(app, { files: [file], status: 1 });
+    assert.deepEqual(
+      selected.issues.map((i) => [i.rule, i.at.file]),
+      [["cart/database", caller]],
+    );
+
+    if (ox) assert.equal(selected.linters[0].checked, 1);
+  }
 
   if (ox) {
-    assert.equal(explicit.status, 2, explicit.stdout + explicit.stderr);
-    assert.match(explicit.stderr, /No linter covers/);
-  } else {
-    assert.deepEqual(JSON.parse(success(explicit)), scoped);
-
-    for (const file of [caller, "layers/views"]) {
-      const selected = checkJson(app, { files: [file], status: 1 });
-      assert.deepEqual(
-        selected.issues.map((i) => [i.rule, i.at.file]),
-        [["cart/database", caller]],
-      );
-    }
+    const directory = cli("check", "layers/views", "--json");
+    assert.equal(directory.status, 2, directory.stderr + directory.stdout);
+    const direct = JSON.parse(success(cli("discover", caller, "--json")));
+    assert.deepEqual(direct.rules, scoped.rules);
   }
 
   const ignored = checkJson(app, { files: [target] });

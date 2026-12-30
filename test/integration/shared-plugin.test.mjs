@@ -113,6 +113,47 @@ test("a default factory keeps missing registrations visible in full and targeted
   assert.equal(check(["routes.ts"]).failed, false);
 });
 
+test("a targeted cycle check applies the type policy to each ambiguous owner", () => {
+  const caller = "src/a/main.ts";
+  const relay = "shared/index.ts";
+  const a = "src/a/public.ts";
+  const b = "src/b/public.ts";
+  const c = "src/c/public.ts";
+  const project = {
+    [caller]: 'import { run, type Fee } from "../../shared/index.js"; run(); export type F = Fee;',
+    [a]: "export const id = 1;",
+    [b]: "export const run = () => 1; export type Fee = number;",
+    [c]: "export type Rate = number;",
+    "src/b/back.ts": 'import { id } from "../a/public.js"; void id;',
+    [relay]: 'export type * from "../src/c/public.js"; export * from "../src/b/public.js";',
+    "policy.mjs": `import {definePlugin, defineRules, noCycles} from "bretelles/plugin";
+      const options = {groupBy:"src/*", followReexports:true};
+      export default definePlugin({ name: "org", sources: {}, rules: defineRules({
+        values: { guideline: "Break runtime cycles.", rule: noCycles({...options,includeTypes:false}) },
+        all: { guideline: "Check type boundaries.", rule: noCycles({...options,includeTypes:true}) },
+      }) });`,
+    ".oxlintrc.json": JSON.stringify({
+      categories: { correctness: "off" },
+      jsPlugins: ["./policy.mjs"],
+      rules: { "org/values": "error", "org/all": "warn" },
+    }),
+  };
+  const check = (scope) => runLint(oxlint(), { ...installed, files: project, scope });
+  const full = check([]);
+  assert.deepEqual(findings(full), ["org/all", "org/all", "org/values"]);
+  const runtime = check([b]);
+  assert.deepEqual(findings(runtime), findings(full));
+  assert.match(
+    runtime.findings.find((item) => item.rule === "org/values").message,
+    /Owner import cycle/,
+  );
+  const onlyTypes = check([c]);
+  assert.equal(onlyTypes.failed, false);
+  assert.deepEqual(findings(onlyTypes), ["org/all"]);
+  assert.equal(onlyTypes.findings[0].at.file, caller);
+  assert.match(onlyTypes.findings[0].message, /Cannot resolve forwarded owner/);
+});
+
 test("the installed plugin reports two errors, allows the loader and follows an incoming import", () => {
   assert.deepEqual(findings(checkInstall()), Object.keys(rules).toSorted());
   assert.deepEqual(findings(checkInstall(["src/loaders/cart.js"])), []);

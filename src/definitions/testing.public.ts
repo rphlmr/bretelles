@@ -17,7 +17,7 @@ import { sharedSources, type Linter, type LinterReport } from "../linters.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { PackageNameSchema, ProjectPathSchema } from "./contract.public.ts";
 import { installedPackage } from "./node.public.ts";
-import { assertCoverage } from "./selection.public.ts";
+import { checkedReports } from "./selection.public.ts";
 
 function initGit(directory: string) {
   const env = Object.fromEntries(
@@ -129,8 +129,8 @@ export function runLint(
   if (options?.from === "git" && !fixture.from && sources?.from !== "git") initGit(root);
 
   const project = options && readProject({ ...options, root, scope, allowTargetScope: true });
-  const report = prepared.run({ root, scope, strict, ...(project && { snapshot: { project } }) });
-  assertCoverage({ root, scope, reports: [report] });
+  const raw = prepared.run({ root, scope, strict, ...(project && { snapshot: { project } }) });
+  const [report = raw] = checkedReports({ root, scope, reports: [raw], label: prepared.name });
 
   return project ? { ...report, selected: project.selected } : report;
 }

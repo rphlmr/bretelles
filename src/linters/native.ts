@@ -54,7 +54,7 @@ export function localCommand(input: {
   };
 }
 
-export function listNativeFiles(adapter: Runner, context: Context & { paths?: readonly string[] }) {
+function listNativeFiles(adapter: Runner, context: Context & { paths?: readonly string[] }) {
   const { root, paths = [] } = context;
   const { label } = adapter;
 
@@ -77,6 +77,37 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
     );
 
   return Array.from(list.records("\n"), (file) => pathIn(root, file));
+}
+
+export interface NativeInventory {
+  readonly files: readonly string[];
+  /** Files accepted only when passed explicitly, absent from automatic discovery. */
+  readonly reopened: readonly string[];
+}
+
+export function nativeInventory(
+  adapter: Runner,
+  context: Context & { paths?: readonly string[]; explicit?: readonly string[] },
+): NativeInventory {
+  const files = listNativeFiles(adapter, context);
+  const missing = new Set(context.explicit);
+
+  if (!missing.size) return { files, reopened: [] };
+
+  for (const file of files) missing.delete(file);
+
+  // An explicit file can bypass a Git ignore. Never reopen its siblings or
+  // infer that the host will also bypass a native ignore pattern.
+  const paths = [...missing].filter((file) =>
+    lstatSync(join(context.root, file), { throwIfNoEntry: false })?.isFile(),
+  );
+
+  if (!paths.length) return { files, reopened: [] };
+
+  const accepted = listNativeFiles(adapter, { ...context, paths });
+  const reopened = [...new Set(accepted.filter((file) => missing.has(file)))];
+
+  return { files: [...files, ...reopened], reopened };
 }
 
 // ESLint has no --list-files. Routing needs concrete arguments since a directory
@@ -121,7 +152,6 @@ export function runNative(
     traversal,
     warningLimit,
     accepts,
-    verify,
     discover,
   }: Context & {
     scope: readonly string[];
@@ -130,11 +160,10 @@ export function runNative(
     incoming?: string | undefined;
     checkPaths?: ((paths: readonly string[]) => void) | undefined;
     relatedFiles?: ReadonlySet<string> | undefined;
-    inventory?: readonly string[] | undefined;
+    inventory?: NativeInventory | undefined;
     traversal: readonly { directory: string; reopened: boolean }[];
     warningLimit: number | undefined;
     accepts?: ((file: string) => boolean) | undefined;
-    verify: boolean;
     discover: boolean;
   },
 ) {
@@ -149,10 +178,11 @@ export function runNative(
   const paths = scope.map((file) => pathIn(root, file));
   // An explicit path can bypass native ignores. Intersect with the host's discovery
   // before requesting individual reporters. Only the original paths count as selected.
-  const inventory =
-    (relatedFiles || accepts) && adapter.listFiles
-      ? (listed ?? listNativeFiles(adapter, context))
+  const discovery =
+    (expand || accepts) && adapter.listFiles
+      ? (listed ?? nativeInventory(adapter, { ...context, explicit: paths }))
       : undefined;
+  const inventory = discovery?.files;
   // Config discovery records parents before children. An explicit path may
   // reopen a nested package under an excluded ancestor for this pass.
   const visible = (path: string) =>
@@ -196,7 +226,13 @@ export function runNative(
     planned = [...candidates];
   }
 
-  const fallback = roots.length ? [...new Set([".", ...roots, ...(accepts ? [] : paths)])] : [];
+  // Oxlint visits a visible file twice if given both "." and the file.
+  const reopened = discovery?.reopened ?? [];
+  const fallback = roots.length
+    ? [...new Set([".", ...roots, ...(accepts ? [] : paths), ...reopened])]
+    : reopened.length
+      ? [".", ...reopened]
+      : [];
   let files = (planned ?? (expand ? fallback : paths)).map((file) => resolve(root, file));
   const flags = planned ? (adapter.skipIgnoredArgs ?? []) : [];
   checkPaths?.(files);
@@ -249,7 +285,7 @@ export function runNative(
     const checkedPaths =
       planned ??
       inventory ??
-      (!files.length ? listed : undefined) ??
+      (!files.length ? listed?.files : undefined) ??
       listNativeFiles(adapter, { ...context, paths: files });
 
     if (checkedPaths.length !== checked)
@@ -259,10 +295,9 @@ export function runNative(
   }
 
   if (!token && !accepts) {
-    const inspected =
-      strict || discover || (verify && paths.length) ? checkedFiles() : report.files;
+    const inspected = strict || discover || paths.length ? checkedFiles() : report.files;
     const direct =
-      paths.length && verify && inspected
+      paths.length && inspected
         ? [...selectedFiles({ label, paths, inventory: inspected })]
         : undefined;
     return {

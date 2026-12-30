@@ -43,11 +43,12 @@ for (const flavor of ["eslint", "oxlint"] as const) {
                 },
               ],
             };
-      using app = nativeFixture({ program: "bun", output, status: 1 });
+      using app = nativeFixture({ program: "bun", output, status: 1, inventory: [file] });
       const result = bun({ "max-params": guidance }, { flavor, denyWarnings: true }).run({
         root: app.root,
         scope: [file],
       });
+      assert.deepEqual(result.checkedFiles, [file]);
       assert.deepEqual(app.args(), [
         "--no-install",
         "lint",

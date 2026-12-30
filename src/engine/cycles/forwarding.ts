@@ -1,177 +1,160 @@
-import type { Dependency, Forward, Location, Phase, GraphInput } from "../model/contract.public.ts";
-import type { Arc } from "./contract.ts";
+import type {
+  Dependency,
+  Forward,
+  GraphInput,
+  ModuleFacts,
+  Phase,
+} from "../model/contract.public.ts";
+import type { AmbiguousForward, Arc } from "./contract.ts";
 
 interface Projection extends GraphInput {
   readonly sources: ReadonlyMap<string, { readonly owner: string | null }>;
+  readonly selectedOwners: ReadonlyMap<string, string>;
   readonly followReexports: boolean;
   readonly grouped: boolean;
 }
+
 interface Request {
   readonly file: string;
   readonly name: string | null;
   readonly phase: Phase;
+  readonly ambiguousAt: string | undefined;
+  readonly relatedFile: string | undefined;
 }
 
-/** Only ambiguous selections need to consider every export reachable through unowned modules. */
-function hasForeignOwner(input: Projection, { start, file }: { start: string; file: string }) {
-  const reachable = new Set([file]);
+function isRuntime({ member, dependency }: Forward) {
+  return member.phase === "runtime" && dependency.phase === "runtime";
+}
 
-  for (const current of reachable) {
-    const owner = input.sources.get(current)?.owner;
+/** An explicit name wins. A type-only wildcard cannot compete with a runtime provider. */
+function candidates(
+  { forwards, declarations }: Pick<ModuleFacts, "forwards" | "declarations">,
+  { name, phase }: Request,
+) {
+  if (name === null) return forwards;
+
+  const explicit = forwards.find((forward) => forward.exported === name);
+
+  if (explicit) return [explicit];
+
+  if (name === "default" || declarations.has(name)) return [];
+
+  const stars = forwards.filter((forward) => forward.exported === null);
+
+  if (phase === "type") return stars;
+
+  const values = stars.filter(isRuntime);
+
+  return values.length ? values : stars;
+}
+
+/** Follow a single binding, keeping the linear path only up to the first ambiguity. */
+function* providers({ sources, selected, modules }: Projection, first: Request) {
+  const seen = new Set<string>();
+  const relays: string[] = [];
+  const pending = [first];
+
+  for (const request of pending) {
+    const { file, name, phase, ambiguousAt } = request;
+    const relatedFile = request.relatedFile ?? (selected.has(file) ? file : undefined);
+    // A loop may come back with a different phase or cross the requested scope.
+    const key = JSON.stringify([file, name, phase, !!ambiguousAt, !!relatedFile]);
+
+    if (seen.has(key)) continue;
+
+    seen.add(key);
+    const owner = sources.get(file)?.owner;
 
     if (owner) {
-      if (owner !== start) {
-        return true;
-      }
-
+      yield { owner, origin: file, phase, relays, ambiguousAt, relatedFile };
       continue;
     }
 
-    for (const { dependency } of input.modules.get(current)?.forwards ?? []) {
-      if (dependency.target) {
-        reachable.add(dependency.target);
-      }
+    const facts = modules.get(file);
+
+    if (!facts?.forwards.length) continue;
+
+    if (!ambiguousAt) relays.push(file);
+
+    const matches = candidates(facts, request);
+
+    for (const forward of matches) {
+      const destination = forward.dependency.target;
+
+      if (!destination) continue;
+
+      const namespace = forward.exported !== null && forward.member.name === null;
+      const uncertain = name === null || matches.length > 1 || namespace;
+      pending.push({
+        file: destination,
+        name: forward.exported === null ? name : forward.member.name,
+        phase: phase === "runtime" && isRuntime(forward) ? "runtime" : "type",
+        ambiguousAt: ambiguousAt ?? (uncertain ? file : undefined),
+        relatedFile,
+      });
     }
   }
-
-  return false;
-}
-
-function follow(request: Request, forward: Forward): Request | null {
-  const { dependency, exported, member } = forward;
-
-  if (!dependency.target) {
-    return null;
-  }
-
-  return {
-    file: dependency.target,
-    name: exported === null ? request.name : member.name,
-    phase: [request.phase, dependency.phase, member.phase].includes("type") ? "type" : "runtime",
-  };
 }
 
 /** Resolve just the requested name. Unrelated exports of a shared module must not create dependencies. */
 export function projectOwners(input: Projection) {
-  const { sources, selected, modules } = input;
+  const { sources, selected, modules, selectedOwners } = input;
   const arcs: Arc[] = [];
-  const unknown: (Location & { via: string; relatedFile: string })[] = [];
+  const unknown: AmbiguousForward[] = [];
 
   function project(start: string, dependency: Dependency) {
-    const { file, line, column, target, phase } = dependency;
+    const { file, line, column, target } = dependency;
 
-    if (!target) {
-      return;
-    }
+    if (!target) return;
 
     const direct = sources.get(target)?.owner;
 
     if (direct) {
-      if (!input.grouped || direct !== start) {
-        arcs.push({ start, end: direct, dependency, phase, origin: target });
-      }
+      if (!input.grouped || direct !== start)
+        arcs.push({ start, end: direct, dependency, phase: dependency.phase, origin: target });
 
       return;
     }
 
     if (!input.followReexports) return;
 
-    const ambiguous = new Map<string, string>();
+    const ambiguous = new Map<string, AmbiguousForward>();
 
     for (const selection of dependency.selections) {
-      const seen = new Set<string>();
-      const relays: string[] = [];
-      let request: Request | null = { file: target, ...selection };
-      let relatedFile = selected.has(file) ? file : undefined;
+      const first = {
+        file: target,
+        ...selection,
+        ambiguousAt: undefined,
+        relatedFile: selected.has(file) ? file : undefined,
+      };
 
-      while (request) {
-        const via: string = request.file;
-        const key = JSON.stringify([via, request.name, request.phase]);
+      for (const provider of providers(input, first)) {
+        const { owner, origin, phase, relays, ambiguousAt, relatedFile } = provider;
 
-        if (seen.has(key)) {
-          break;
-        }
+        if (owner === start) continue;
 
-        seen.add(key);
-        const owner = sources.get(via)?.owner;
-
-        if (owner) {
-          if (owner !== start) {
-            arcs.push({
-              start,
-              end: owner,
-              dependency,
-              phase: request.phase,
-              origin: via,
-              via: relays,
-            });
-          }
-
-          break;
-        }
-
-        relays.push(via);
-
-        if (selected.has(via)) relatedFile = via;
-
-        const facts = modules.get(via);
-
-        if (!facts || !facts.forwards.length) {
-          break;
-        }
-
-        const name = request.name;
-
-        if (name === null) {
-          if (relatedFile && hasForeignOwner(input, { start, file: via })) {
-            ambiguous.set(via, relatedFile);
-          }
-
-          break;
-        }
-
-        const explicit = facts.forwards.find((forward) => forward.exported === name);
-
-        if (explicit) {
-          if (explicit.member.name === null) {
-            const destination = explicit.dependency.target;
-
-            if (
-              destination &&
-              relatedFile &&
-              hasForeignOwner(input, { start, file: destination })
-            ) {
-              ambiguous.set(via, relatedFile);
-            }
-
-            break;
-          }
-
-          request = follow(request, explicit);
+        if (!ambiguousAt) {
+          arcs.push({ start, end: owner, dependency, phase, origin, via: relays });
           continue;
         }
 
-        if (name === "default" || facts.declarations.has(name)) {
-          break;
-        }
+        const related = relatedFile ?? selectedOwners.get(owner);
+        const previous = ambiguous.get(ambiguousAt);
 
-        const stars = facts.forwards.filter((forward) => forward.exported === null);
+        if (!related || previous?.phase === "runtime" || previous?.phase === phase) continue;
 
-        if (stars.length > 1) {
-          if (relatedFile && hasForeignOwner(input, { start, file: via })) {
-            ambiguous.set(via, relatedFile);
-          }
-
-          break;
-        }
-
-        request = stars[0] ? follow(request, stars[0]) : null;
+        ambiguous.set(ambiguousAt, {
+          file,
+          line,
+          column,
+          via: ambiguousAt,
+          relatedFile: related,
+          phase,
+        });
       }
     }
 
-    for (const [via, relatedFile] of ambiguous) {
-      unknown.push({ file, line, column, via, relatedFile });
-    }
+    for (const issue of ambiguous.values()) unknown.push(issue);
   }
 
   for (const [file, facts] of modules) {

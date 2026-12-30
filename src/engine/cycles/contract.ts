@@ -1,4 +1,12 @@
-import type { Dependency, Phase } from "../model/contract.public.ts";
+import type { Dependency, Location, Phase } from "../model/contract.public.ts";
+
+/** Uncertain owner of a forwarded import, with one selected path that needs this diagnostic. */
+export interface AmbiguousForward extends Location {
+  readonly via: string;
+  readonly relatedFile: string;
+  /** Runtime if any relevant candidate can supply the binding at runtime. */
+  readonly phase: Phase;
+}
 
 /** Each projected edge retains the original statement for actionable cycle reports. */
 export interface Arc {

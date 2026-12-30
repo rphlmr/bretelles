@@ -32,7 +32,7 @@ export function nativeFixture(input: {
         `if (process.argv.includes("--version")) console.log(${JSON.stringify(input.version ?? "1.5.0")});`,
         ...(input.inventory
           ? [
-              `else if (process.argv.includes("--debug=files")) console.log(${JSON.stringify(input.inventory.join("\n"))});`,
+              `else if (process.argv.includes("--debug=files") || process.argv.includes("--list-files")) console.log(${JSON.stringify(input.inventory.join("\n"))});`,
             ]
           : []),
         "else {",

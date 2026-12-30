@@ -27,19 +27,21 @@ export function getPropertyKey(key: ts.Node): string | null {
 }
 
 /** Only unwrap syntax erased before execution. Calls and dynamic keys stay opaque. */
-export function unwrapExpression(expression: ts.Expression) {
-  let node = expression;
-
-  while (
+export function isExpressionWrapper(node: ts.Node) {
+  return (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isTypeAssertion(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node) ||
     ts.isExpressionWithTypeArguments(node)
-  ) {
-    node = node.expression;
-  }
+  );
+}
+
+export function unwrapExpression(expression: ts.Expression) {
+  let node = expression;
+
+  while (isExpressionWrapper(node)) node = node.expression;
 
   return node;
 }
@@ -207,9 +209,7 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
         member = cursor.name.text;
         cursor = cursor.expression;
       } else if (ts.isElementAccessExpression(cursor)) {
-        member = ts.isStringLiteralLikeNode(cursor.argumentExpression)
-          ? cursor.argumentExpression.text
-          : null;
+        member = getAccess(cursor)?.key ?? null;
         cursor = cursor.expression;
       } else if (ts.isTypeReferenceNode(cursor) || ts.isImportTypeNode(cursor)) {
         const kind = getTypeForward(cursor);
@@ -242,15 +242,7 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
       } else if (ts.isQualifiedName(cursor)) {
         member = cursor.right.text;
         cursor = cursor.left;
-      } else if (
-        ts.isParenthesizedExpression(cursor) ||
-        ts.isAsExpression(cursor) ||
-        ts.isSatisfiesExpression(cursor) ||
-        ts.isNonNullExpression(cursor) ||
-        ts.isTypeAssertion(cursor) ||
-        ts.isExpressionWithTypeArguments(cursor) ||
-        ts.isAwaitExpression(cursor)
-      ) {
+      } else if (isExpressionWrapper(cursor) || ts.isAwaitExpression(cursor)) {
         cursor = cursor.expression;
       } else {
         const dependency = edges.get(cursor);

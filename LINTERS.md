@@ -51,10 +51,13 @@ configured adapter fails the lookup. The unfiltered `rules` command stays a root
 It can list guidance even when the plugins require incompatible source selections.
 Use `check` to validate the shared index and review policy.
 
-An explicit path follows the host's own lookup. For example, ESLint can load a child
-config for an explicit file in a directory that `eslint .` skips. Bretelles keeps that
-directory out of automatic searches for callers. For a targeted `discover`, the status
-covers the requested files and any callers that actually report a related violation.
+An explicit path follows the host's own lookup. ESLint can load a child config for
+a file in a directory that `eslint .` skips. Oxlint and Bun in Oxlint mode can accept
+an explicit file under a Git ignore while still enforcing native `ignorePatterns`.
+Selecting that file keeps its ignored siblings out of automatic searches for callers.
+The [source selection](./PROJECT.md#check-a-path) still determines which files participate
+in the index. A targeted `discover` covers the requested files and any callers that
+actually report a related violation.
 
 Run Bretelles from the workspace root if a package inherits lint settings from there.
 To run it from the package, add a local config that imports the shared one. Bretelles
@@ -86,7 +89,8 @@ use distinct aliases or set an explicit guideline for the shared ID.
 File lookup describes configuration before inline directives. ESLint resolves its flat
 config per file. Oxlint exposes ordered overrides. A match in `excludeFiles` skips
 that override and preserves the previous setting. Bretelles applies common file globs
-and leaves ambiguous extended glob syntax unresolved. Bun can omit JS plugin settings
+like `**/*.{js,ts}`. When a pattern such as `{src/**,packages/**}` could change the
+answer and the native match is uncertain, it reports `unknown`. Bun can omit JS plugin settings
 from its printed config, so Bretelles also reads registered settings. For a multi-file
 Bun run, `discover` avoids a separate process for each file. A native finding always
 confirms activation. The root catalog makes no claim about activation.
@@ -346,9 +350,13 @@ Its `PrepareInput` includes the trusted `root`, optional `sources` and a mode.
 | `check`, `discover` | Prepare the adapter for `scope`. An empty array selects the full project. Include effective `guidance` in the report for `discover`. |
 
 Return a prepared `Linter` with `sources` when it needs the shared snapshot.
-Report the native visit count in `checked`. For targeted routing, include the requested
-paths actually checked in `checkedFiles`. Omit additional callers from that array.
-The CLI uses it for coverage and keeps it out of the JSON output.
+Report the total visit count in `checked`, including extra callers.
+For every nonempty `scope`, return `checkedFiles` with the checkout-relative paths of
+files visited within that scope. A directory request needs the paths of its checked
+files. Use `[]` when this adapter covered none of the request. The CLI and `runLint`
+validate the combined coverage and reject missing paths or inconsistent counts.
+The CLI keeps the list out of the JSON output. Full checks can omit `checkedFiles`
+and must visit at least one file across all adapters.
 
 ## Keep reviews separate from violations
 

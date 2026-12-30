@@ -14,7 +14,7 @@ import {
 import { readProject } from "./project.ts";
 import { defineBretelles, type ConfigInput } from "./config.ts";
 import type { Finding } from "./diagnostics.ts";
-import { assertCoverage, pathIn } from "./definitions/selection.public.ts";
+import { checkedReports, pathIn } from "./definitions/selection.public.ts";
 import { ProjectPathSchema } from "./definitions/contract.public.ts";
 
 const usage = `Usage: bretelles [check|discover|explain] [options] [path ...]
@@ -346,16 +346,19 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       return 0;
     }
 
-    const reports = linters.map((linter) => ({
-      name: linter.name,
-      ...linter.run({
-        root,
-        scope: options.scope,
-        strict: config.strict,
-        ...(linter.sources && project && { snapshot: { project } }),
-      }),
-    }));
-    assertCoverage({ root, scope: options.scope, reports });
+    const reports = checkedReports({
+      root,
+      scope: options.scope,
+      reports: linters.map((linter) => ({
+        name: linter.name,
+        ...linter.run({
+          root,
+          scope: options.scope,
+          strict: config.strict,
+          ...(linter.sources && project && { snapshot: { project } }),
+        }),
+      })),
+    });
     const configWarnings = reports.flatMap((report) =>
       (report.configWarnings ?? []).map((message) => ({ linter: report.name, message })),
     );

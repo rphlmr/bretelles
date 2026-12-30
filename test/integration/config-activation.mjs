@@ -50,6 +50,62 @@ export function registerActivationTests({ fixture, cli }) {
 
   for (const host of ["oxlint", "bun"]) {
     test(
+      `${host} leaves ambiguous brace and character overrides to native lint`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const file = "src/views/misc/app.js";
+        const unicode = "src/界.js";
+        const ambiguous = ["{src/**,packages/**}"];
+        const rules = {
+          "no-debugger": "error",
+          "no-alert": "error",
+          "no-console": "error",
+          "no-eval": "error",
+          "no-var": "error",
+        };
+        const guidance = Object.fromEntries(
+          Object.keys(rules).map((id) => [id, { guideline: "Check the override." }]),
+        );
+        using app = fixture({
+          "bretelles.config.mts": `import {${host}} from "bretelles/${host}";
+            export default {linters:[${host}(${JSON.stringify(guidance)})]};`,
+          ".oxlintrc.json": JSON.stringify({
+            categories: { correctness: "off" },
+            rules,
+            overrides: [
+              { files: ambiguous, rules: { "no-debugger": "off" } },
+              { files: ["src/**"], excludeFiles: ambiguous, rules: { "no-alert": "off" } },
+              { files: ["{src,packages}/**/*.{js,ts}"], rules: { "no-console": "off" } },
+              { files: ["src/?.js"], rules: { "no-eval": "off" } },
+              { files: ["src/views/misc/{app}.js"], rules: { "no-var": "off" } },
+            ],
+          }),
+          [file]: "debugger; alert('test'); console.log(0);",
+          [unicode]: "export {};",
+        });
+        const statuses = (path) =>
+          Object.fromEntries(
+            JSON.parse(success(cli(app.root, ["rules", "--file", path]))).rules.map(
+              ({ name, status }) => [name.split("/").at(-1), status],
+            ),
+          );
+        const lookup = statuses(file);
+        assert.equal(lookup["no-debugger"], "unknown");
+        assert.equal(lookup["no-alert"], "unknown");
+        assert.equal(lookup["no-console"], "disabled");
+        assert.equal(lookup["no-var"], "unknown");
+        const other = statuses(unicode);
+        assert.equal(other["no-eval"], "unknown");
+        assert.equal(other["no-var"], "enabled");
+        const report = JSON.parse(success(cli(app.root, ["discover", file])));
+        assert.deepEqual(
+          report.issues.map(({ rule }) => rule),
+          [host === "oxlint" ? "no-debugger" : "no-alert"],
+        );
+      },
+    );
+
+    test(
       `${host} skips excluded override paths without dropping them from native coverage`,
       host === "bun" ? bunTests() : {},
       () => {

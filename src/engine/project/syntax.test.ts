@@ -89,6 +89,45 @@ await test("signature facts preserve caller, import origins, typed contracts and
   assert.ok(signatures.find((s) => s.name === "constructor")?.decorated);
 });
 
+await test("namespace selections retain the first member and its syntactic phase", () => {
+  using fixture = makeProject({
+    "api.ts": "export class Base {} export interface Row {} export const deep = { key: 1 };",
+    "use.ts": [
+      'import * as api from "./api.js";',
+      "type Module = typeof api; type Key = typeof api.deep.key;",
+      "type Row = api.Row; interface View extends api.Row {}",
+      "class Table extends api.Base implements api.Row {}",
+      "void typeof api.deep.key;",
+      'export const table = (api as typeof api)["Base" as const];',
+      "import Alias = api.Base; new Alias();",
+    ].join("\n"),
+    "types.ts": 'import type * as api from "./api.js"; type Row = api.Row; export type { api };',
+  });
+  const project = fixture.scan();
+  const selections = (file: string) =>
+    project.modules.get(file)?.dependencies[0]?.selections.map(({ name, phase }) => [name, phase]);
+  assert.deepEqual(selections("use.ts"), [
+    [null, "type"],
+    ["deep", "type"],
+    ["Row", "type"],
+    ["Row", "type"],
+    ["Base", "runtime"],
+    ["Row", "type"],
+    ["deep", "runtime"],
+    ["Base", "runtime"],
+    [null, "type"],
+    ["Base", "runtime"],
+  ]);
+  assert.deepEqual(selections("types.ts"), [
+    ["Row", "type"],
+    [null, "type"],
+  ]);
+  assert.deepEqual(project.modules.get("use.ts")?.forwards[0]?.member, {
+    name: "Base",
+    phase: "runtime",
+  });
+});
+
 await test("a destructuring default resolves its own binding independently of the shorthand target", () => {
   using fixture = makeProject({
     "lib.ts": "export const version = 1;",

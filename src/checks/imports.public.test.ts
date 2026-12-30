@@ -111,6 +111,39 @@ await test("Type-only members can belong to a declaration that still loads the m
   assert.deepEqual(lines("member"), [1, 2, 3, 4, 5]);
 });
 
+await test("namespace selections distinguish a static receiver from a value escaping at runtime", () => {
+  const file = "src/api.ts";
+  using app = createFixture({
+    files: {
+      [file]: "export const safe=1, secret=2;",
+      "src/use.ts": [
+        'import * as api from "./api.js";',
+        "type api = { label: string };",
+        'export const value = api["safe" as const];',
+        "void (api).safe; void api!.safe; void (api as typeof api).safe;",
+        "void (api satisfies typeof api).safe; type T = typeof api.secret;",
+        "function local(api: typeof value) { return api; }",
+      ].join("\n"),
+      "src/direct.ts": 'import * as api from "./api.js"; void (api).secret;',
+      "src/key.ts": 'import * as api from "./api.js"; const k = "safe"; void api[k as "safe"];',
+      "src/call.ts": 'import * as api from "./api.js"; void Object(api).safe;',
+      "src/reexport.ts": 'import * as api from "./api.js"; export {api};',
+      "src/type.ts": 'import * as api from "./api.js"; export type {api};',
+      "src/merged.ts": 'import * as api from "./api.js"; interface api {} void api.safe;',
+    },
+  });
+  const rules = defineRules({
+    secret: { guideline: "Use safe.", rule: noRuntimeImport({ to: file, member: "secret" }) },
+  });
+  const findings = visitFixture(rules, { root: app.root, scope: [file] });
+  assert.deepEqual(findings.map(({ at }) => at.file).toSorted(), [
+    "src/call.ts",
+    "src/direct.ts",
+    "src/key.ts",
+    "src/reexport.ts",
+  ]);
+});
+
 await test("A runtime boundary matches exact paths and names, excluding allowed callers even in incoming scans", () => {
   using app = createFixture({
     files: {

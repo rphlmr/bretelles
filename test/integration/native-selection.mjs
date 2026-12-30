@@ -17,6 +17,162 @@ const boundaryConfig = (text, severity) => `
 
 // These scenarios share one packed SDK and plugin, but each gets a fresh checkout.
 export function registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint }) {
+  test("custom adapter coverage must account for each targeted path across hosts", () => {
+    const config = "bretelles.config.ts";
+    const page = "app/page.ts";
+    const main = "api/main.js";
+    using app = fixture({ [page]: "", [main]: "" });
+
+    function adapters(...reports) {
+      writeFileSync(
+        join(app.root, config),
+        `export default {
+        linters:${JSON.stringify(reports)}.map((report,i)=>({
+          name:"host"+i, supportsStrict:true,
+          run:()=>({failed:false,findings:[],...report}),
+        })),
+      };`,
+      );
+    }
+
+    function incomplete(...args) {
+      const result = cli(app.root, args);
+      assert.equal(result.status, 2, result.stderr + result.stdout);
+
+      return result.stderr;
+    }
+
+    adapters({ checked: 0 });
+    assert.match(incomplete("check"), /checked no files/i);
+    assert.match(incomplete("check", page), /host0.*checkedFiles/);
+    adapters({ checked: 1, checkedFiles: [page] }, { checked: 0 });
+    success(cli(app.root, ["check"]));
+    assert.match(incomplete("discover", page), /host1.*checkedFiles/);
+    adapters({ checked: 2, checkedFiles: [page, page] }, { checked: 0, checkedFiles: [] });
+    success(cli(app.root, ["check", "app", page]));
+    assert.match(incomplete("check", page, main), /api\/main\.js/);
+    adapters({ checked: 2, checkedFiles: [page, main] }, { checked: 1, checkedFiles: [main] });
+    success(cli(app.root, ["check", "app", "api", main]));
+  });
+
+  test("runLint rejects incomplete custom adapter contracts without requiring physical files", () => {
+    const file = "virtual/[id].ts";
+    function run(report) {
+      return runLint(
+        { name: "virtual", run: () => ({ failed: false, findings: [], ...report }) },
+        { files: {}, scope: ["virtual", file] },
+      );
+    }
+
+    assert.throws(() => run({ checked: 1 }), /checkedFiles/);
+    assert.throws(() => run({ checked: 1, checkedFiles: [file, "other.ts"] }), /checkedFiles/);
+    assert.throws(() => run({ checked: 1, checkedFiles: "file" }), /checkedFiles/);
+
+    for (const checked of [NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      assert.throws(() => run({ checked, checkedFiles: [file] }), /checked/);
+
+    for (const path of [
+      "",
+      ".",
+      "..",
+      "lib/",
+      "lib/.",
+      "lib/..",
+      "../outside.ts",
+      "/root.ts",
+      "C:bad.ts",
+      "\\\\root\\share",
+      "bad\0.ts",
+      false,
+    ])
+      assert.throws(() => run({ checked: 2, checkedFiles: [file, path] }), /checkedFiles/);
+
+    const result = run({ checked: 2, checkedFiles: [`./${file}`, file, "extra.js"] });
+    assert.deepEqual(result.checkedFiles, [file]);
+  });
+
+  for (const host of ["oxlint", "bun"]) {
+    const options = host === "bun" ? bunTests() : {};
+    const config = `import {${host}} from "bretelles/${host}";
+      export default {linters:[${host}({"no-debugger":{guideline:"Remove breakpoints."}},${host === "bun" ? '{flavor:"oxlint"}' : "{}"})]};`;
+    const file = "src/views/cart.js";
+    const target = "src/db.js";
+    const settings = { categories: { correctness: "off" }, rules: { "no-debugger": "error" } };
+
+    test(
+      `${host} reopens only a gitignored file explicitly requested during an indexed check`,
+      options,
+      () => {
+        const native = {
+          ...settings,
+          jsPlugins: ["./lint.mjs"],
+          rules: { ...settings.rules, "views/inspect": "error" },
+        };
+        using app = fixture({
+          "bretelles.config.ts": config,
+          ".gitignore": "node_modules/\nsrc/views/\n",
+          ".oxlintrc.json": JSON.stringify(native),
+          "lint.mjs": `import {definePlugin, defineRules, onProject} from "bretelles/plugin";
+          export default definePlugin({ name:"views", sources:{include:["src/**"]}, rules:defineRules({
+            inspect:{guideline:"Inspect the project.",rule:onProject(()=>[])},
+          }) });`,
+          [file]: "debugger;",
+          [target]: "debugger;",
+          "src/views/other.js": "debugger;",
+        });
+        const inspect = (...paths) => {
+          const result = cli(app.root, ["check", ...paths]);
+          assert.equal(result.status, 1, result.stderr + result.stdout);
+          const { issues, linters } = JSON.parse(result.stdout);
+          assert.deepEqual(
+            issues.map((issue) => issue.at.file).toSorted(),
+            paths.toSorted((a, b) => a.localeCompare(b)),
+          );
+
+          return linters[0].checked;
+        };
+        const ordinary = inspect(target);
+        assert.equal(inspect(file), ordinary + 1);
+        assert.equal(inspect(target, file), ordinary + 1);
+        writeFileSync(
+          join(app.root, ".oxlintrc.json"),
+          JSON.stringify({
+            ...native,
+            ignorePatterns: ["src/views/**"],
+          }),
+        );
+
+        for (const args of [
+          ["rules", "--file", file],
+          ["check", file],
+        ]) {
+          const result = cli(app.root, args);
+          assert.equal(result.status, 2, result.stderr + result.stdout);
+          assert.match(result.stderr, /No linter covers|checked no files/);
+        }
+      },
+    );
+
+    test(
+      `${host} limits explicit Oxlint rule lookup to the requested file's configs`,
+      options,
+      () => {
+        using app = fixture({
+          "bretelles.config.ts": config,
+          ".oxlintrc.json": JSON.stringify(settings),
+          "unrelated/.oxlintrc.json": "{invalid",
+          "unrelated/example.js": "debugger;",
+          [file]: "debugger;",
+        });
+        const result = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+        assert.equal(
+          result.rules.find((entry) => entry.name === `${host}/no-debugger`)?.status,
+          "enabled",
+        );
+      },
+    );
+  }
+
   for (const host of ["eslint", "bun"]) {
     test(
       `${host} refuses a parent ESLint config before it executes outside the checkout`,

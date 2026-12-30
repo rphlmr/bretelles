@@ -31,9 +31,9 @@ export type LinterFailure =
 
 /** The complete result of one native check, including unmapped findings. */
 export interface LinterReport {
-  /** Number of files inspected by the native linter. */
+  /** Total number of files inspected by the native linter, including extra reporters. */
   readonly checked: number;
-  /** Requested files actually checked by this host, excluding extra cross-file reporters. */
+  /** Root-relative files checked within the request. Required for every non-empty scope, even when empty ([]). */
   readonly checkedFiles?: readonly string[];
   /** Rule status over this selection when the caller requests discovery. */
   readonly guidance?: readonly Guidance[];

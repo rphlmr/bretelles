@@ -1,7 +1,7 @@
 import type { GraphInput, Location, Phase } from "./model/contract.public.ts";
 import { projectOwners } from "./cycles/forwarding.ts";
 import { findCycles, closeLoop } from "./cycles/components.ts";
-import type { Arc } from "./cycles/contract.ts";
+import type { AmbiguousForward, Arc } from "./cycles/contract.ts";
 
 /** Collapse files into owner groups, such as features. Imports within a group are ignored. */
 export type Grouping = {
@@ -42,7 +42,7 @@ export interface Graph {
   /** Directed imports after grouping and optional re-export traversal. */
   readonly edges: readonly Arc[];
   /** Unresolved re-exports. A selected file on the path can differ from the ambiguous relay. */
-  readonly ambiguous: readonly (Location & { via: string; relatedFile: string })[];
+  readonly ambiguous: readonly AmbiguousForward[];
   /** One witness per cyclic component that touches the selection. Set includeTypes to catch type-only cycles. */
   cycles(options: CycleOptions): readonly Cycle[];
 }
@@ -70,6 +70,7 @@ export function buildGraph(input: GraphInput, grouping?: Grouping): Graph {
 
   const { arcs, ambiguous } = projectOwners({
     sources,
+    selectedOwners: relevant,
     selected,
     modules,
     grouped: !!grouping,

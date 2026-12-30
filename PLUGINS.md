@@ -561,6 +561,10 @@ const noDatabaseType = noImports({
 });
 ```
 
+With `import * as db`, `(db as typeof db).connect()` selects `connect` at runtime.
+`type Connection = db.DB` selects `DB` as a type. A dynamic key such as `db[method]`
+can refer to any member.
+
 To match any explicit type dependency in a custom condition, test
 `edge.phase === "type" || edge.selections.some(s => s.phase === "type")`.
 

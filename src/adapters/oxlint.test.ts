@@ -249,6 +249,7 @@ await test("Oxlint one process handles multiple annotations without filtering un
     program: "oxlint",
     output: { number_of_files: 1, diagnostics },
     status: 1,
+    inventory: [file],
     files: { [file]: "debugger;" },
   });
   const linter = oxlint(
@@ -262,6 +263,7 @@ await test("Oxlint one process handles multiple annotations without filtering un
     },
   );
   const result = linter.run({ root: app.root, scope: [file] });
+  assert.deepEqual(result.checkedFiles, [file]);
   assert.deepEqual(app.args(), [
     "--format",
     "json",

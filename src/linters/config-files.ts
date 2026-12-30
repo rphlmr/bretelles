@@ -12,7 +12,7 @@ import {
   type Engine,
   type Format,
 } from "./config-root.ts";
-import { listNativeFiles, type Context, type Runner } from "./native.ts";
+import { nativeInventory, type Context, type NativeInventory, type Runner } from "./native.ts";
 import { execFileSync } from "node:child_process";
 
 export type { ConfigFile } from "./config-root.ts";
@@ -31,7 +31,7 @@ export interface Host extends Runner {
 interface Selection {
   configs: ConfigFile[];
   format: Format | undefined;
-  inventory?: string[];
+  inventory?: NativeInventory;
   explicit?: string[];
   roots?: string[];
   checkPaths?: ((paths: readonly string[]) => void) | undefined;
@@ -145,7 +145,7 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
 
   const explicit = kind === "eslint" ? scope : [];
   // An explicit ESLint path can have its own config inside a globally ignored
-  // directory. Oxlint keeps its normal inventory even for explicit paths.
+  // directory. Bun needs that config's root for additional reporters.
   const roots = new Set<string>();
 
   if (engine === "bun" && explicit.length) {
@@ -158,19 +158,20 @@ export function configFiles(context: Context & PrepareInput, host: Host): Select
     }
   }
 
-  const paths =
-    kind === "eslint" && file
-      ? [file]
-      : explicit.length
-        ? [...new Set([".", ...explicit.filter(Boolean), ...roots])]
-        : [];
-  const inventory = host.listFiles ? listNativeFiles(host, { ...context, paths }) : undefined;
+  const paths = file
+    ? [file]
+    : explicit.length
+      ? [...new Set([".", ...explicit.filter(Boolean), ...roots])]
+      : [];
+  const inventory = host.listFiles
+    ? nativeInventory(host, { ...context, paths, explicit: kind === "oxlint" ? scope : [] })
+    : undefined;
 
-  if (file && inventory && !inventory.includes(file))
+  if (file && inventory && !inventory.files.includes(file))
     return { configs: [], inventory, format: kind };
 
   for (const dir of matches) {
-    if (inventory && !inventory.some((path) => path.startsWith(`${dir}/`))) continue;
+    if (inventory && !inventory.files.some((path) => path.startsWith(`${dir}/`))) continue;
 
     const nested = find(join(root, dir), kind);
 
