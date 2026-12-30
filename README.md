@@ -57,8 +57,30 @@ for [`reviewWarnings`](./LINTERS.md#keep-reviews-separate-from-violations).
 You can also [annotate existing rules](./LINTERS.md#annotate-an-existing-config) in any
 supported linter, including a project using JSON. Bretelles retains native findings even when they have no guideline.
 By default, [strict mode](./LINTERS.md#strict-mode) rejects inline lint configuration
-in checked JavaScript and TypeScript files. Scope exceptions to the relevant paths
+in checked JavaScript, TypeScript and configured component files. Scope exceptions to the relevant paths
 with `files` in ESLint or `overrides` in Oxlint.
+
+## Check Vue, Svelte and Astro files
+
+Choose the formats your app uses. Install each selected compiler alongside Bretelles.
+Keep your existing framework presets and native rules.
+
+```ts
+// bretelles.config.ts
+import { defineBretelles } from "bretelles";
+import { eslint } from "bretelles/eslint";
+import { astro, svelte, vue } from "bretelles/formats";
+
+export default defineBretelles({
+  formats: [vue(), svelte(), astro()],
+  linters: [eslint()],
+});
+```
+
+For example, `bretelles check src/server/db.ts` can find a forbidden import
+in an Astro client script while allowing the same import in the server frontmatter.
+The [plugin rule](./PLUGINS.md#check-a-component-import) runs under the importer's
+native settings. See [compiler dependencies and linter coverage](./LINTERS.md#component-formats).
 
 ## Give agents a starting point
 

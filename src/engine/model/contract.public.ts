@@ -1,3 +1,5 @@
+import type { ComponentLayout, ComponentRegion } from "../../formats/positions.public.ts";
+
 /** A source location relative to the project root. Lines and UTF-16 columns start at one. */
 export interface Location {
   /** Source path from the project root using forward slashes. */
@@ -21,6 +23,8 @@ export interface Selection {
 
 /** Facts about an import before applying the project's boundary rules. */
 export interface Dependency extends Location {
+  /** Script or template that introduced this dependency, when the source is a component. */
+  readonly region?: ComponentRegion;
   /** Syntax that introduced the edge, including dynamic imports and re-exports. */
   readonly kind:
     | "import"
@@ -202,6 +206,8 @@ export interface DirectExport extends Location {
 
 /** The graph only retains facts needed for analysis. No compiler handles escape the scan. */
 export interface ModuleFacts {
+  /** @internal Coordinates used to translate native processor visits. */
+  readonly component?: ComponentLayout;
   /** Named runtime declarations with their location and local usage. */
   readonly directExports: readonly DirectExport[];
   /** Functions, methods, constructors and function types. Check the caller before changing a callback's parameters. */

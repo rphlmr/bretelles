@@ -41,8 +41,11 @@ export function createSyntaxReader({
   checker,
   valueSymbols,
   locate,
-}: Pick<ModuleInput, "file" | "source" | "checker" | "valueSymbols"> & { locate: Locate }) {
-  const localUses = createLocalUseReader({ source, valueSymbols, locate });
+  componentReads,
+}: Pick<ModuleInput, "file" | "source" | "checker" | "valueSymbols" | "componentReads"> & {
+  locate: Locate;
+}) {
+  const localUses = createLocalUseReader({ source, valueSymbols, locate, componentReads });
   const globals = createGlobalReader({ valueSymbols, locate });
   const signatures: Signature[] = [];
   const objects: ObjectLiteral[] = [];

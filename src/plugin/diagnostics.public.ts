@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { handleInvalidPromise } from "../engine/config/sync.public.ts";
-import type { NativeContext, Position, ProjectIssue } from "./contract.ts";
+import type { NativeContext, PluginFile, Position, ProjectIssue } from "./contract.ts";
+import { componentMessage, componentVisit } from "./component.ts";
 
 export function diagnosticMessage(value: unknown): string {
   if (typeof value === "string" && value.trim()) return value;
@@ -31,15 +32,31 @@ export function projectAdvice(message: string, guideline: string) {
 
 /** Convert the project’s one-based location to the native context’s zero-based column. */
 export function reportAt(
-  context: NativeContext,
+  { context, input }: { context: NativeContext; input: PluginFile },
   { at, message, guideline, related }: ProjectIssue,
 ) {
-  const start = { line: at.line, column: at.column - 1 };
+  const visit = componentVisit(input);
+  const original = { line: at.line, column: at.column - 1 };
+  const anchor = at.line === 1 && at.column === 1;
+  const start = !visit || (anchor && visit.fileStart) ? original : visit.local(at);
+
+  if (!start) return;
+
   const detail =
     guideline === undefined ? message : `${message}${advice}${diagnosticMessage(guideline)}`;
+  const nativeMessage = related
+    ? scopedMessage(context, {
+        file: at.file,
+        start: original,
+        message: detail,
+        component: !!visit,
+      })
+    : detail;
   context.report({
     loc: { start, end: start },
-    message: related ? scopedMessage(context, { file: at.file, start, message: detail }) : detail,
+    message: visit
+      ? componentMessage({ visit, context, at, message: nativeMessage })
+      : nativeMessage,
   });
 }
 
@@ -47,7 +64,12 @@ export function reportAt(
 // of incoming reports that a directive could hide, before the host filters them.
 export function scopedMessage(
   context: NativeContext,
-  { file, start, message }: { file: string; start: Position | undefined; message: string },
+  {
+    file,
+    start,
+    message,
+    component,
+  }: { file: string; start: Position | undefined; message: string; component?: boolean },
 ) {
   const token = process.env.BRETELLES_SCOPE_TOKEN;
   const trace = process.env.BRETELLES_INCOMING_REPORTS;
@@ -56,9 +78,10 @@ export function scopedMessage(
     const source = context.sourceCode;
 
     if (
-      "text" in source &&
-      typeof source.text === "string" &&
-      /(?:eslint|oxlint)-disable/.test(source.text)
+      component ||
+      ("text" in source &&
+        typeof source.text === "string" &&
+        /(?:eslint|oxlint)-disable/.test(source.text))
     ) {
       // Host JSON may use different line breaks and byte columns from the visitor.
       const report = {

@@ -66,7 +66,7 @@ export interface Origin {
 export interface ImportRequest {
   readonly literal: ts.StringLiteralLikeNode;
   readonly phase: Phase;
-  readonly mode: "module" | "require";
+  readonly mode: "module" | "require" | "import";
 }
 
 /** A mixed import can use different type and runtime exports at the same site. */
@@ -74,6 +74,10 @@ export type ResolvePhase = (phase: Phase) => Pick<Dependency, "target" | "resolu
 
 /** Resolve each import against the configuration of its own file. */
 export interface ModuleInput {
+  readonly region?: Dependency["region"];
+  /** References outside the script that owns a component binding. */
+  readonly componentReads?: (name: string) => ReadonlySet<string | null> | undefined;
+  readonly inheritedRequire?: boolean;
   readonly sources: ReadonlyMap<string, Source>;
   readonly file: string;
   readonly source: ts.SourceFile;

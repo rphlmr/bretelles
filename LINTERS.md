@@ -284,6 +284,99 @@ reporters do not satisfy that requirement. This applies even with `strict: false
 An adapter without `files` keeps responsibility for the whole request. For a full
 `bretelles check` without paths, each host uses its own native file selection.
 
+## Component formats
+
+JavaScript and TypeScript work by default. Add the [format builders](./README.md#check-vue-svelte-and-astro-files)
+to `defineBretelles` for components. Each compiler is an optional peer loaded when
+Bretelles reads a matching file. Install the peers in the project that installs Bretelles.
+
+| File | Builder | Compiler | ESLint setup for script and template checks |
+| --- | --- | --- | --- |
+| `.vue` | `vue()` | `@vue/compiler-dom` | `eslint-plugin-vue` flat base with `vue-eslint-parser` |
+| `.svelte` | `svelte()` | `svelte` | `eslint-plugin-svelte` base |
+| `.astro` | `astro()` | `@astrojs/compiler-rs` | `eslint-plugin-astro` base including its client script processor |
+
+Use the framework's TypeScript parser settings for TypeScript scripts. Keep rule
+registration and severity in the native config. For example, an existing Oxlint
+project with Vue scripts can share its selection with direct lint and editor runs.
+
+```ts
+// oxlint.config.ts
+import { defineConfig } from "oxlint";
+import { defineBretelles } from "bretelles";
+import { vue } from "bretelles/formats";
+import { oxlint } from "bretelles/oxlint";
+
+export const bretelles = defineBretelles({
+  formats: [vue()],
+  sources: { include: ["src/**"] },
+  linters: [oxlint()],
+});
+
+export default defineConfig({
+  settings: bretelles.settings,
+  jsPlugins: ["./lint/shop.ts"],
+  rules: { "shop/view-database": "error" },
+});
+```
+
+In ESLint flat config, put `{ settings: bretelles.settings }` in a shared entry
+that also applies to virtual scripts. Keep other settings with
+`settings: { ...existing, ...bretelles.settings }`. Use the same selection throughout
+a lint session. Direct runs use these settings for indexed rules. The Bretelles CLI
+and `runLint` also check the host's coverage and enforce strict mode.
+
+For an Astro app, combine the [project config](./README.md#check-vue-svelte-and-astro-files)
+and [shop plugin](./PLUGINS.md#check-a-component-import) with the framework preset.
+
+```ts
+// eslint.config.mjs
+import astro from "eslint-plugin-astro";
+import ts from "@typescript-eslint/parser";
+import project from "./bretelles.config.ts";
+import shop from "./lint/shop.ts";
+
+export default [
+  ...astro.configs.base,
+  { settings: project.settings },
+  { files: ["**/*.ts"], languageOptions: { parser: ts } },
+  {
+    files: ["**/*.astro", "**/*.astro/*.ts", "**/*.astro/*.js"],
+    plugins: { shop },
+    rules: { "shop/no-client-db": "error" },
+  },
+];
+```
+
+Run `bretelles check src/server/db.ts`. An import from a client script
+triggers `shop/no-client-db` at the import in the component. The same import
+in frontmatter is allowed.
+
+**Choose a host that visits the import.** Oxlint and Bun's Oxlint flavor visit
+embedded scripts. A template expression or an external `<script src>` can introduce
+an import outside those scripts. To enforce indexed import rules there, use the
+framework's ESLint setup. For an active rule, a missing or ambiguous native visit
+stops `check` with exit code 2 and identifies the file. This also applies with `strict: false`.
+An inline setting that prevents an import rule from running can leave the visit
+unverifiable. Put that exception in a native override.
+For a split setup, scope native activation as well as [targeted routing](#split-targeted-checks-between-linters).
+
+Astro's processor gives client scripts their own ESLint settings. Match
+`**/*.astro/*.ts` or `**/*.astro/*.js` for those scripts and `**/*.astro` for
+the physical document. `rules --file` describes the physical file. Use `check`
+to exercise its virtual scripts. For example, a rule registered on `**/*.astro/*.ts`
+can block an import from a client script while leaving the frontmatter alone.
+With ESLint, `bretelles check` and `discover` look up the plugin's guideline at
+the actual virtual path. Diagnostics and the list of checked files use the
+physical path. A fatal parser error in a required client script also blocks a
+check of its dependency.
+
+In strict mode, Bretelles also compares reports from indexed import rules
+to the diagnostics returned by ESLint processors.
+An unexplained change, duplicate or missing report stops the check. With
+`strict: false`, the host controls filtering after the visit and can disable
+a virtual client rule with an inline directive.
+
 ## Strict mode
 
 `bretelles check` and `runLint` reject inline lint configuration by default. Keep
@@ -302,16 +395,17 @@ overrides: [
 ]
 ```
 
-The policy covers checked JavaScript and TypeScript files, including tests. It rejects
+The policy covers checked JavaScript, TypeScript and configured component files, including tests. It rejects
 `eslint-disable`, `oxlint-disable`, their line variants and the corresponding `enable`
 directives. It also rejects `/* eslint ... */` settings, including activations, options
 and severity changes, and `eslint-env`, `global`, `globals` and `exported` block comments.
 Strings, JSX text, formatting instructions and ordinary comments stay untouched.
 
-ESLint and Bun run with `--no-inline-config` in strict mode. They report the original
-violation at its configured severity. Standalone Oxlint can still hide a diagnostic
-behind a directive. Bretelles blocks the directive independently. In other formats,
-such as Vue single-file components, only the host's own behavior applies.
+ESLint and Bun run with `--no-inline-config` in strict mode. Standalone Oxlint and
+framework processors can still hide a diagnostic behind a directive. Bretelles
+checks the original comments independently, including HTML disable and enable
+comments in configured components. Ordinary text in markup, strings and JSON
+scripts stays untouched. For other file formats the native host owns this policy.
 
 Suppose `src/views/cart.js` imports `src/server/db.ts` directly. If ESLint forbids
 that import, `check src/server/db.ts` flags `/* eslint policy/no-raw-db: 0 */` in

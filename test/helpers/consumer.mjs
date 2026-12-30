@@ -29,7 +29,7 @@ export function success(result) {
   return result.stdout;
 }
 
-export function createConsumer(packages = []) {
+export function createConsumer(packages = [], { typescript = "7.1.2" } = {}) {
   const { npm_execpath: npm, BRETELLES_TEST_TARBALL: tarball } = process.env;
   assert.ok(npm && tarball, "Run this suite via npm run test:package.");
   const sandbox = mkdtempDisposableSync(join(tmpdir(), "bretelles consumer "));
@@ -67,7 +67,7 @@ export function createConsumer(packages = []) {
         "--prefer-offline",
         tarball,
         "@types/node@26.6.12",
-        "typescript@7.1.2",
+        `typescript@${typescript}`,
         ...packages,
       ]),
     );

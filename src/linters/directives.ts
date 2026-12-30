@@ -1,6 +1,12 @@
 import { ConfigCommentParser } from "@eslint/plugin-kit";
 import type { Comment } from "../engine/model/contract.public.ts";
 import type { IncomingReport, NativeReport } from "./report.ts";
+import {
+  componentText,
+  containsOffset,
+  positions,
+  type Span,
+} from "../formats/positions.public.ts";
 
 export interface DirectivePolicy {
   format: NativeReport["format"];
@@ -89,6 +95,7 @@ export function incomingDirectives(input: {
   comments: readonly Comment[];
   reports: readonly IncomingReport[];
   text: string;
+  component?: { format?: string; scripts: readonly Span[] } | undefined;
 }) {
   const { policy, comments, reports, text } = input;
   const { format } = policy;
@@ -96,14 +103,40 @@ export function incomingDirectives(input: {
   const lineOf = format === "oxlint" ? physicalLines(text) : (line: number) => line;
   const selected = new Set<Comment>();
   const unmatched = new Map<string, IncomingReport>();
+  const layout = input.component;
+  const document = layout && componentText(text);
+  const coordinates = layout && positions(document ?? "");
+  function block(at: { line: number; column: number }) {
+    if (!coordinates || !layout) return;
+
+    const offset = coordinates.offset(at);
+
+    return layout.scripts.find((script) => containsOffset(script, offset));
+  }
 
   for (const report of reports) {
     const { rule, line, column } = report;
+    const region = block(report);
     let global: Comment | undefined;
     let specific: Comment | undefined;
     let single: Comment | undefined;
 
     for (const { comment, name, ids, end } of entries) {
+      // Vue and Svelte processors can suppress a script from the HTML
+      // before its tag. Only cross that boundary for a genuinely hidden report.
+      if (
+        layout &&
+        block(comment) !== region &&
+        !(
+          (layout.format === "vue" || layout.format === "svelte") &&
+          format === "eslint" &&
+          report.hidden &&
+          coordinates &&
+          document?.startsWith("<!--", coordinates.offset(comment))
+        )
+      )
+        continue;
+
       if (name === "eslint") {
         if (ids.includes(rule)) selected.add(comment);
 

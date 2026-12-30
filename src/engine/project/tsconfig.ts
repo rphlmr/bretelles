@@ -1,5 +1,6 @@
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep, matchesGlob } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import * as z from "zod";
 import {
   JsxEmit,
   ModuleKind,
@@ -10,12 +11,22 @@ import {
 import { isOutsideRoot } from "../ownership/contract.public.ts";
 import type { Project } from "./adapter.ts";
 
-export function assertValid(diagnostics: readonly Diagnostic[], source = "TypeScript") {
+export function assertValid(
+  diagnostics: readonly Diagnostic[],
+  source: string | ReadonlyMap<string, string> = "TypeScript",
+) {
   if (diagnostics.length) {
     const errors = diagnostics.map((diagnostic) => {
       const line = (diagnostic.startPosition?.line ?? 0) + 1;
 
-      return `${diagnostic.fileName ?? source}:${line} TS${diagnostic.code} ${diagnostic.text}`;
+      const file =
+        (typeof source === "string"
+          ? (diagnostic.fileName ?? source)
+          : diagnostic.fileName && source.get(resolve(diagnostic.fileName))) ??
+        diagnostic.fileName ??
+        "TypeScript";
+
+      return `${file}:${line} TS${diagnostic.code} ${diagnostic.text}`;
     });
 
     throw new Error(errors.join("\n"));
@@ -23,6 +34,7 @@ export function assertValid(diagnostics: readonly Diagnostic[], source = "TypeSc
 }
 
 interface Settings {
+  readonly components: readonly string[];
   readonly api: API;
   readonly project: Project;
   readonly signal: AbortSignal | undefined;
@@ -38,9 +50,50 @@ function comparable({ options, path }: Owner) {
   return { ...options, configFilePath: dirname(path) };
 }
 
+// TS expands solution references and normalizes inherited include/exclude patterns,
+// but omits files with non-TS extensions from its list. Match their physical names.
+const patternsSchema = z.array(z.string()).nullish();
+const configPatterns = z.object({
+  include: patternsSchema,
+  exclude: patternsSchema,
+  files: patternsSchema,
+});
+
+function componentMembership({
+  path,
+  raw,
+  options,
+}: {
+  path: string;
+  raw: unknown;
+  options: RawCompilerOptions;
+}) {
+  const base = dirname(path);
+  const { include, exclude, files } = configPatterns.parse(raw);
+  const includes = include ?? (files ? [] : ["**/*"]);
+  const excludes =
+    exclude ?? [options.outDir, options.declarationDir].filter((item): item is string => !!item);
+
+  function patterns(list: string[]) {
+    return list.map((pattern) => {
+      const absolute = resolve(base, pattern);
+      const directory = !/[.*?]/.test(absolute.split(sep).at(-1) ?? "");
+
+      return directory ? join(absolute, "**", "*") : absolute;
+    });
+  }
+
+  const allow = patterns(includes);
+  const deny = patterns(excludes);
+
+  return (file: string) =>
+    allow.some((pattern) => matchesGlob(file, pattern)) &&
+    !deny.some((pattern) => matchesGlob(file, pattern));
+}
+
 // File lists and references come from TypeScript, including inherited paths and exclusions.
 // A solution config can own unlisted tooling files while referenced projects own source files.
-export function compilerSettings({ api, project, signal, tsconfig }: Settings) {
+export function compilerSettings({ api, project, signal, tsconfig, components }: Settings) {
   const defaults: RawCompilerOptions = {
     module: ModuleKind.NodeNext,
     jsx: JsxEmit.Preserve,
@@ -110,6 +163,17 @@ export function compilerSettings({ api, project, signal, tsconfig }: Settings) {
         const name = api.getCanonicalFileName(resolve(file));
 
         if (!files.has(name)) files.set(name, membership);
+      }
+
+      if (components.length) {
+        const includes = componentMembership({ path, raw: parsed.raw, options: parsed.options });
+
+        for (const file of components) {
+          const absolute = join(project.root, file);
+          const name = api.getCanonicalFileName(absolute);
+
+          if (!files.has(name) && includes(absolute)) files.set(name, membership);
+        }
       }
     }
 

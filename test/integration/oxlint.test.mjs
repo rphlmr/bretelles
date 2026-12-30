@@ -9,6 +9,21 @@ import { checkJson, config, createConsumer, success } from "../helpers/consumer.
 await test("Oxlint integration", async (t) => {
   using app = createConsumer(["oxlint@1.98.0", "@oxlint/plugins@1.98.0"]);
   const { cwd, write, cli, types } = app;
+  await t.test("the component configuration and rule examples typecheck with Oxlint", () => {
+    const samples = [
+      ["README.md", "bretelles/formats"],
+      ["LINTERS.md", "settings: bretelles.settings"],
+      ["PROJECT.md", "bretelles/formats"],
+      ["PLUGINS.md", "edge.region?.role"],
+    ];
+
+    for (const [guide, fragment] of samples)
+      write(`sample-${guide}.ts`, app.example(guide, fragment));
+
+    success(types());
+
+    for (const [guide] of samples) unlinkSync(join(cwd, `sample-${guide}.ts`));
+  });
   const native = {
     categories: { correctness: "off" },
     rules: { "no-console": "error", "no-debugger": "warn", "no-alert": "off" },

@@ -19,7 +19,7 @@ type ScopedFactory = RuleFactory & { readonly [selector]?: RelatedFiles };
 // Reporting on the current file alone does not mean a helper can run without
 // the index. For example, onEach reads indexed facts for the current file.
 const capability = Symbol.for("bretelles.index.v1");
-type Capability = "required" | "local";
+type Capability = "required" | "local" | "imports";
 type KnownFactory = RuleFactory & { readonly [capability]?: Capability };
 
 export function indexUse(rule: PluginRule["rule"]) {
@@ -28,6 +28,15 @@ export function indexUse(rule: PluginRule["rule"]) {
 
 export function indexed<T extends RuleFactory>(create: T): T {
   return Object.defineProperty(create, capability, { value: "required" });
+}
+
+// Unlike a syntax visitor, an indexed import rule needs a native visit for every
+// selected edge, including those outside a component's script blocks.
+export function indexedImports(create: RuleFactory) {
+  return withRelatedFiles(
+    Object.defineProperty(create, capability, { value: "imports" }),
+    importers,
+  );
 }
 
 export function syntaxOnly<T extends RuleFactory>(create: T): T {

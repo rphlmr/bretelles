@@ -4,6 +4,8 @@ import { selectedFiles } from "../definitions/selection.public.ts";
 import type { LinterFinding } from "../linters.ts";
 
 export interface NativeFinding extends Pick<LinterFinding, "at" | "severity" | "original"> {
+  /** Actual virtual path, or null if a processor's script has no observed SDK registration. */
+  readonly reporter?: string | null;
   /** A parser error can be unrelated to any rule. */
   readonly rule: string | null;
 }

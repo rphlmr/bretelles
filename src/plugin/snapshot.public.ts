@@ -39,6 +39,7 @@ export function snapshotProject(project: PluginProject): PluginProject {
       declarations,
       values,
       chains,
+      ...(module.component && { component: module.component }),
       ...(directExports && { directExports }),
       ...(aliases && { aliases }),
       ...(signatures && { signatures }),
@@ -71,6 +72,7 @@ export function shareSnapshot(snapshot: Snapshot, format: SnapshotFormat) {
       project,
       env: { [key]: path },
       incoming: join(dir.path, "incoming.jsonl"),
+      visits: join(dir.path, "visits.jsonl"),
       [Symbol.dispose]: () => dir.remove(),
     };
   } catch (error) {

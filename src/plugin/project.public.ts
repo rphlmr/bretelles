@@ -83,7 +83,7 @@ export function onProject(query: Query) {
         cache.set(input.session, byFile);
       }
 
-      for (const issue of byFile.get(input.file) ?? []) reportAt(context, issue);
+      for (const issue of byFile.get(input.file) ?? []) reportAt({ context, input }, issue);
     },
   }));
 }

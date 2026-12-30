@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { clearedComponentEnv, componentLog } from "../plugin/component-log.public.ts";
 import { delimiter, join, posix } from "node:path";
 import * as z from "zod";
 
@@ -17,12 +18,14 @@ import { projectAdvice } from "../plugin/diagnostics.public.ts";
 import { readProject } from "../project.ts";
 import { discover, type Host } from "./catalog.ts";
 import { inspectGuidance } from "./activation.ts";
+import { componentCoverage } from "./component-coverage.ts";
 import { guidanceFor, type Catalog } from "./guidance.ts";
 import { shareSnapshot } from "../plugin/snapshot.public.ts";
 import { runNative, type Context } from "./native.ts";
 import { canonical as oxlintId } from "./oxlint-rules.public.ts";
 import type { NativeReport } from "./report.ts";
 import { checkDirectives } from "./strict.ts";
+import { formatList, type Format } from "../formats/contract.public.ts";
 
 export { localCommand, pathIn, type Context } from "./native.ts";
 export type { NativeReport } from "./report.ts";
@@ -217,28 +220,32 @@ export function createLinter(adapter: Adapter): Linter {
       env,
       names: { explicit, canonical, isReview },
       project,
+      formats,
       rules,
       plugins,
       discovery,
+      components,
     }: Context & {
       names: ReturnType<typeof ruleNames>;
       project: SharedProject["project"] | undefined;
+      formats: readonly Format[];
       rules: ReturnType<typeof guidanceFor>;
       plugins: Catalog;
       discovery: boolean;
+      components: ReturnType<typeof componentCoverage> | undefined;
     },
   ) {
     const { checked, findings } = report;
     // ESLint permits different plugin objects under one alias in a single
     // config. For checks, resolve only reporters that could receive advice.
     const reporters = discovery
-      ? inspected
+      ? ((inspected && components?.reporters(inspected)) ?? inspected)
       : adapter.engine === "eslint"
         ? [
             ...new Set(
               findings
-                .filter(({ rule }) => rule && rules.fromPlugin(rule))
-                .map(({ at }) => at.file),
+                .filter(({ rule, reporter }) => rule && reporter !== null && rules.fromPlugin(rule))
+                .map(({ at, reporter }) => reporter ?? at.file),
             ),
           ]
         : undefined;
@@ -277,7 +284,13 @@ export function createLinter(adapter: Adapter): Linter {
       unconfirmed = unresolved;
     } else if (unresolved.size) {
       try {
-        unconfirmed = adapter.unconfirmed({ root, env, report, unresolved });
+        const paths = report.files && components?.reporters(report.files);
+        unconfirmed = adapter.unconfirmed({
+          root,
+          env,
+          report: paths ? { ...report, files: paths } : report,
+          unresolved,
+        });
       } catch {
         // A failed config lookup cannot change the exit status of a completed lint pass.
         unconfirmed = unresolved;
@@ -292,8 +305,11 @@ export function createLinter(adapter: Adapter): Linter {
 
     if (report.warning) configWarnings.push(report.warning);
 
-    const mapped = findings.map(({ rule, at, severity, original }): LinterFinding => {
-      const extra = rule === null ? undefined : (resolved ?? rules).at(rule, at.file);
+    const mapped = findings.map(({ rule, at, severity, original, reporter }): LinterFinding => {
+      const extra =
+        rule === null || (reporter === null && rules.fromPlugin(rule))
+          ? undefined
+          : (resolved ?? rules).at(rule, reporter ?? at.file);
       return {
         linter,
         rule: extra?.name ?? rule ?? linter,
@@ -312,6 +328,7 @@ export function createLinter(adapter: Adapter): Linter {
       incoming,
       format: report.format,
       respectEslintDisableDirectives: plugins.respectEslintDisableDirectives,
+      formats,
       project,
       findings: mapped,
     });
@@ -335,6 +352,7 @@ export function createLinter(adapter: Adapter): Linter {
 
   function prepare(input: PrepareInput): Linter | undefined {
     const root = realpathSync(input.root);
+    const formats = formatList.parse(input.formats);
     const policy = input.strict;
     const file = input.mode === "rules" ? input.file : undefined;
     const checking = input.mode === "check" || input.mode === "discover";
@@ -346,6 +364,7 @@ export function createLinter(adapter: Adapter): Linter {
       PATH: [join(root, "node_modules/.bin"), process.env.PATH].filter(Boolean).join(delimiter),
       BRETELLES_PLUGIN_SNAPSHOT: undefined,
       BRETELLES_INCOMING_REPORTS: undefined,
+      ...clearedComponentEnv,
     };
     const plugins = discover({ ...input, root, env }, adapter);
 
@@ -398,8 +417,8 @@ export function createLinter(adapter: Adapter): Linter {
 
         const index =
           snapshot?.project ??
-          (sources && scope.length
-            ? readProject({ ...sources, root, scope, allowTargetScope: true })
+          (sources && (scope.length || formats.length)
+            ? readProject({ ...sources, root, scope, formats, allowTargetScope: true })
             : undefined);
         using shared =
           sources && index
@@ -408,6 +427,16 @@ export function createLinter(adapter: Adapter): Linter {
                 adapter.engine === "bun" ? "json" : "v8",
               )
             : undefined;
+        const eslint = (format ?? plugins.format) === "eslint";
+        using log = componentLog({
+          path: formats.length ? shared?.visits : undefined,
+          reporters:
+            adapter.engine === "eslint" &&
+            plugins.guidance.length > 0 &&
+            formats.some(({ name }) => name === "astro"),
+          eslint,
+          strict,
+        });
         const nativeEnv = {
           ...env,
           ...shared?.env,
@@ -418,15 +447,30 @@ export function createLinter(adapter: Adapter): Linter {
           scope.length &&
           (project?.selected.size || project?.selectedConsumers?.size)
         );
+        const components = log
+          ? componentCoverage({
+              root,
+              env: nativeEnv,
+              host: adapter,
+              plugins,
+              rules,
+              canonical,
+              isReview,
+              project: index,
+              log,
+              formats,
+            })
+          : undefined;
         const result = runNative(adapter, {
           root,
-          env: nativeEnv,
+          env: { ...nativeEnv, ...log?.env },
           scope,
           strict,
           discover: input.mode === "discover",
           accepts: scope.length ? accepts : undefined,
           expand,
-          incoming: (format ?? plugins.format) === "eslint" ? undefined : shared?.incoming,
+          verifyComponents: components?.verify,
+          incoming: eslint && !formats.length ? undefined : shared?.incoming,
           relatedFiles: expand ? plugins.relatedFiles(nativeEnv) : undefined,
           inventory: plugins.inventory,
           checkPaths: plugins.checkPaths,
@@ -443,8 +487,10 @@ export function createLinter(adapter: Adapter): Linter {
           names,
           rules,
           project: index,
+          formats,
           plugins,
           discovery: input.mode === "discover",
+          components,
         });
       },
     };

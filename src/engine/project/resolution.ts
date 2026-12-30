@@ -14,6 +14,7 @@ import { ModuleKind } from "typescript/sync";
 import type { Dependency, Phase, Source } from "../model/contract.public.ts";
 import type { ImportRequest, Project, ResolvePhase, Workspace } from "./adapter.ts";
 import { isDeclaration, isOutsideRoot, isSource } from "../ownership/contract.public.ts";
+import { formatFor, type Format } from "../../formats/contract.public.ts";
 
 function isLocal(specifier: string, options: RawCompilerOptions): boolean {
   if (isBuiltin(specifier)) {
@@ -35,6 +36,8 @@ function isLocal(specifier: string, options: RawCompilerOptions): boolean {
 }
 
 interface Compiler {
+  readonly formats: readonly Format[];
+  readonly modulePath: (resolved: ResolvedModule) => string | null;
   readonly api: API;
   readonly runtime: Snapshot | undefined;
   readonly project: Project;
@@ -96,7 +99,7 @@ function isInstalledDependency(path: string, resolved: ResolvedModule | undefine
   );
 }
 
-function createSourceLookup({ api, project }: Compiler) {
+function createSourceLookup({ api, project, modulePath }: Compiler) {
   return function getImplementation({
     resolved,
     resolver,
@@ -110,9 +113,14 @@ function createSourceLookup({ api, project }: Compiler) {
 
     while (result) {
       const file = result.resolvedFileName;
-      const path = project.getCanonicalPath(file);
+      const path = modulePath(result);
 
-      if (!isDeclaration(path) || isInstalledDependency(path, result) || removed.has(file)) {
+      if (
+        !path ||
+        !isDeclaration(path) ||
+        isInstalledDependency(path, result) ||
+        removed.has(file)
+      ) {
         return path;
       }
 
@@ -138,9 +146,9 @@ function createSourceLookup({ api, project }: Compiler) {
 }
 
 /** Resolve local workspaces through their own exports, independently of aliases and installed symlinks. */
-export function createResolver(compiler: Compiler, file: string) {
+export function createResolver(compiler: Compiler, { file, path }: { file: string; path: string }) {
   const { project, sources, program, resolver, packageResolver, options } = compiler;
-  const from = join(project.root, file);
+  const from = join(project.root, path);
   const directory = dirname(from);
   const workspace = sources.get(file)?.workspace;
   const getImplementation = createSourceLookup(compiler);
@@ -150,7 +158,16 @@ export function createResolver(compiler: Compiler, file: string) {
       return null;
     }
 
-    return project.isFile(resolve(directory, name)) ? { resolution: "asset", target: null } : null;
+    const absolute = resolve(directory, name);
+
+    if (!project.isFile(absolute)) return null;
+
+    if (formatFor(name, compiler.formats)) {
+      const target = project.getCanonicalPath(absolute);
+      return { resolution: sources.has(target) ? "source" : "outside", target };
+    }
+
+    return { resolution: "asset", target: null };
   }
 
   function resolveExport({
@@ -173,7 +190,7 @@ export function createResolver(compiler: Compiler, file: string) {
       snapshot && actual && !actual.isExternalLibraryImport
         ? resolver.resolveModuleName(name, directory, condition, { snapshot }).resolvedModule
         : actual;
-    const target = imported ? project.getCanonicalPath(imported.resolvedFileName) : null;
+    const target = imported ? compiler.modulePath(imported) : null;
 
     if (!localPackage.hasExports) {
       return { resolution: "undeclared", target };
@@ -208,7 +225,7 @@ export function createResolver(compiler: Compiler, file: string) {
       declared &&
       target &&
       (imported?.isExternalLibraryImport || isDeclaration(target)) &&
-      target === project.getCanonicalPath(declared.resolvedFileName);
+      target === compiler.modulePath(declared);
 
     if (!canonical || (target && target !== canonical && !exposedType)) {
       return { resolution: "undeclared", target: target ?? canonical };
@@ -230,10 +247,13 @@ export function createResolver(compiler: Compiler, file: string) {
   function* readSite({ literal, mode, phase }: ImportRequest) {
     const name = literal.text;
     const actual =
-      mode === "require"
-        ? (yield* resolver.resolveModuleName.gen(name, directory, ModuleKind.CommonJS))
-            .resolvedModule
-        : yield* program.getResolvedModuleFromModuleSpecifier.gen(literal, from);
+      mode === "module"
+        ? yield* program.getResolvedModuleFromModuleSpecifier.gen(literal, from)
+        : (yield* resolver.resolveModuleName.gen(
+            name,
+            directory,
+            mode === "require" ? ModuleKind.CommonJS : ModuleKind.ESNext,
+          )).resolvedModule;
     const packageName = name.split("/", name.startsWith("@") ? 2 : 1).join("/");
     const localPackage = project.packages.get(packageName);
     const snapshot =
@@ -241,7 +261,8 @@ export function createResolver(compiler: Compiler, file: string) {
     const needsMode = localPackage || snapshot || actual?.extension.startsWith(".d.");
     const condition =
       mode === "require" ||
-      (needsMode &&
+      (mode === "module" &&
+        needsMode &&
         (yield* program.getModeForUsageLocation.gen(from, literal)) === ModuleKind.CommonJS)
         ? ModuleKind.CommonJS
         : ModuleKind.ESNext;

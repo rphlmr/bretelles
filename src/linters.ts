@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { formatFor, type Format } from "./formats/contract.public.ts";
 import type { SourceOptions } from "./engine/scan.public.ts";
 import type { PluginProject } from "./plugin/modules.public.ts";
 import type { Finding } from "./diagnostics.ts";
@@ -68,6 +69,7 @@ export interface Guidance {
 /** Resolve plugins in the trusted checkout. Inspect reads source settings only. */
 export type PrepareInput = {
   readonly root: string;
+  readonly formats?: readonly Format[];
   readonly sources?: SourceOptions;
   /** Fix the inline configuration policy for this preparation. Omit it to defer the choice to run. */
   readonly strict?: boolean;
@@ -135,9 +137,9 @@ export function sharedSources(
   return requested ? first?.sources : undefined;
 }
 
-/** Only JavaScript and TypeScript files have trustworthy directive locations. */
-export function checksDirectives(file: string) {
-  return /\.[cm]?[jt]sx?$/i.test(file);
+/** Only enable strict checks on files with a known reader. */
+export function checksDirectives(file: string, formats?: readonly Format[]) {
+  return /\.[cm]?[jt]sx?$/i.test(file) || !!formatFor(file, formats);
 }
 
 export const noInlineConfig = {

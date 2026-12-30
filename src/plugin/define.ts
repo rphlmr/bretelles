@@ -1,4 +1,7 @@
 import { validateSources } from "../config.ts";
+import { formatList } from "../formats/contract.public.ts";
+import { sharedSources } from "../linters.ts";
+import { isDeepStrictEqual } from "node:util";
 import type { SourceOptions } from "../engine/scan.public.ts";
 import { localProject } from "./local-project.ts";
 import { isRecord } from "../engine/config/validation.public.ts";
@@ -23,6 +26,8 @@ import {
 } from "./scope.public.ts";
 import { resolveImport, type PluginProject, type ImportRequest } from "./modules.public.ts";
 import { readSnapshot } from "./snapshot.public.ts";
+import { bindComponent } from "./component.ts";
+import { recordComponent } from "./component-log.public.ts";
 
 type Definition = Omit<PluginRule, "name">;
 
@@ -120,6 +125,66 @@ function localPath(root: string, path: string) {
   return file.split(sep).join("/");
 }
 
+function reporter(context: unknown) {
+  if (
+    !context ||
+    typeof context !== "object" ||
+    !("id" in context) ||
+    typeof context.id !== "string" ||
+    !("filename" in context) ||
+    typeof context.filename !== "string" ||
+    !("physicalFilename" in context) ||
+    typeof context.physicalFilename !== "string" ||
+    context.filename === context.physicalFilename ||
+    !("cwd" in context) ||
+    typeof context.cwd !== "string"
+  )
+    return;
+
+  const file = localPath(context.cwd, context.physicalFilename);
+  const path = localPath(context.cwd, context.filename);
+
+  if (file && path?.startsWith(`${file}/`))
+    recordComponent({ kind: "reporter", file, reporter: path, rule: context.id });
+}
+
+// Only the ESLint CLI pass has the real generated filenames. Forward the
+// original receiver and arguments, including for frozen rules with private state.
+function observedRule(rule: HostRule): HostRule {
+  if (!process.env.BRETELLES_ESLINT_REPORTERS || !("create" in rule)) return rule;
+
+  const observed = {
+    get meta() {
+      return "meta" in rule ? rule.meta : undefined;
+    },
+    create(...args: never[]) {
+      reporter(args[0]);
+      return rule.create(...args);
+    },
+  };
+  Object.setPrototypeOf(observed, rule);
+
+  return observed;
+}
+
+function hostProject(settings: unknown, plugin: { name: string; sources: SourceOptions }) {
+  const value =
+    typeof settings === "object" && settings && "bretelles" in settings
+      ? settings.bretelles
+      : undefined;
+
+  if (value === undefined) return { ...plugin.sources, formats: [] };
+
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "formats" && key !== "sources"))
+    throw new TypeError("Use settings from defineBretelles() for settings.bretelles.");
+
+  const sources = value.sources;
+
+  if (sources !== undefined) validateSources(sources);
+
+  return { ...sharedSources(sources, [plugin]), formats: formatList.parse(value.formats) };
+}
+
 function session(root: string, options: PluginOptions) {
   const identity = {};
   let shared: ReturnType<typeof readSnapshot> | null;
@@ -129,10 +194,24 @@ function session(root: string, options: PluginOptions) {
     return shared;
   }
   let project: PluginProject | undefined;
-  function load() {
-    project ??=
-      snapshot()?.project ??
-      (options.sources ? localProject(root, options.sources) : options.project?.(root));
+  let selection: ReturnType<typeof hostProject> | undefined;
+  function load(context: NativeContext) {
+    const sharedProject = snapshot()?.project;
+
+    if (sharedProject) return sharedProject;
+
+    if (options.sources) {
+      const current = hostProject(context.settings, {
+        name: options.name,
+        sources: options.sources,
+      });
+
+      if (selection && !isDeepStrictEqual(selection, current))
+        throw new Error("Use the same settings.bretelles across files in a lint session.");
+
+      selection ??= current;
+      project ??= localProject(root, selection);
+    } else project ??= options.project?.(root);
 
     if (!project)
       throw new Error(
@@ -143,18 +222,22 @@ function session(root: string, options: PluginOptions) {
   }
 
   return (context: NativeContext): PluginFile | undefined => {
-    const file = localPath(root, context.filename);
+    const filename = context.physicalFilename ?? context.filename;
+    const file = localPath(root, filename);
 
     if (!file) return;
 
-    const filename = context.filename;
+    if (process.env.BRETELLES_ESLINT_REPORTERS) reporter(context);
+
+    let active: PluginProject | undefined;
+    const currentProject = () => (active ??= load(context));
     let requireFromFile: ReturnType<typeof createRequire> | undefined;
 
-    return {
+    const input: PluginFile = {
       file,
       session: identity,
       get project() {
-        return load();
+        return currentProject();
       },
       get focused() {
         return snapshot()?.focused ?? false;
@@ -163,7 +246,7 @@ function session(root: string, options: PluginOptions) {
         if (options.resolve) return options.resolve({ root, ...request });
 
         if (options.sources || options.project) {
-          const facts = load();
+          const facts = currentProject();
           const target = resolveImport(facts, request);
           return target && (facts.sources ?? facts.files).has(target) ? target : undefined;
         }
@@ -178,6 +261,10 @@ function session(root: string, options: PluginOptions) {
         }
       },
     };
+
+    if (options.sources || options.project) bindComponent(context, input);
+
+    return input;
   };
 }
 
@@ -225,6 +312,7 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
   const native: Record<string, NativeRule | HostRule> = Object.create(null);
   const guidelines: Record<string, { guideline: string }> = Object.create(null);
   const indexed: string[] = [];
+  const importRules: string[] = [];
 
   for (const entry of rules) {
     const { name: id, guideline, rule } = defineRule(entry);
@@ -233,17 +321,19 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
 
     const use = indexUse(rule);
 
-    if (use === "required" && !options.sources && !options.project)
+    if ((use === "required" || use === "imports") && !options.sources && !options.project)
       throw new TypeError(
         `Provide sources or a project loader for "${name}/${id}" to use multi-file helpers.`,
       );
 
     if (use !== "local") indexed.push(id);
 
+    if (use === "imports") importRules.push(id);
+
     guidelines[id] = { guideline };
 
     if (typeof rule !== "function") {
-      native[id] = rule;
+      native[id] = observedRule(rule);
       continue;
     }
 
@@ -282,6 +372,7 @@ export function definePlugin({ name, rules, ...options }: PluginOptions) {
     value: {
       sources: options.sources,
       indexed,
+      importRules,
       plan(active: ReadonlySet<string>) {
         return pluginScope(
           rules.filter((rule) => active.has(rule.name)),

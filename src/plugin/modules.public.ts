@@ -16,7 +16,12 @@ export type PluginModule = Pick<
   ModuleFacts,
   "file" | "dependencies" | "forwards" | "declarations" | "values" | "chains"
 > &
-  Partial<Pick<ModuleFacts, "directExports" | "aliases" | "signatures" | "globals" | "comments">>;
+  Partial<
+    Pick<
+      ModuleFacts,
+      "directExports" | "aliases" | "signatures" | "globals" | "comments" | "component"
+    >
+  >;
 
 /** Facts for one lint run. A project may supply these from its own parser or an existing snapshot. */
 export interface PluginProject extends GraphInput {

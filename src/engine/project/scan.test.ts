@@ -68,6 +68,8 @@ await describe("TypeScript project adapter", async () => {
         'type Blue = import("paint/shade").Tone;',
         'const read = () => import("paint/shade");',
         'const color = require("paint/shade");',
+        'const nested = () => import(("paint/shade" as const));',
+        'const local = require(("paint/shade" satisfies string));',
         'import "paint/typo";',
       ].join("\n"),
     });
@@ -81,6 +83,8 @@ await describe("TypeScript project adapter", async () => {
         [4, "type"],
         [5, "dynamic"],
         [6, "require"],
+        [7, "dynamic"],
+        [8, "require"],
       ],
     );
     assert.equal(snapshot.imports().at(-1)?.resolution, "missing");

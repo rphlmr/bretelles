@@ -1,5 +1,6 @@
 import * as fileSystem from "node:fs";
 import { resolve } from "node:path";
+import { formatFor, formatList, type Format } from "../formats/contract.public.ts";
 import { ProjectPathSchema } from "../definitions/contract.public.ts";
 
 import { isGitCheckout, listGitFiles } from "../definitions/git.public.ts";
@@ -10,6 +11,7 @@ import { createProjectService } from "./project/service.ts";
 import { openCompiler, readModules } from "./project/compiler.ts";
 import type { ProjectInput } from "./project/adapter.ts";
 import { createOverlay } from "./project/overlay.ts";
+import { prepareComponents } from "./project/components.ts";
 
 /** Shared file selection for project rules. Each native linter keeps its own configuration. */
 export interface SourceOptions extends SourceGlobs {
@@ -32,6 +34,8 @@ export interface SourceOptions extends SourceGlobs {
 
 /** One scan of a local project. All paths except `root` are relative to that root. */
 export interface ScanOptions extends SourceOptions {
+  /** Additional component formats whose scripts and templates participate in the project graph. */
+  readonly formats?: readonly Format[];
   /** Directory to scan. Defaults to the current working directory. */
   readonly root?: string;
   /** Complete list of source paths to index in place of discovery via `from`. Globs still apply. */
@@ -72,12 +76,14 @@ export function scan(options: ScanOptions): Snapshot {
   options.signal?.throwIfAborted();
   const root = resolve(options.root ?? ".");
   const filters = sourceFilters(options);
+  const formats = formatList.parse(options.formats);
   const treatRootAsPackage = options.treatRootAsPackage ?? true;
   const files =
     options.files ??
     (options.from === "git" || (options.from === undefined && isGitCheckout(root))
       ? listGitFiles({
           root,
+          formats,
           ...(options.pathsOnly && { pathsOnly: options.pathsOnly }),
           ...(options.importsOnly && { importsOnly: options.importsOnly }),
         })
@@ -90,7 +96,7 @@ export function scan(options: ScanOptions): Snapshot {
     treatRootAsPackage,
     ...(options.workspaces && { workspaces: options.workspaces }),
     include: filters.include,
-    pathsOnly: filters.pathsOnly,
+    pathsOnly: (file) => filters.pathsOnly(file) || !!formatFor(file, formats),
     importsOnly: filters.importsOnly,
   };
   const project = readProject(input);
@@ -136,9 +142,6 @@ export function scan(options: ScanOptions): Snapshot {
 
   if (!project.scope.length && !selected.size) throw new Error("No source files to analyze.");
 
-  const overlay =
-    options.edits && createOverlay({ root: project.root, sources, edits: options.edits });
-
   const nativeOnly = targetsAllowed && !selected.size && !selectedConsumers.size;
 
   if (
@@ -155,9 +158,29 @@ export function scan(options: ScanOptions): Snapshot {
     };
   }
 
+  const documents = prepareComponents({
+    project,
+    sources,
+    formats,
+    edits: options.edits,
+    signal: options.signal,
+  });
+  const { components, virtual } = documents;
+  const overlay =
+    options.edits || virtual.size
+      ? createOverlay({
+          root: project.root,
+          sources,
+          edits: options.edits ?? {},
+          virtual,
+          components,
+        })
+      : undefined;
+
   using api = openCompiler({ cwd: project.root, runExternalCode: false, fs: overlay?.fs });
   const { modules, additionalImports } = readModules({
     project,
+    documents,
     api,
     sources,
     tsconfig: options.tsconfig,

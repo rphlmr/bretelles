@@ -13,6 +13,7 @@ import type { NativeFinding } from "./report.ts";
 import { checkTypeSettings } from "./type-settings.ts";
 
 type Settings = Map<string, Set<Level>>;
+type ActiveImport = (input: { file: string; rule: string; clientScripts: boolean }) => void;
 interface Lookup extends Context {
   host: Host;
   canonical: (key: string) => string;
@@ -46,10 +47,12 @@ function resolveSettings({
   lookup,
   owner,
   files,
+  active,
 }: {
   lookup: Lookup;
   owner: string;
   files: string[];
+  active?: ActiveImport;
 }) {
   const { root, env, host, plugins, rules, canonical } = lookup;
   const bun = host.engine === "bun";
@@ -66,6 +69,11 @@ function resolveSettings({
     ? printedConfig({ root, env, ...host.printConfig({ root, env, file, config: owner }) })
     : {};
   const native = sections(config, canonical);
+  const clientScripts =
+    eslint &&
+    (config.processor === "astro/client-side-ts" ||
+      config.processor === "eslint-plugin-astro" ||
+      config.processor === "astro/astro");
   const local =
     bun && !eslint
       ? plugins.declarations
@@ -107,9 +115,12 @@ function resolveSettings({
     );
 
     if (!ordered.length) {
-      levels.add(
-        !print && (eslint || !rules.lookup(id, { owner })?.configFile) ? "unknown" : "disabled",
-      );
+      const unknown = !print && (eslint || !rules.lookup(id, { owner })?.configFile);
+      levels.add(unknown ? "unknown" : "disabled");
+
+      if (unknown && active)
+        for (const path of files) active({ file: path, rule: id, clientScripts });
+
       continue;
     }
 
@@ -127,10 +138,44 @@ function resolveSettings({
       }
 
       levels.add(current);
+
+      if (current !== "disabled") active?.({ file: path, rule: id, clientScripts });
     }
   }
 
   return { levels: result, config };
+}
+
+// Only missing visits need a configuration lookup. Resolve all such files
+// together, except for Bun's per-file ESLint --print-config.
+export function inspectImportRules(lookup: Lookup, active: ActiveImport) {
+  const { host, plugins, files } = lookup;
+
+  if (host.engine === "eslint") {
+    const groups = eslintSettings(lookup, {
+      files: [...files],
+      names: [...new Set(plugins.sources.flatMap((source) => source.imports))],
+      flags: host.eslintFlags ?? [],
+      configs: plugins.configFiles,
+      importsOnly: true,
+    });
+
+    for (const { reporters, advice, clientScripts } of groups)
+      for (const file of reporters)
+        for (const rule of advice.keys()) active({ file, rule, clientScripts });
+
+    return;
+  }
+
+  for (const [owner, group] of Map.groupBy(
+    files,
+    (file) => configFor(file, plugins.configFiles) ?? "",
+  )) {
+    if (host.engine === "bun" && plugins.format === "eslint") {
+      for (const file of group)
+        resolveSettings({ lookup: { ...lookup, files: [file] }, owner, files: [file], active });
+    } else resolveSettings({ lookup, owner, files: group, active });
+  }
 }
 
 interface Scope extends Registration {
@@ -179,7 +224,7 @@ export function inspectGuidance(lookup: Lookup, findings?: readonly NativeFindin
   let scopes: Scope[];
 
   try {
-    scopes = read(lookup, [...new Set(findings?.map((f) => f.at.file))]);
+    scopes = read(lookup, [...new Set(findings?.map((f) => f.reporter ?? f.at.file))]);
   } catch (error) {
     if (
       !findings ||
@@ -224,10 +269,10 @@ export function inspectGuidance(lookup: Lookup, findings?: readonly NativeFindin
     return scope ? rules.lookup(canonical(rule), scope) : rules.at(rule, file);
   }
 
-  for (const { rule, at: location, severity } of findings ?? []) {
-    if (!rule || severity === "info") continue;
+  for (const { rule, at: location, severity, reporter } of findings ?? []) {
+    if (!rule || severity === "info" || (reporter === null && rules.fromPlugin(rule))) continue;
 
-    const entry = at(rule, location.file);
+    const entry = at(rule, reporter ?? location.file);
 
     if (!entry) continue;
 

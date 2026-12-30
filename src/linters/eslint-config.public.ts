@@ -8,6 +8,8 @@ import type { Context } from "./native.ts";
 import { level } from "./levels.ts";
 import { configFor } from "./config-files.ts";
 import { isBretellesPlugin } from "./plugins.ts";
+import { pluginMetadata } from "../plugin/scope.public.ts";
+import { isRecord } from "../engine/config/validation.public.ts";
 
 const Request = z.object({
   files: z.array(z.string()),
@@ -15,11 +17,13 @@ const Request = z.object({
   flags: z.array(z.string()),
   configs: z.array(z.string()),
   reporters: z.array(z.string()).default([]),
+  importsOnly: z.boolean().default(false),
 });
 
 interface EffectiveConfig {
   rules?: Record<string, unknown>;
   plugins?: Record<string, unknown>;
+  processor?: unknown;
 }
 
 interface ProjectESLint {
@@ -28,7 +32,10 @@ interface ProjectESLint {
 
 // A single flat config may bind the same ID to different plugin objects in
 // disjoint file groups. Let ESLint choose each registration, including aliases.
-function registered(config: EffectiveConfig, names: string[]) {
+function registered(
+  config: EffectiveConfig,
+  { names, importsOnly }: Pick<z.output<typeof Request>, "names" | "importsOnly">,
+) {
   const advice: [string, string][] = [];
 
   for (const id of names) {
@@ -40,7 +47,16 @@ function registered(config: EffectiveConfig, names: string[]) {
 
     if (!isBretellesPlugin(plugin)) continue;
 
-    const entry = plugin.guidelines[id.slice(split + 1)];
+    const rule = id.slice(split + 1);
+
+    if (
+      importsOnly &&
+      (!plugin[pluginMetadata].importRules?.includes(rule) ||
+        level(config.rules?.[id] ?? 0) === "disabled")
+    )
+      continue;
+
+    const entry = plugin.guidelines[rule];
 
     if (entry) advice.push([id, entry.guideline]);
   }
@@ -48,8 +64,26 @@ function registered(config: EffectiveConfig, names: string[]) {
   return advice;
 }
 
+// Each generated Astro client script has its own flat config. Its filename
+// contains a process-local sequence, so only its actual visit proves activation.
+function ownsClientScripts(config: EffectiveConfig) {
+  const { processor } = config;
+
+  if (!processor) return false;
+
+  return Object.values(config.plugins ?? {}).some(
+    (plugin) =>
+      isRecord(plugin) &&
+      isRecord(plugin.meta) &&
+      plugin.meta.name === "eslint-plugin-astro" &&
+      isRecord(plugin.processors) &&
+      Object.values(plugin.processors).includes(processor),
+  );
+}
+
 interface Group {
   owner: string;
+  clientScripts: boolean;
   advice: [string, string][];
   reporters: string[];
   levels: Map<string, Set<string>>;
@@ -58,7 +92,7 @@ interface Group {
 // One loader per run. Group by effective registration to avoid a response
 // proportional to the number of files times the number of rules.
 async function inspect() {
-  const { files, names, flags, configs, reporters } = Request.parse(
+  const { files, names, flags, configs, reporters, importsOnly } = Request.parse(
     JSON.parse(readFileSync(0, "utf8")),
   );
   const { ESLint }: { ESLint: new (options: { flags: string[] }) => ProjectESLint } = createRequire(
@@ -75,18 +109,26 @@ async function inspect() {
     if (!config) continue;
 
     const owner = configFor(file, configs) ?? "";
-    const advice = known.get(config) ?? registered(config, names);
+    const advice = known.get(config) ?? registered(config, { names, importsOnly });
     known.set(config, advice);
-    const key = JSON.stringify([owner, advice]);
-    const entry: Group = result.get(key) ?? { owner, advice, reporters: [], levels: new Map() };
+    const clientScripts = importsOnly && ownsClientScripts(config);
+    const key = JSON.stringify([owner, advice, clientScripts]);
+    const entry: Group = result.get(key) ?? {
+      owner,
+      advice,
+      clientScripts,
+      reporters: [],
+      levels: new Map(),
+    };
 
-    if (reported.has(file)) entry.reporters.push(file);
+    if (importsOnly || reported.has(file)) entry.reporters.push(file);
 
-    for (const name of names) {
-      const current = entry.levels.get(name) ?? new Set<string>();
-      current.add(level(config.rules?.[name] ?? 0));
-      entry.levels.set(name, current);
-    }
+    if (!importsOnly)
+      for (const name of names) {
+        const current = entry.levels.get(name) ?? new Set<string>();
+        current.add(level(config.rules?.[name] ?? 0));
+        entry.levels.set(name, current);
+      }
 
     result.set(key, entry);
   }
@@ -109,6 +151,7 @@ if (import.meta.main) void inspect();
 const Response = z.array(
   z.object({
     owner: z.string(),
+    clientScripts: z.boolean(),
     advice: z.array(z.tuple([z.string(), z.string()])),
     reporters: z.array(z.string()),
     levels: z.array(
@@ -134,12 +177,15 @@ export function eslintSettings(context: Context, input: z.input<typeof Request>)
   if (result.status !== 0 || !output)
     throw new Error(`Could not inspect ESLint configuration. ${result.stderr}`);
 
-  return Response.parse(JSON.parse(output)).map(({ owner, reporters, advice, levels }) => ({
-    owner,
-    reporters,
-    advice: new Map(advice),
-    levels: new Map(levels.map(([name, values]) => [name, new Set(values)])),
-  }));
+  return Response.parse(JSON.parse(output)).map(
+    ({ owner, reporters, advice, levels, clientScripts }) => ({
+      owner,
+      clientScripts,
+      reporters,
+      advice: new Map(advice),
+      levels: new Map(levels.map(([name, values]) => [name, new Set(values)])),
+    }),
+  );
 }
 
 export function unconfirmedRules(

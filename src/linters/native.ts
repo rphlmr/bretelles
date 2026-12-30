@@ -148,6 +148,7 @@ export function runNative(
     strict,
     expand,
     incoming,
+    verifyComponents,
     checkPaths,
     relatedFiles,
     inventory: listed,
@@ -160,6 +161,9 @@ export function runNative(
     strict: boolean;
     expand: boolean;
     incoming?: string | undefined;
+    verifyComponents?:
+      | ((files: readonly string[], findings: NativeReport["findings"]) => void)
+      | undefined;
     checkPaths?: ((paths: readonly string[]) => void) | undefined;
     relatedFiles?: ReadonlySet<string> | undefined;
     inventory?: NativeInventory | undefined;
@@ -298,8 +302,16 @@ export function runNative(
     return checkedPaths;
   }
 
+  const inventoryForReport =
+    token || accepts || strict || discover || paths.length || verifyComponents
+      ? checkedFiles()
+      : report.files;
+
+  if (verifyComponents && inventoryForReport)
+    verifyComponents(accepts ? inventoryForReport.filter(accepts) : inventoryForReport, findings);
+
   if (!token && !accepts) {
-    const inspected = strict || discover || paths.length ? checkedFiles() : report.files;
+    const inspected = inventoryForReport;
     const direct =
       paths.length && inspected
         ? [...selectedFiles({ label, paths, inventory: inspected })]
@@ -318,7 +330,7 @@ export function runNative(
   return focusReport({
     label,
     report,
-    inventory: checkedFiles(),
+    inventory: inventoryForReport ?? checkedFiles(),
     paths,
     strict,
     token,

@@ -18,6 +18,49 @@ a single compiler config for this checkout. This explicit choice still honors `e
 and skips reference discovery. Missing local references and reference cycles fail the scan.
 References outside the checkout do not add project owners.
 
+## Component dependencies
+
+The [selected framework compilers](./LINTERS.md#component-formats) identify script
+bodies, template expressions and comments. Each script has its own in-memory
+module scope. A declaration stays local to its component. The project keeps
+one graph node per physical file. Imports in both
+directions use the owning project's aliases and package exports. No generated
+files are written to the checkout.
+
+| `edge.region.format` | `edge.region.role` |
+| --- | --- |
+| `"vue"` | `"normal"`, `"setup"`, `"template"` |
+| `"svelte"` | `"module"`, `"instance"`, `"template"` |
+| `"astro"` | `"server"` for frontmatter, `"client"` for scripts, `"template"` |
+
+Template expressions contribute literal dynamic imports. Computed targets stay
+in `module.computed`. An external Vue or Astro script contributes a dependency
+at its `src` attribute. The target's own imports belong to the target. URLs are
+never downloaded. A Svelte script's `src` does not create an import.
+
+Vue's normal and setup scripts can both contribute written exports. Svelte
+module scripts and Astro frontmatter supply the physical module's exports.
+Instance props and client-only bindings stay local. Indexed checks can still
+inspect imports, signatures and global accesses in those scripts.
+
+For `import * as service`, a template read of `service.db()` selects the
+member `db` on the original import. Vue exposes the script imports to the
+template when `<script setup>` is present. Svelte exposes module bindings
+to the instance script and both scripts to the template. Astro exposes
+frontmatter to the template and keeps client scripts independent. A local
+parameter, loop variable or slot binding can hide the imported name.
+Svelte actions, transitions and animations such as `use:service.db` also select
+the referenced member. Passing `service` as a value or reading `service[key]` is
+an opaque selection.
+
+Use JavaScript, JSX, TypeScript or TSX as supported by the framework. The index
+describes source syntax. It does not run preprocessors, expand compiler macros
+or infer generated component types. An Astro `<script>` with a static
+[JavaScript type](https://html.spec.whatwg.org/multipage/scripting.html#the-script-element)
+contributes code. Data blocks such as JSON do not. Unsupported script languages,
+a computed Astro script type and external or preprocessed Vue templates stop
+analysis with the filename.
+
 ## Inventory and resolution
 
 - Inside a Git checkout, Bretelles defaults to tracked and unignored new files.
@@ -25,7 +68,7 @@ References outside the checkout do not add project owners.
 - The filesystem inventory skips `.git`, `node_modules`, generated output
   directories at package roots and directory symlinks. Declared workspaces keep their identity,
   including packages named `build`.
-- Sources include JS, JSX, TS, TSX, MJS, CJS, MTS and CTS. Declarations can aid resolution.
+- Sources include JS, JSX, TS, TSX, MJS, CJS, MTS, CTS and selected component formats. Declarations can aid resolution.
   `bretelles/testing` can inspect emitted declarations separately.
 - Both inventories skip the root `bretelles.config.ts` or `bretelles.config.mts` by default. To count the imports of that
   configuration or of test files, match them with `sources.importsOnly`. Their dependencies use

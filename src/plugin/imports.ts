@@ -4,7 +4,8 @@ import type { Dependency } from "../engine/model/contract.public.ts";
 import type { RuleFactory, SyntaxNode } from "./contract.ts";
 import type { ImportPaths, ImportRequest } from "./modules.public.ts";
 import { diagnosticMessage, scopedMessage } from "./diagnostics.public.ts";
-import { staticName, stringLiteral, variable } from "./call-target.ts";
+import { staticName, stringLiteral, unwrap, variable } from "./call-target.ts";
+import { componentMessage, componentVisit } from "./component.ts";
 
 /**
  * One visit per declaration and resolved target. The declaration determines the phase.
@@ -72,14 +73,20 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
       source?: SyntaxNode | null | undefined;
       kind: Dependency["kind"];
     }) {
-      if (!source) return;
+      const targetNode = unwrap(source);
 
-      const targetNode = source;
-      const specifier = stringLiteral(source);
+      if (!targetNode) return;
+
+      const specifier = stringLiteral(targetNode);
 
       if (!specifier) return;
 
-      const start = targetNode.loc?.start;
+      const location = targetNode.loc?.start;
+      const component = componentVisit(input);
+
+      if (component?.block === "empty") return;
+
+      const start = location && component ? component.physical(location) : location;
       const resolutionMode = explicitMode(node);
       const request = {
         from,
@@ -88,7 +95,7 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
         ...(start && { specifierAt: { file: from, line: start.line, column: start.column + 1 } }),
         ...(resolutionMode && { resolutionMode }),
       };
-      function check(phase: Dependency["phase"], previous?: string) {
+      const check = (phase: Dependency["phase"], previous?: string) => {
         const to = input.resolve({ ...request, phase });
 
         if (!to || to === previous) return to;
@@ -103,14 +110,26 @@ export function onImport(visit: (site: ImportSite) => string | undefined): RuleF
 
         const message = inspectSite({ ...request, phase, to });
 
-        if (message)
+        if (message) {
+          const text = incoming
+            ? scopedMessage(context, { file: from, start, message, component: !!component })
+            : message;
           context.report({
             node: targetNode,
-            message: incoming ? scopedMessage(context, { file: from, start, message }) : message,
+            message:
+              component && request.specifierAt
+                ? componentMessage({
+                    visit: component,
+                    context,
+                    at: request.specifierAt,
+                    message: text,
+                  })
+                : text,
           });
+        }
 
         return to;
-      }
+      };
       const target = check(typeOnly(node) ? "type" : "runtime");
 
       if (node.specifiers?.some(typeOnly)) check("type", target);

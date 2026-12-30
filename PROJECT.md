@@ -9,8 +9,10 @@ a rule needs to follow imports, inspect related files or compare declarations wi
 Set `sources` on an indexed plugin. With `sources: {}`, the CLI and `runLint`
 use the checkout's selection or the [defaults](#select-project-sources).
 Omit `sources` for local visitors that only need the linter's AST. Direct native
-lint commands and editors load the plugin independently. Put explicit source
-settings on the plugin if those hosts should use the same selection.
+lint commands and editors load the plugin independently. Pass
+`settings: bretelles.settings` in the host config to share the project's
+`sources` and [component formats](./LINTERS.md#component-formats).
+An explicit source selection on a plugin also applies in direct runs.
 
 ```ts
 // lint/shop.ts
@@ -153,6 +155,26 @@ For a custom `onProject` query, put the actual source location in `at`. When a d
 file can trigger the same check, supply its path or location in `related`. Bretelles's graph,
 reference and consumer helpers already track the relevant endpoints. Keep the same `at`
 for the same violation regardless of the path requested.
+
+## Index component files
+
+Choose formats once per project, alongside `sources`. For a standalone scan pass the
+same array to `readProject`. A shared package can keep `sources: {}` in every app.
+
+```ts
+import { readProject } from "bretelles";
+import { astro, svelte, vue } from "bretelles/formats";
+
+const formats = [vue(), svelte(), astro()];
+const project = readProject({ formats, include: ["src/**"] });
+const incoming = project.imports({ target: "src/server/db.ts" });
+```
+
+Use `runLint(linter, { formats, files, dependencies })` to test the same selection.
+An independent `project(root)` loader owns its formats and editor buffers. A
+component keeps one physical path for globs, overrides and imports, including
+imports from other components. `--trace-imports --json` includes each
+[script or template origin](./PARSER.md#component-dependencies).
 
 ## Select project sources
 

@@ -72,8 +72,11 @@ export interface NativeContext<Node extends SyntaxNode = SyntaxNode> {
   /** Native rule ID, including any alias chosen by the host. */
   readonly id?: string;
   readonly filename: string;
+  /** Actual document when a processor provides one or more virtual files. */
+  readonly physicalFilename?: string;
+  readonly settings?: unknown;
   readonly cwd: string;
-  readonly sourceCode: object & { getScope?(node: Node): Scope };
+  readonly sourceCode: object & { readonly text?: string; getScope?(node: Node): Scope };
   // Infer the host's AST from getScope. A report may accept any ranged object.
   report(
     diagnostic: { message: string } & (
@@ -95,7 +98,7 @@ export type RelatedFiles =
 export type RuleFactory = (context: NativeContext, file: PluginFile) => Visitors;
 
 // The host supplies the exact context, visitors, schema and fix types.
-// Bretelles never calls a host rule's factory itself.
+// The host owns the rule lifecycle, including the createOnce hook.
 type NativeFactory = (...args: never[]) => unknown;
 export type HostRule = { readonly create: NativeFactory } | { readonly createOnce: NativeFactory };
 

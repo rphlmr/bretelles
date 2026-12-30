@@ -127,6 +127,7 @@ function prepareLinters(config: ConfigInput, request: PrepareInput) {
     const input = {
       ...request,
       strict: config.strict ?? true,
+      ...(config.formats && { formats: config.formats }),
       ...(config.sources && { sources: config.sources }),
     };
     const result = linter.prepare ? linter.prepare(input) : linter;
@@ -142,19 +143,24 @@ function prepareLinters(config: ConfigInput, request: PrepareInput) {
 
 interface GuidanceScope {
   strict: boolean;
+  formats: ConfigInput["formats"];
   file?: string | undefined;
   reports?: readonly LinterReport[];
 }
 
-function strictRule(linters: readonly Linter[], { file, reports }: GuidanceScope): Guidance {
+function strictRule(
+  linters: readonly Linter[],
+  { file, reports, formats }: GuidanceScope,
+): Guidance {
   if (!file && !reports) return noInlineConfig;
 
   const active = file
-    ? checksDirectives(file)
+    ? checksDirectives(file, formats)
     : reports?.some(
         (report, index) =>
           linters[index]?.supportsStrict &&
-          (report.directives?.length || report.checkedFiles?.some(checksDirectives)),
+          (report.directives?.length ||
+            report.checkedFiles?.some((path) => checksDirectives(path, formats))),
       );
 
   if (active) return { ...noInlineConfig, status: "enabled", severity: "error" };
@@ -229,7 +235,7 @@ async function listRules({ args, load }: CheckerOptions) {
   const config = defineBretelles(await load());
   const conventions = guidedNames(
     prepareLinters(config, { root: realpathSync("."), mode: "rules", ...(file && { file }) }),
-    { strict: config.strict, file },
+    { strict: config.strict, formats: config.formats, file },
   );
 
   const rules =
@@ -299,6 +305,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
       inspect || requested
         ? readProject({
             ...(requested ?? config.sources),
+            formats: config.formats,
             root,
             scope: options.scope,
             allowTargetScope: !inspect || (local && !!requested),
@@ -390,7 +397,7 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
             ...linter,
             guidance: reports[i]?.guidance ?? linter.guidance ?? [],
           })),
-          { strict: config.strict, reports },
+          { strict: config.strict, formats: config.formats, reports },
         )
       : [];
 

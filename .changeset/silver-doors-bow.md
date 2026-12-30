@@ -9,3 +9,4 @@ Define native rules and helpers with `rule` beside `guideline`. Publish typed ru
 - Keep lint settings in project config. Strict mode rejects inline directives with `bretelles/no-inline-config` and exposes them through `runLint(...).directives`.
 - Follow TypeScript project references and workspace dependencies. Test packaged plugins with `runLint` and `verifyLint` in isolated consumers.
 - Run Bretelles on Node.js 26 LTS (`^26.13.0`).
+- Select Vue, Svelte and Astro with `bretelles/formats`. Check component comments and distinguish scripts and templates with `edge.region`.

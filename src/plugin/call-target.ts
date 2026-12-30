@@ -26,6 +26,7 @@ export function variable(context: NativeContext, node: SyntaxNode) {
 function isWrapper(node: SyntaxNode) {
   return (
     node.type === "ChainExpression" ||
+    node.type === "ParenthesizedExpression" ||
     node.type === "TSAsExpression" ||
     node.type === "TSNonNullExpression" ||
     node.type === "TSSatisfiesExpression" ||

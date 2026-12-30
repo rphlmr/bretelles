@@ -39,10 +39,12 @@ export function createLocalUseReader({
   source,
   valueSymbols,
   locate,
+  componentReads,
 }: {
   source: ts.SourceFile;
   valueSymbols: ValueLookup;
   locate: (node: ts.Node) => Location;
+  componentReads?: ((name: string) => ReadonlySet<string | null> | undefined) | undefined;
 }) {
   const names = exportedNames(source);
   const uses: ts.Identifier[] = [];
@@ -72,7 +74,7 @@ export function createLocalUseReader({
     return [...names].map(([name, node]) => ({
       ...locate(node),
       name,
-      usedLocally: local.has(name),
+      usedLocally: local.has(name) || !!componentReads?.(name)?.size,
     }));
   }
 

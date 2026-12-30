@@ -1,4 +1,4 @@
-import { importers, indexed, withRelatedFiles } from "./scope.public.ts";
+import { indexedImports } from "./scope.public.ts";
 import { importsAcross as across } from "../checks/across.public.ts";
 import type { ImportPredicate } from "../checks/import-check.public.ts";
 import * as checks from "../checks/imports.public.ts";
@@ -10,9 +10,12 @@ import type { HelperRule, PluginFile, ProjectIssue, RuleFactory, SyntaxNode } fr
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
 import { localTarget } from "../engine/model/contract.public.ts";
 import { hasInventory } from "./modules.public.ts";
+import { componentVisit, importVisit } from "./component.ts";
 
 // Always visit the importer so the host applies its overrides and inline directives.
-function* sites({ file, project }: PluginFile) {
+function* sites(input: PluginFile) {
+  const { file, project } = input;
+
   if (!project.files.has(file)) return;
 
   const selected = project.selected.has(file);
@@ -25,8 +28,13 @@ function* sites({ file, project }: PluginFile) {
     const target = localTarget(project, edge);
     const to = target ? project.sources.get(target) : undefined;
 
-    if (selected || (to && project.selected.has(to.file)))
-      yield importSite(project, { from, edge, to });
+    if (!selected && (!to || !project.selected.has(to.file))) continue;
+
+    const visit = componentVisit(input);
+
+    if (visit && !visit.local(edge)) continue;
+
+    yield importSite(project, { from, edge, to });
   }
 }
 
@@ -65,16 +73,18 @@ function native<Args extends unknown[]>(build: (...args: Args) => ImportPredicat
     const inspect = build(...args);
     const create: RuleFactory = (context, input) => ({
       Program() {
+        importVisit(context, input);
+
         for (const site of sites(input)) {
           const report = inspectImport(inspect, site);
 
-          if (report) reportAt(context, report);
+          if (report) reportAt({ context, input }, report);
         }
       },
     });
     Object.defineProperty(create, predicate, { value: inspect });
 
-    return withRelatedFiles(indexed(create), importers);
+    return indexedImports(create);
   };
 }
 
@@ -142,35 +152,35 @@ export function firstMatchingImport<const Name extends string>(
 
     return {
       ...entry,
-      rule: withRelatedFiles(
-        indexed((context, input) => {
-          // A single Program can run the same plugin under multiple aliases.
-          const namespace = context.id?.includes("/")
-            ? context.id.slice(0, context.id.lastIndexOf("/"))
-            : input.session;
-          return {
-            Program(node) {
-              const groups = registrations.get(node) ?? new Map<string | object, Selection>();
-              const selection = groups.get(namespace) ?? {
-                active: new Map<number, ImportPredicate>(),
-              };
-              selection.active.set(rank, inspect);
-              groups.set(namespace, selection);
-              registrations.set(node, groups);
-            },
-            "Program:exit"(node) {
-              const selection = registrations.get(node)?.get(namespace);
+      rule: indexedImports((context, input) => {
+        // A single Program can run the same plugin under multiple aliases.
+        const namespace = context.id?.includes("/")
+          ? context.id.slice(0, context.id.lastIndexOf("/"))
+          : input.session;
+        return {
+          Program(node) {
+            importVisit(context, input);
 
-              if (!selection) throw new Error("Missing Program visit for ordered import checks.");
+            const groups = registrations.get(node) ?? new Map<string | object, Selection>();
+            const selection = groups.get(namespace) ?? {
+              active: new Map<number, ImportPredicate>(),
+            };
+            selection.active.set(rank, inspect);
+            groups.set(namespace, selection);
+            registrations.set(node, groups);
+          },
+          "Program:exit"(node) {
+            const selection = registrations.get(node)?.get(namespace);
 
-              selection.reports ??= choose(input, selection);
+            if (!selection) throw new Error("Missing Program visit for ordered import checks.");
 
-              for (const issue of selection.reports.get(rank) ?? []) reportAt(context, issue);
-            },
-          };
-        }),
-        importers,
-      ),
+            selection.reports ??= choose(input, selection);
+
+            for (const issue of selection.reports.get(rank) ?? [])
+              reportAt({ context, input }, issue);
+          },
+        };
+      }),
     };
   });
 }

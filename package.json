@@ -57,6 +57,10 @@
       "types": "./dist/plugin.d.ts",
       "import": "./dist/plugin.js"
     },
+    "./formats": {
+      "types": "./dist/formats.d.ts",
+      "import": "./dist/formats.js"
+    },
     "./files": {
       "types": "./dist/files.d.ts",
       "import": "./dist/files.js"
@@ -87,6 +91,7 @@
   },
   "dependencies": {
     "@eslint/plugin-kit": "0.7.3",
+    "entities": "7.0.1",
     "jsonc-parser": "3.3.1",
     "minimatch": "11.0.31",
     "typescript": "7.1.2",
@@ -94,18 +99,33 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@astrojs/compiler-rs": "0.5.3",
     "@changesets/cli": "3.2.0",
     "@oxlint/plugins": "1.98.0",
     "@stylistic/eslint-plugin": "6.1.2",
     "@types/node": "26.6.12",
+    "@vue/compiler-dom": "3.5.48",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "7.0.2008"
+    "oxlint-tsgolint": "7.0.2008",
+    "svelte": "5.64.0"
   },
   "peerDependencies": {
-    "oxlint": "*"
+    "@astrojs/compiler-rs": "^0.5.3",
+    "@vue/compiler-dom": "^3.5.48",
+    "oxlint": "*",
+    "svelte": "^5.64.0"
   },
   "peerDependenciesMeta": {
+    "@astrojs/compiler-rs": {
+      "optional": true
+    },
+    "@vue/compiler-dom": {
+      "optional": true
+    },
     "oxlint": {
+      "optional": true
+    },
+    "svelte": {
       "optional": true
     }
   },

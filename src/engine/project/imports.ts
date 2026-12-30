@@ -13,7 +13,7 @@ import type {
 
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
 import { readExports } from "./exports.ts";
-import { getAccess, outerExpression } from "./origins.ts";
+import { getAccess, outerExpression, unwrapExpression } from "./origins.ts";
 
 interface ImportSite {
   readonly node: ts.Node;
@@ -52,14 +52,15 @@ function getImportSite(node: ts.Node): ImportSite | null {
 
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
+    const dynamic = callee.kind === ts.SyntaxKind.ImportKeyword;
 
-    if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-      return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
-    }
+    if (!dynamic && !(ts.isIdentifier(callee) && callee.text === "require")) return null;
 
-    if (ts.isIdentifier(callee) && callee.text === "require") {
-      return { node, argument: node.arguments[0], mode: "require", phase: "runtime" };
-    }
+    const first = node.arguments[0];
+    const argument = first && unwrapExpression(first);
+    // Wrapped dynamic import arguments have no entry in TS's module cache.
+    const mode = dynamic ? (first === argument ? "module" : "import") : "require";
+    return { node, argument, mode, phase: "runtime" };
   }
 
   return null;
@@ -316,6 +317,8 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
   function collect({ node, argument, phase, mode }: ImportSite) {
     // Match the native listener. A locally bound require is an ordinary function call.
     if (mode === "require" && ts.isCallExpression(node)) {
+      if (input.inheritedRequire) return;
+
       const symbol = checker.getSymbolAtLocation(node.expression);
 
       if (symbol?.declarations.some((item) => !/\.d\.[cm]?ts$/.test(item.path))) return;
@@ -339,6 +342,7 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
       ...describeImport(node),
       specifier: literal.text,
       specifierAt: locate(literal),
+      ...(input.region && { region: input.region }),
       ...(resolutionMode && { resolutionMode }),
       phase,
       selections: [],
@@ -387,6 +391,14 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
   }
 
   readNamespaceUses(source, { namespaces, valueSymbols: input.valueSymbols });
+
+  if (input.componentReads)
+    for (const [local, namespace] of namespaces) {
+      if (namespace.phase !== "runtime") continue;
+
+      for (const name of input.componentReads(local) ?? [])
+        namespace.selections.push({ name, phase: "runtime" });
+    }
 
   const { exports, publicName } = readExports({ source, locate, bindings, edges });
 

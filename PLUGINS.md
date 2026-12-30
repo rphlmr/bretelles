@@ -556,6 +556,41 @@ the package export map. External or unknown targets provide no local file.
 `onlyImports`, `onlyImportedBy`, `noRuntimeImport`, `importsAcross` and `publicEntries`
 are also native listener factories. All work with `firstMatchingImport`.
 
+### Check a component import
+
+A shared plugin can use the same `noImports` rule across projects. The app
+[selects formats](./LINTERS.md#component-formats). For example, let Astro frontmatter
+load an invoice but keep the database client out of browser scripts.
+
+```ts
+// lint/shop.ts
+import { definePlugin, defineRules, noImports } from "bretelles/plugin";
+
+export default definePlugin({
+  name: "shop",
+  sources: {},
+  rules: defineRules({
+    "no-client-db": {
+      guideline: "Load the invoice in frontmatter and pass the result to the client.",
+      rule: noImports(({ edge, importsRuntime }) =>
+        edge.region?.role === "client" && importsRuntime("src/server/db.ts")
+      ),
+    },
+  }),
+});
+```
+
+Enable `shop/no-client-db` in the native config for client scripts. The importer
+and diagnostic refer to the physical component. `edge.region` identifies the
+[origin of each dependency](./PARSER.md#component-dependencies) and is absent on
+ordinary JS and TS imports. For rules based on the host's syntax tree, `onImport`
+only sees nodes exposed by that parser.
+
+For file-level checks, `onFile` and `onProject` issues at `1:1` use the document
+visit or the first non-empty embedded script. With a script-only linter, a
+component without a visited script cannot emit those issues. Use a document
+parser such as `vue-eslint-parser` to cover a Vue file with only a template.
+
 ### Check type imports
 
 To keep a database type out of views, name the member. This covers `import type`,

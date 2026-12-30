@@ -6,10 +6,14 @@ export function createOverlay({
   root,
   sources,
   edits,
+  virtual,
+  components,
 }: {
   root: string;
   sources: ReadonlyMap<string, Source>;
   edits: Readonly<Record<string, string>>;
+  virtual: ReadonlyMap<string, string>;
+  components: ReadonlyMap<string, unknown>;
 }) {
   const files = new Map<string, string>();
 
@@ -19,12 +23,14 @@ export function createOverlay({
     if ((!source?.analyzed && !source?.importsOnly) || source?.pathOnly || typeof text !== "string")
       throw new Error(`Edit an existing analyzed source with a text value: ${file}`);
 
-    files.set(resolve(root, file), text);
+    if (!components.has(file)) files.set(resolve(root, file), text);
   }
 
   const unread = new Set(files.keys());
   const fs: FileSystemCallbacks = {
-    fileExists: serverFS.useOS,
+    fileExists: virtual.size
+      ? (name) => virtual.has(resolve(name)) || serverFS.useOS
+      : serverFS.useOS,
     directoryExists: serverFS.useOS,
     getAccessibleEntries: serverFS.useOS,
     realpath: serverFS.useOS,
@@ -35,7 +41,7 @@ export function createOverlay({
       const file = resolve(name);
       unread.delete(file);
 
-      return files.get(file) ?? serverFS.useOS;
+      return virtual.get(file) ?? files.get(file) ?? serverFS.useOS;
     },
   };
 

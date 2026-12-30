@@ -14,6 +14,7 @@ import * as z from "zod";
 import { readProject } from "../project.ts";
 import type { SourceOptions } from "../engine/scan.public.ts";
 import { sharedSources, type Linter, type LinterReport } from "../linters.ts";
+import { formatList, type Format } from "../formats/contract.public.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { PackageNameSchema, ProjectPathSchema } from "./contract.public.ts";
 import { installedPackage } from "./node.public.ts";
@@ -89,6 +90,8 @@ export function createFixture(input: Fixture) {
 
 /** Input files include the native linter config. Only explicitly linked dependencies are available. */
 export interface LintFixture extends Fixture {
+  /** Additional component formats used by this fixture. */
+  readonly formats?: readonly Format[];
   /** Match defineBretelles's inline configuration policy. Defaults to true. */
   readonly strict?: boolean;
   /** Optional paths to check. Defaults to the entire fixture. */
@@ -109,8 +112,9 @@ export interface LintResult extends LinterReport {
  */
 export function runLint(
   linter: Linter,
-  { scope = [], sources, strict = true, ...fixture }: LintFixture,
+  { scope = [], sources, formats: configured = [], strict = true, ...fixture }: LintFixture,
 ): LintResult {
+  const formats = formatList.parse(configured);
   using app = createFixture({
     ...fixture,
     files: { ".gitignore": "node_modules/\n", ...fixture.files },
@@ -119,7 +123,7 @@ export function runLint(
   const root = app.root;
 
   const prepared = linter.prepare
-    ? linter.prepare({ root, mode: "check", scope, strict, ...(sources && { sources }) })
+    ? linter.prepare({ root, mode: "check", scope, strict, formats, ...(sources && { sources }) })
     : linter;
 
   if (!prepared) throw new Error(`${linter.name} did not prepare a check.`);
@@ -128,7 +132,8 @@ export function runLint(
 
   if (options?.from === "git" && !fixture.from && sources?.from !== "git") initGit(root);
 
-  const project = options && readProject({ ...options, root, scope, allowTargetScope: true });
+  const project =
+    options && readProject({ ...options, root, scope, formats, allowTargetScope: true });
   const raw = prepared.run({ root, scope, strict, ...(project && { snapshot: { project } }) });
   const [report = raw] = checkedReports({ root, scope, reports: [raw], label: prepared.name });
 

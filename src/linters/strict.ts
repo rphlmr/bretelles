@@ -10,8 +10,11 @@ import { checksDirectives, noInlineConfig, type LinterFinding } from "../linters
 import { directive, incomingDirectives, type DirectivePolicy } from "./directives.ts";
 import { pathIn } from "./native.ts";
 import type { IncomingReport } from "./report.ts";
+import { formatFor, type Format } from "../formats/contract.public.ts";
+import { readDocument, mergeComments } from "../formats/read.public.ts";
 
 interface Check extends DirectivePolicy {
+  formats: readonly Format[];
   root: string;
   files: readonly string[];
   incoming: readonly IncomingReport[];
@@ -38,12 +41,20 @@ export function checkDirectives(input: Check) {
     return readFileSync(path, "utf8");
   }
 
-  function comments(file: string, text: string): readonly Comment[] {
+  function comments({
+    file,
+    text,
+    script = file,
+  }: {
+    file: string;
+    text: string;
+    script?: string;
+  }): readonly Comment[] {
     if (!/(?:eslint|oxlint)-(?:disable|enable)|\/\*\s*(?:eslint|global|exported)/.test(text))
       return [];
 
     api ??= resources.use(new API({ cwd: root, runExternalCode: false }));
-    using source = api.createSourceFile(file, text);
+    using source = api.createSourceFile(script, text);
 
     return readComments(source.sourceFile, file);
   }
@@ -51,20 +62,41 @@ export function checkDirectives(input: Check) {
   const reportsByFile = Map.groupBy(incoming, ({ file }) => file);
 
   for (const file of new Set([...files, ...reportsByFile.keys()])) {
-    if (!checksDirectives(file)) continue;
+    if (!checksDirectives(file, input.formats)) continue;
 
     const reports = reportsByFile.get(file);
     const indexed = project?.modules.get(file)?.comments;
 
     if (indexed && !indexed.length) continue;
 
-    const source = !indexed || (reports && format === "oxlint") ? read(file) : "";
-    const all = indexed ?? comments(file, source);
+    const component = formatFor(file, input.formats);
+    const source = !indexed || (reports && (format === "oxlint" || component)) ? read(file) : "";
+    const document =
+      component && !indexed ? readDocument({ file, text: source }, component) : undefined;
+    const all =
+      indexed ??
+      (document
+        ? mergeComments([
+            document.comments,
+            ...document.scripts.map((script) =>
+              comments({ file, text: document.source(script), script: `${file}.${script.lang}` }),
+            ),
+          ])
+        : comments({ file, text: source }));
 
     if (!all.length) continue;
 
     const matches =
-      reports && incomingDirectives({ policy: input, comments: all, text: source, reports });
+      reports &&
+      incomingDirectives({
+        policy: input,
+        comments: all,
+        text: source,
+        reports,
+        component:
+          project?.modules.get(file)?.component ??
+          (component && document ? { format: component, scripts: document.scripts } : undefined),
+      });
 
     if (matches) {
       for (const { rule, line, column } of matches.unmatched.values()) {

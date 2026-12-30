@@ -18,6 +18,7 @@ interface Registration extends ScopedPlugin {
   [pluginMetadata]: {
     sources?: SourceOptions;
     indexed: readonly string[];
+    importRules?: readonly string[];
     plan: (active: ReadonlySet<string>) => ScopedPlugin["relatedFiles"];
   };
 }
@@ -312,7 +313,13 @@ export function describePlugins({
 }: Awaited<ReturnType<typeof collectPlugins>>) {
   const guidance: Guidance[] = [];
   const conflicts = new Set<string>();
-  const sources: { name: string; sources: SourceOptions; rules: string[] }[] = [];
+  const sources: {
+    name: string;
+    sources: SourceOptions;
+    rules: string[];
+    imports: string[];
+    configFile: string;
+  }[] = [];
   const plans: ScopedPlugin["relatedFiles"][] = [];
 
   for (const { plugin, name, configFile } of entries) {
@@ -361,6 +368,10 @@ export function describePlugins({
         name: `${name} (${configFile})`,
         sources: metadata.sources,
         rules: [...selected],
+        imports: (metadata.importRules ?? [])
+          .filter((rule) => selected.has(rule))
+          .map((rule) => `${name}/${rule}`),
+        configFile,
       });
       plans.push(metadata.plan(selected));
     }

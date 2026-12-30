@@ -7,8 +7,10 @@ import { isSource } from "../engine/ownership/contract.public.ts";
 import { sourceGlobs } from "../engine/project/source-globs.public.ts";
 import { capture } from "./output.public.ts";
 import { standaloneConfigs } from "./contract.public.ts";
+import { formatFor, formatList, type Format } from "../formats/contract.public.ts";
 
 const InventorySchema = z.strictObject({
+  formats: formatList.exactOptional(),
   root: z.string().min(1),
   signal: z.instanceof(AbortSignal).exactOptional(),
   exclude: z.array(z.string()).readonly().exactOptional(),
@@ -17,6 +19,8 @@ const InventorySchema = z.strictObject({
 });
 
 interface GitFiles {
+  /** Include files of the selected component formats. */
+  readonly formats?: readonly Format[];
   /** Working directory passed to Git. Returned paths are relative to this directory. */
   readonly root: string;
   /** Stop before asking Git for files if this signal has been aborted. */
@@ -44,9 +48,9 @@ export function isGitCheckout(root: string) {
   }
 }
 
-/** List existing tracked and unignored new JS/TS sources, relative to the selected root. */
+/** List existing tracked and unignored new sources, relative to the selected root. */
 export function listGitFiles(input: GitFiles) {
-  const { root, signal, ...filters } = parseDefinition(InventorySchema, input);
+  const { root, signal, formats, ...filters } = parseDefinition(InventorySchema, input);
   signal?.throwIfAborted();
   const { include, pathsOnly: asset, importsOnly } = sourceGlobs(filters);
 
@@ -79,7 +83,7 @@ export function listGitFiles(input: GitFiles) {
   for (const file of entries.records("\0"))
     if (
       (!standaloneConfigs.includes(file) || importsOnly(file)) &&
-      (isSource(file) || asset(file)) &&
+      (isSource(file) || formatFor(file, formats) || asset(file)) &&
       include(file) &&
       statSync(join(root, file), { throwIfNoEntry: false })?.isFile()
     )

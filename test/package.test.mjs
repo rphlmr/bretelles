@@ -32,6 +32,7 @@ await test("Installed Bretelles package", async (t) => {
       "./eslint",
       "./bun",
       "./plugin",
+      "./formats",
       "./files",
       "./signatures",
     ]);
@@ -77,6 +78,55 @@ await test("Installed Bretelles package", async (t) => {
         'import {eslint} from "bretelles/eslint"; export default {linters:[eslint({local:{guideline:"Local."}})]};',
       );
       assert.match(success(cli("rules")), /eslint\/local/);
+    },
+  );
+
+  await t.test(
+    "component builders and rules work without installing unused compilers",
+    (context) => {
+      write(
+        config,
+        `
+import {defineBretelles,readProject} from "bretelles";
+import {astro,svelte,vue} from "bretelles/formats";
+import {eslint} from "bretelles/eslint";
+import {noImports} from "bretelles/plugin";
+import {runLint} from "bretelles/testing";
+const formats=[vue(),svelte(),astro()];
+const config=defineBretelles({formats,linters:[eslint()]});
+export default config;
+export const boundary=noImports(({edge,importsRuntime})=>
+  edge.region?.role==="client" && importsRuntime("src/server/**")
+);
+export const lint=()=>runLint(eslint(),{formats,files:{}});
+export const scan=()=>readProject({formats});
+// @ts-expect-error The format must come from the supported set.
+const bad=()=>defineBretelles({formats:[{name:"widget"}],linters:[eslint()]});
+// @ts-expect-error A Vue setup script cannot be Astro frontmatter.
+export const impossible=noImports(({edge})=>edge.region?.format==="vue" && edge.region.role==="server");
+`,
+      );
+      context.after(() => unlinkSync(join(cwd, config)));
+      success(types());
+      success(cli("rules", "--json"));
+      success(cli("explain", "--json", "src"));
+      success(
+        run([
+          "--input-type=module",
+          "-e",
+          `
+      import assert from "node:assert/strict";
+      import {defineBretelles} from "bretelles";
+      import config from "./bretelles.config.ts";
+      assert.deepEqual(JSON.parse(JSON.stringify(config.settings)),{bretelles:{formats:[{name:"vue"},{name:"svelte"},{name:"astro"}]}});
+      assert.deepEqual(defineBretelles(config).settings,config.settings);
+      assert.throws(()=>config.formats.push({name:"astro"}));
+      assert.throws(()=>config.formats[0].name="astro");
+      for (const formats of [null,["vue"],[{}],[{name:"other"}],[config.formats[0],config.formats[0]]])
+        assert.throws(()=>defineBretelles({...config,formats}));
+    `,
+        ]),
+      );
     },
   );
 
@@ -127,6 +177,9 @@ await test("Installed Bretelles package", async (t) => {
       ["engine/project/source-globs.public", "pathsOnly"],
       ["project", "selectedModules"],
       ["config", "defineBretelles"],
+      ["formats/contract.public", "vue"],
+      ["formats/contract.public", "svelte"],
+      ["formats/contract.public", "astro"],
       ["engine/scan.public", "treatRootAsPackage"],
       ["engine/project/source-globs.public", "analyze"],
       ["project", "imports"],
@@ -449,6 +502,24 @@ export default defineBretelles({linters: [eslint()] });
       const external = JSON.parse(success(cli("explain", "--json", "--root", "src")));
       assert.equal(external.index.basis, "projection");
       assert.match(success(cli("--trace-imports", "--root", "src")), /projection/i);
+
+      write(
+        config,
+        `
+        import {defineBretelles} from "bretelles";
+        import {vue} from "bretelles/formats";
+        import {oxlint} from "bretelles/oxlint";
+        export default defineBretelles({formats:[vue()],linters:[oxlint()]});`,
+      );
+      write("src/Page.vue", "<template>Hello</template>");
+      write(
+        "src/node_modules/@vue/compiler-dom/index.js",
+        'throw new Error("Untrusted compiler");',
+      );
+      const missing = cli("explain", "--root", "src");
+      assert.equal(missing.status, 2, missing.stdout);
+      assert.match(missing.stderr, /Page\.vue.*Install @vue\/compiler-dom/);
+      assert.doesNotMatch(missing.stderr, /Untrusted compiler/);
     },
   );
 });

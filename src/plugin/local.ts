@@ -7,6 +7,7 @@ import type { PluginFile, RuleFactory } from "./contract.ts";
 import { diagnosticMessage, reportAt } from "./diagnostics.public.ts";
 import { readModule } from "./modules.public.ts";
 import { indexed, withRelatedFiles } from "./scope.public.ts";
+import { componentVisit } from "./component.ts";
 
 /** Check each selected source path once. Return a message to report at the start of the file. */
 export function onFile(
@@ -19,13 +20,21 @@ export function onFile(
 
       if (!project.selected.has(file)) return;
 
+      const visit = componentVisit(input);
+
+      if (visit && !visit.fileStart) return;
+
       const message = check(file, input);
 
-      if (message !== undefined)
-        reportAt(context, {
-          at: { file, line: 1, column: 1 },
-          message: diagnosticMessage(message),
-        });
+      if (message !== undefined) {
+        reportAt(
+          { context, input },
+          {
+            at: { file, line: 1, column: 1 },
+            message: diagnosticMessage(message),
+          },
+        );
+      }
     },
   });
 
@@ -59,9 +68,14 @@ export function onEach<Key extends keyof Facts>(
       if (!facts) throw new TypeError(`Provide ${key} in the module index for "${file}".`);
 
       for (const at of facts) {
+        const visit = componentVisit(input);
+
+        if (visit && !visit.local(at)) continue;
+
         const message = check(at, input);
 
-        if (message !== undefined) reportAt(context, { at, message: diagnosticMessage(message) });
+        if (message !== undefined)
+          reportAt({ context, input }, { at, message: diagnosticMessage(message) });
       }
     },
   });
