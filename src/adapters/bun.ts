@@ -61,6 +61,7 @@ export function bun<C extends object = object>(
     warnings,
     rules: rules === undefined ? {} : rules,
     engine: "bun",
+    strictArgs: ["--no-inline-config"],
     flavor,
     unconfirmed(context) {
       const { files } = context.report;

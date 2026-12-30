@@ -61,7 +61,7 @@ await test("strict only includes directives masking active incoming reports and 
   assert.deepEqual(report.checkedFiles, [target]);
   assert.deepEqual(report.findings, []);
   assert.deepEqual(
-    report.suppressions?.map(({ at }) => [at.file, at.line]),
+    report.directives?.map(({ at }) => [at.file, at.line]),
     [[caller, 3]],
   );
 
@@ -72,7 +72,7 @@ await test("strict only includes directives masking active incoming reports and 
   ]) {
     const bypass = check({ ...options, ...extra });
     assert.equal(bypass.failed, false);
-    assert.equal(bypass.suppressions, undefined);
+    assert.equal(bypass.directives, undefined);
   }
 });
 
@@ -141,7 +141,7 @@ await test("native import/no-cycle follows unlinted dependencies and strict stay
   };
   const report = runLint(oxlint(), options);
   assert.equal(report.checked, 2);
-  assert.equal(report.suppressions, undefined);
+  assert.equal(report.directives, undefined);
   assert.deepEqual(
     report.findings
       .toSorted((a, b) => a.at.file.localeCompare(b.at.file))
@@ -183,7 +183,7 @@ await test("a shared project query keeps the declaring file's severity and drops
   assert.equal(denied.failed, true);
   assert.deepEqual(denied.findings, warn.findings);
 
-  // Oxlint leaves this zero-width, first-column diagnostic visible.
+  // Oxlint leaves this zero-width diagnostic visible. The directive still targets it.
   const sameLine = runLint(oxlint(), {
     ...options,
     files: {
@@ -192,7 +192,11 @@ await test("a shared project query keeps the declaring file's severity and drops
     },
   });
   assert.deepEqual(sameLine.findings, warn.findings);
-  assert.equal(sameLine.suppressions, undefined);
+  assert.equal(sameLine.failed, true);
+  assert.deepEqual(
+    sameLine.directives?.map(({ rule, at }) => [rule, at.file, at.line]),
+    [["bretelles/no-inline-config", caller, 1]],
+  );
 });
 
 await test("registry, group cycles and importsOnly preserve the reporter even without a direct import", () => {

@@ -368,8 +368,9 @@ export default defineBretelles({linters: [eslint()] });
     assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, [
       { name: "oxlint/no-console", linter: "oxlint", guideline: "Use the logger." },
       {
-        name: "bretelles/no-lint-disable",
-        guideline: "Fix the cause of the lint finding. Remove the suppression directive.",
+        name: "bretelles/no-inline-config",
+        guideline:
+          "Remove the inline lint directive. Scope the setting to this path with `files` in ESLint or `overrides` in Oxlint.",
       },
     ]);
     const single = success(cli("rules", "oxlint/no-console"));

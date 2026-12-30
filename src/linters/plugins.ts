@@ -35,12 +35,16 @@ export function isBretellesPlugin(value: unknown): value is Registration {
   return false;
 }
 
-interface WarningOptions {
+interface RootOptions {
+  respectEslintDisableDirectives?: boolean;
   denyWarnings?: boolean;
   maxWarnings?: number;
 }
 
-function inheritWarnings(options: WarningOptions, source?: WarningOptions) {
+function inheritOptions(options: RootOptions, source?: RootOptions) {
+  if (typeof source?.respectEslintDisableDirectives === "boolean")
+    options.respectEslintDisableDirectives = source.respectEslintDisableDirectives;
+
   if (typeof source?.denyWarnings === "boolean") options.denyWarnings = source.denyWarnings;
 
   if (typeof source?.maxWarnings === "number") options.maxWarnings = source.maxWarnings;
@@ -49,7 +53,7 @@ function inheritWarnings(options: WarningOptions, source?: WarningOptions) {
 type Specifier = string | { name: string; specifier: string };
 type Section = {
   rules?: Record<string, unknown>;
-  options?: WarningOptions;
+  options?: RootOptions;
   linterOptions?: { noInlineConfig?: boolean };
   files?: unknown;
   excludeFiles?: unknown;
@@ -59,7 +63,7 @@ type Section = {
   jsPlugins?: Specifier[];
   extends?: (string | Section)[];
   overrides?: Section[];
-  lint?: Section & WarningOptions;
+  lint?: Section & RootOptions;
 };
 
 export interface Declaration extends Override {
@@ -113,9 +117,11 @@ function otherPlugin(value: unknown, site: { owner: string; alias?: string | und
 export async function collectPlugins({
   configs,
   explicit = [],
+  strict,
   format,
 }: {
   configs: ConfigFile[];
+  strict: boolean;
   explicit: readonly string[] | undefined;
   format: Format | undefined;
 }) {
@@ -124,9 +130,9 @@ export async function collectPlugins({
   const declarations: Declaration[] = [];
   const configFiles: string[] = [];
   const inline = new Set<string>();
-  const seen = new Map<string, WarningOptions>();
-  const native: WarningOptions = {};
-  const toml: WarningOptions = {};
+  const seen = new Map<string, RootOptions>();
+  const native: RootOptions = {};
+  const toml: RootOptions = {};
   const checkChildren =
     !process.versions.bun && configs.filter((file) => file.kind === "eslint").length > 1;
   const traversal: { directory: string; reopened: boolean }[] = [];
@@ -161,17 +167,17 @@ export async function collectPlugins({
     add(module.default ?? module, { owner: file.owner, alias: name });
   }
 
-  async function section(config: Section, file: Layer): Promise<WarningOptions> {
+  async function section(config: Section, file: Layer): Promise<RootOptions> {
     const { kind, path, owner } = file;
-    const options: WarningOptions = {};
+    const options: RootOptions = {};
 
     for (const base of config.extends ?? []) {
-      if (typeof base !== "string") inheritWarnings(options, await section(base, file));
+      if (typeof base !== "string") inheritOptions(options, await section(base, file));
       else if (kind === "oxlint")
-        inheritWarnings(options, await visit({ kind, path: resolve(dirname(path), base), owner }));
+        inheritOptions(options, await visit({ kind, path: resolve(dirname(path), base), owner }));
     }
 
-    if (kind === "oxlint") inheritWarnings(options, config.options);
+    if (kind === "oxlint") inheritOptions(options, config.options);
 
     const settings = kind === "bun" ? config.lint : config;
 
@@ -190,7 +196,7 @@ export async function collectPlugins({
     }
 
     if (kind === "bun") {
-      inheritWarnings(options, config.lint);
+      inheritOptions(options, config.lint);
       const list = settings?.plugins;
 
       if (Array.isArray(list))
@@ -215,7 +221,7 @@ export async function collectPlugins({
     return options;
   }
 
-  async function visit(file: Layer): Promise<WarningOptions> {
+  async function visit(file: Layer): Promise<RootOptions> {
     const key = `${file.owner}\0${file.path}`;
     const known = seen.get(key);
 
@@ -223,18 +229,18 @@ export async function collectPlugins({
     // without importing or registering its plugins a second time.
     if (known) return known;
 
-    const options: WarningOptions = {};
+    const options: RootOptions = {};
     seen.set(key, options);
     const config = /\.jsonc?$/.test(file.path)
       ? readJsonConfig(file.path)
       : (await import(pathToFileURL(file.path).href)).default;
     const sections: Section[] = [await config].flat(Infinity);
 
-    if (file.kind === "eslint") {
-      if (checkChildren) filters.set(file.owner, eslintIgnores(file.path, sections));
+    if (file.kind === "eslint" && checkChildren)
+      filters.set(file.owner, eslintIgnores(file.path, sections));
 
-      // ESLint permits enabling an indexed rule in an inline directive at
-      // an importer outside the requested scope, even when its default is off.
+    // Only native mode can activate a rule inline on an importer outside the selection.
+    if (file.kind === "eslint" && !strict) {
       const controls = sections.filter((item) => item?.linterOptions?.noInlineConfig !== undefined);
 
       if (
@@ -247,7 +253,7 @@ export async function collectPlugins({
         inline.add(file.owner);
     }
 
-    for (const item of sections) if (item) inheritWarnings(options, await section(item, file));
+    for (const item of sections) if (item) inheritOptions(options, await section(item, file));
 
     return options;
   }
@@ -273,8 +279,8 @@ export async function collectPlugins({
     configFiles.push(owner);
     const options = await visit({ ...file, owner });
 
-    if (file.kind === "bun") inheritWarnings(toml, options);
-    else if (directory === ".") inheritWarnings(native, options);
+    if (file.kind === "bun") inheritOptions(toml, options);
+    else if (directory === ".") inheritOptions(native, options);
   }
 
   // Bun's TOML maxWarnings replaces the Oxlint limit. Either source may
@@ -282,7 +288,16 @@ export async function collectPlugins({
   const warningLimit =
     native.denyWarnings || toml.denyWarnings ? 0 : (toml.maxWarnings ?? native.maxWarnings);
 
-  return { entries, other, declarations, inline, configFiles, traversal, warningLimit };
+  return {
+    entries,
+    other,
+    declarations,
+    inline,
+    configFiles,
+    traversal,
+    warningLimit,
+    respectEslintDisableDirectives: native.respectEslintDisableDirectives ?? true,
+  };
 }
 
 export function describePlugins({
@@ -293,6 +308,7 @@ export function describePlugins({
   configFiles,
   traversal,
   warningLimit,
+  respectEslintDisableDirectives,
 }: Awaited<ReturnType<typeof collectPlugins>>) {
   const guidance: Guidance[] = [];
   const conflicts = new Set<string>();
@@ -358,6 +374,7 @@ export function describePlugins({
     configFiles,
     traversal,
     warningLimit,
+    respectEslintDisableDirectives,
     declarations: process.versions.bun ? declarations : [],
   };
 }

@@ -286,23 +286,46 @@ An adapter without `files` keeps responsibility for the whole request. For a ful
 
 ## Strict mode
 
-`bretelles check` and `runLint` reject inline lint suppressions by default. This includes
-unused directives and attempts to turn off the rule that reports them. The check runs
-on JavaScript and TypeScript sources selected by each configured adapter, including
-tests. It ignores string literals, JSX text, formatting directives and ordinary comments.
+`bretelles check` and `runLint` reject inline lint configuration by default. Keep
+exceptions in the project config. For example, allow console output in a seed script
+by adding this entry to the ESLint config array.
 
-In ESLint mode this includes multiline `/* eslint ... */` settings that set a rule to
-`0` or `"off"`. A zero inside rule options is allowed.
+```ts
+{ files: ["scripts/seed.ts"], rules: { "no-console": "off" } }
+```
 
-For `check src/server/db.ts`, a directive in `src/views/cart.js` counts if it hides
-an incoming report about `db.ts` from an indexed Bretelles rule. Unrelated or unused
-directives in the importer stay outside the selection. An ESLint setting such as
-`/* eslint policy/no-raw-db: 0 */` can prevent the rule from running at all. Check
-the importer directly or run the full check in CI to catch those settings.
+In the Oxlint config, put the same entry in `overrides`.
+
+```ts
+overrides: [
+  { files: ["scripts/seed.ts"], rules: { "no-console": "off" } },
+]
+```
+
+The policy covers checked JavaScript and TypeScript files, including tests. It rejects
+`eslint-disable`, `oxlint-disable`, their line variants and the corresponding `enable`
+directives. It also rejects `/* eslint ... */` settings, including activations, options
+and severity changes, and `eslint-env`, `global`, `globals` and `exported` block comments.
+Strings, JSX text, formatting instructions and ordinary comments stay untouched.
+
+ESLint and Bun run with `--no-inline-config` in strict mode. They report the original
+violation at its configured severity. Standalone Oxlint can still hide a diagnostic
+behind a directive. Bretelles blocks the directive independently. In other formats,
+such as Vue single-file components, only the host's own behavior applies.
+
+Suppose `src/views/cart.js` imports `src/server/db.ts` directly. If ESLint forbids
+that import, `check src/server/db.ts` flags `/* eslint policy/no-raw-db: 0 */` in
+`cart.js` along with the violation. If the project exempts that view, checking
+`db.ts` stays green. Checking `cart.js` directly still rejects the comment.
+
+Outside the requested paths, only directives understood by the reporting linter
+can target an incoming violation. For example, Oxlint's root option
+`respectEslintDisableDirectives: false` makes it ignore `eslint-disable` and
+`eslint-enable`. Its own `oxlint-disable` directives still take effect.
 
 When a native error already reports a directive, Bretelles supplies the missing guidance.
-Otherwise it reports `bretelles/no-lint-disable`. The CLI includes these in `issues`.
-The testing SDK keeps native `findings` and additional `suppressions` separate.
+Otherwise it reports `bretelles/no-inline-config`. The CLI includes these in `issues`.
+The testing SDK keeps native `findings` and additional `directives` separate.
 Both affect `failed`. An unrelated `no-warning-comments` finding keeps its own message.
 
 Use `defineBretelles({ strict: false, linters: [lint] })` to rely on the native policy alone.
@@ -346,7 +369,8 @@ a second lint pass. Bretelles rejects a partial file list.
 
 Implement `Linter` from `bretelles`. A static adapter can supply `name`, `guidance`
 and a synchronous `run` function. Use `prepare(input)` for project-specific settings.
-Its `PrepareInput` includes the trusted `root`, optional `sources` and a mode.
+Its `PrepareInput` includes the trusted `root`, the project's `strict` policy, optional
+`sources` and a mode.
 
 | Mode | Work |
 | --- | --- |
@@ -355,6 +379,8 @@ Its `PrepareInput` includes the trusted `root`, optional `sources` and a mode.
 | `check`, `discover` | Prepare the adapter for `scope`. An empty array selects the full project. Include effective `guidance` in the report for `discover`. |
 
 Return a prepared `Linter` with `sources` when it needs the shared snapshot.
+The built-in adapters use `strict` when deciding which rules need an index. If you
+set it in `prepare`, prepare again before changing it. Omit it to choose at `run` time.
 Report the total visit count in `checked`, including extra callers.
 For every nonempty `scope`, return `checkedFiles` with the checkout-relative paths of
 files visited within that scope. A directory request needs the paths of its checked

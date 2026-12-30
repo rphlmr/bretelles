@@ -51,7 +51,7 @@ await test("Bun integration", bunTests(), async (t) => {
       const data = checkJson(app, { files: [target], status: 1 });
       assert.deepEqual(
         data.issues.map(({ rule }) => rule),
-        ["bretelles/no-lint-disable"],
+        ["bretelles/no-inline-config", "max-params"],
       );
     }
 
@@ -62,7 +62,7 @@ await test("Bun integration", bunTests(), async (t) => {
       const data = checkJson(app, { files: [target], status: 1 });
       assert.deepEqual(
         data.issues.map(({ rule }) => rule),
-        [flavor === "eslint" ? "bretelles/no-lint-disable" : "max-params"],
+        ["bretelles/no-inline-config", "max-params"],
       );
     }
 

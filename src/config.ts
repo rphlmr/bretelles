@@ -4,7 +4,7 @@ import { sourceFilters, type SourceOptions } from "./engine/scan.public.ts";
 
 /** Project settings. Native configuration owns rule activation, overrides and severities. */
 export interface ConfigInput {
-  /** Reject inline lint suppression directives in checked files. Defaults to true. */
+  /** Reject inline lint configuration and use the project's path-specific settings. Defaults to true. */
   readonly strict?: boolean;
   /** Optional file discovery and workspace settings for plugins sharing an index. */
   readonly sources?: SourceOptions;

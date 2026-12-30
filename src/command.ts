@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 
 import {
   checksDirectives,
-  noLintDisable,
+  noInlineConfig,
   sharedSources,
   type Linter,
   type LinterFinding,
@@ -124,7 +124,11 @@ function prepareLinters(config: ConfigInput, request: PrepareInput) {
   const prepared: Linter[] = [];
 
   for (const linter of config.linters) {
-    const input = { ...request, ...(config.sources && { sources: config.sources }) };
+    const input = {
+      ...request,
+      strict: config.strict ?? true,
+      ...(config.sources && { sources: config.sources }),
+    };
     const result = linter.prepare ? linter.prepare(input) : linter;
 
     if (result) prepared.push(result);
@@ -143,23 +147,23 @@ interface GuidanceScope {
 }
 
 function strictRule(linters: readonly Linter[], { file, reports }: GuidanceScope): Guidance {
-  if (!file && !reports) return noLintDisable;
+  if (!file && !reports) return noInlineConfig;
 
   const active = file
     ? checksDirectives(file)
     : reports?.some(
         (report, index) =>
           linters[index]?.supportsStrict &&
-          (report.suppressions?.length || report.checkedFiles?.some(checksDirectives)),
+          (report.directives?.length || report.checkedFiles?.some(checksDirectives)),
       );
 
-  if (active) return { ...noLintDisable, status: "enabled", severity: "error" };
+  if (active) return { ...noInlineConfig, status: "enabled", severity: "error" };
 
   const unknown = reports?.some(
     (report, index) => linters[index]?.supportsStrict && report.checked && !report.checkedFiles,
   );
 
-  return { ...noLintDisable, status: unknown ? "unknown" : "disabled" };
+  return { ...noInlineConfig, status: unknown ? "unknown" : "disabled" };
 }
 
 function guidedNames(linters: readonly Linter[], options: GuidanceScope): Convention[] {
@@ -374,9 +378,9 @@ export async function runChecker({ args, load }: CheckerOptions): Promise<number
     const infos = findings.filter((f) => f.severity === "info");
     const reviews = findings.filter((f) => f.review);
     const warnings = findings.filter((f) => f.severity === "warning" && !f.review);
-    const suppressions = reports.flatMap((report) => report.suppressions ?? []);
+    const directives = reports.flatMap((report) => report.directives ?? []);
     const blocking = [
-      ...new Map(suppressions.map((issue) => [JSON.stringify(issue.at), issue])).values(),
+      ...new Map(directives.map((issue) => [JSON.stringify(issue.at), issue])).values(),
       ...findings.filter((f) => f.severity === "error"),
     ];
     const failed = blocking.length > 0 || reports.some((report) => report.failed);

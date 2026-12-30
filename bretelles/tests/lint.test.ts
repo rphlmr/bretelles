@@ -63,7 +63,7 @@ await test("Oxlint rejects both blanket and targeted suppressions", () => {
     findings.map(({ rule }) => rule),
     ["unicorn/no-abusive-eslint-disable", "no-warning-comments"],
   );
-  assert.ok(findings.every(({ guideline }) => guideline?.includes("Fix the cause")));
+  assert.ok(findings.every(({ guideline }) => guideline?.includes("`overrides`")));
 });
 
 await test("the directive policy cannot silence itself, even with no native findings", () => {
@@ -83,10 +83,10 @@ await test("the directive policy cannot silence itself, even with no native find
   assert.equal(result.failed, true);
   assert.deepEqual(result.findings, []);
   assert.deepEqual(
-    result.suppressions?.map(({ rule, at }) => [rule, at.line]),
+    result.directives?.map(({ rule, at }) => [rule, at.line]),
     [
-      ["bretelles/no-lint-disable", 2],
-      ["bretelles/no-lint-disable", 3],
+      ["bretelles/no-inline-config", 2],
+      ["bretelles/no-inline-config", 3],
     ],
   );
 });
@@ -118,8 +118,11 @@ await test("strict respects native exclusions and leaves TODO diagnostics alone"
     [["no-warning-comments", undefined]],
   );
   assert.deepEqual(
-    result.suppressions?.map(({ at }) => [at.file, at.line]),
-    [["examples.tsx", 6]],
+    result.directives?.map(({ at }) => [at.file, at.line]),
+    [
+      ["examples.tsx", 5],
+      ["examples.tsx", 6],
+    ],
   );
 });
 

@@ -22,7 +22,7 @@ import { shareSnapshot } from "../plugin/snapshot.public.ts";
 import { runNative, type Context } from "./native.ts";
 import { canonical as oxlintId } from "./oxlint-rules.public.ts";
 import type { NativeReport } from "./report.ts";
-import { checkSuppressions } from "./suppressions.ts";
+import { checkDirectives } from "./strict.ts";
 
 export { localCommand, pathIn, type Context } from "./native.ts";
 export type { NativeReport } from "./report.ts";
@@ -146,13 +146,13 @@ function outcome({
   warningLimit,
   denyWarnings,
   findings,
-  suppressions,
+  directives,
 }: {
   exitCode: number;
   warningLimit: number | undefined;
   denyWarnings: boolean;
-} & Pick<LinterReport, "findings" | "suppressions">): Pick<LinterReport, "failed" | "failure"> {
-  if (suppressions?.length) return { failed: true };
+} & Pick<LinterReport, "findings" | "directives">): Pick<LinterReport, "failed" | "failure"> {
+  if (directives?.length) return { failed: true };
 
   if (!exitCode && !denyWarnings) return { failed: false };
 
@@ -210,7 +210,7 @@ export function createLinter(adapter: Adapter): Linter {
       files,
       checkedFiles,
       inspected,
-      hidden,
+      incoming,
     }: NonNullable<ReturnType<typeof runNative>>,
     {
       root,
@@ -306,11 +306,12 @@ export function createLinter(adapter: Adapter): Linter {
         original,
       };
     });
-    const { diagnostics, suppressions } = checkSuppressions({
+    const { diagnostics, directives } = checkDirectives({
       root,
       files,
-      hidden,
+      incoming,
       format: report.format,
+      respectEslintDisableDirectives: plugins.respectEslintDisableDirectives,
       project,
       findings: mapped,
     });
@@ -320,20 +321,21 @@ export function createLinter(adapter: Adapter): Linter {
       ...(checkedFiles && { checkedFiles }),
       ...(guidance && { guidance }),
       findings: diagnostics,
-      ...(suppressions.length && { suppressions }),
+      ...(directives.length && { directives }),
       ...(configWarnings.length && { configWarnings }),
       ...outcome({
         exitCode,
         warningLimit,
         denyWarnings: adapter.warnings.denyWarnings,
         findings: diagnostics,
-        suppressions,
+        directives,
       }),
     };
   }
 
   function prepare(input: PrepareInput): Linter | undefined {
     const root = realpathSync(input.root);
+    const policy = input.strict;
     const file = input.mode === "rules" ? input.file : undefined;
     const checking = input.mode === "check" || input.mode === "discover";
 
@@ -387,9 +389,12 @@ export function createLinter(adapter: Adapter): Linter {
       supportsStrict: true,
       guidance: Object.freeze(guidance),
       ...(sources && { sources }),
-      run({ root: checkout, scope, snapshot, strict }) {
+      run({ root: checkout, scope, snapshot, strict = policy ?? false }) {
         if (realpathSync(checkout) !== root)
           throw new Error("Resolve plugins in the checkout being linted.");
+
+        if (policy !== undefined && strict !== policy)
+          throw new Error("Prepare the linter again to change strict mode.");
 
         const index =
           snapshot?.project ??
@@ -417,7 +422,7 @@ export function createLinter(adapter: Adapter): Linter {
           root,
           env: nativeEnv,
           scope,
-          strict: strict ?? false,
+          strict,
           discover: input.mode === "discover",
           accepts: scope.length ? accepts : undefined,
           expand,
@@ -451,7 +456,12 @@ export function createLinter(adapter: Adapter): Linter {
     guidance: Object.freeze(entries),
     prepare,
     run(input) {
-      const prepared = prepare({ root: input.root, mode: "check", scope: input.scope });
+      const prepared = prepare({
+        root: input.root,
+        mode: "check",
+        scope: input.scope,
+        strict: input.strict ?? false,
+      });
 
       if (!prepared) throw new Error(`${label} did not prepare a check.`);
 

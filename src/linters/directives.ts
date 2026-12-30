@@ -1,37 +1,27 @@
 import { ConfigCommentParser } from "@eslint/plugin-kit";
 import type { Comment } from "../engine/model/contract.public.ts";
-import type { HiddenReport, NativeReport } from "./report.ts";
+import type { IncomingReport, NativeReport } from "./report.ts";
 
-type Format = NativeReport["format"];
-const parser = new ConfigCommentParser();
-
-function disablesRule(text: string) {
-  const parsed = parser.parseDirective(text);
-
-  if (parsed?.label !== "eslint") return false;
-
-  // Use ESLint's comment grammar, including comma-free settings and justifications.
-  const result = parser.parseJSONLikeConfig(parsed.value);
-
-  return (
-    result.ok &&
-    Object.values(result.config).some((setting) => {
-      const level = Array.isArray(setting) ? setting[0] : setting;
-      return level === 0 || level === "off";
-    })
-  );
+export interface DirectivePolicy {
+  format: NativeReport["format"];
+  respectEslintDisableDirectives: boolean;
 }
 
-export function directive(comment: Comment, format: Format) {
+const parser = new ConfigCommentParser();
+
+// Treat inline configuration as a project convention, regardless of which
+// adapter checks this file. Prose such as "// global state" is not a directive.
+export function directive(comment: Comment) {
   const text = comment.text.trimStart();
+  const toggle = /^(?:eslint|oxlint)-(?:disable(?:-next-line|-line)?|enable)(?=$|\s)/.exec(
+    text,
+  )?.[0];
 
-  if (format === "eslint") {
-    if (text.startsWith("oxlint")) return;
+  if (toggle) return toggle;
 
-    if (comment.kind === "block" && /^eslint\s/.test(text) && disablesRule(text)) return "eslint";
-  }
+  if (comment.kind !== "block") return;
 
-  return /^(?:eslint|oxlint)-disable(?:-next-line|-line)?(?=$|[\s,])/.exec(text)?.[0];
+  return /^(?:eslint(?:-env)?|globals?|exported)(?=$|\s)/.exec(text)?.[0];
 }
 
 // The Oxlint visitor counts JavaScript line breaks. Its disable directives use LF.
@@ -50,37 +40,62 @@ function physicalLines(text: string) {
   return (line: number) => lines[line] ?? line;
 }
 
-function parse(comment: Comment, format: Format) {
+// An importer's directives can affect an incoming report only if its host
+// understands them. A directive for a different linter cannot cancel one here.
+function parse(comment: Comment, policy: DirectivePolicy) {
+  const name = directive(comment);
+
+  if (!name) return;
+
   const text = comment.text.trimStart();
-  const name = /^(?:eslint|oxlint)-(?:disable(?:-next-line|-line)?|enable)(?=$|\s)/.exec(text)?.[0];
+  const toggle = name.includes("-disable") || name.endsWith("-enable");
+  let ids: string[];
 
-  if (!name || (format === "eslint" && name.startsWith("oxlint"))) return;
+  if (policy.format === "eslint") {
+    if (name.startsWith("oxlint") || (comment.kind === "line" && !name.endsWith("-line"))) return;
 
-  const ids =
-    format === "oxlint"
-      ? (text
-          .slice(name.length)
-          .split("--", 1)[0]
-          ?.split(/[\s,]+/u)
-          .filter(Boolean) ?? [])
-      : Object.keys(parser.parseListConfig(parser.parseDirective(text)?.value ?? ""));
+    const parsed = parser.parseDirective(text);
+
+    if (!parsed) return;
+
+    if (name === "eslint") {
+      const result = parser.parseJSONLikeConfig(parsed.value);
+
+      if (!result.ok) return;
+
+      ids = Object.keys(result.config);
+    } else if (toggle) {
+      ids = Object.keys(parser.parseListConfig(parsed.value));
+    } else return;
+  } else {
+    if (!toggle || (!policy.respectEslintDisableDirectives && name.startsWith("eslint"))) return;
+
+    ids =
+      text
+        .slice(name.length)
+        .split("--", 1)[0]
+        ?.split(/[\s,]+/u)
+        .filter(Boolean) ?? [];
+  }
+
   const end = comment.line + comment.text.split(/\r\n|[\r\n\u2028\u2029]/u).length - 1;
 
   return { comment, name, ids, end };
 }
 
-/** Attribute a report already filtered by the host. A nearby unused directive is insufficient. */
+/** Only a directive targeting an incoming report can extend a strict check. */
 export function incomingDirectives(input: {
-  format: Format;
+  policy: DirectivePolicy;
   comments: readonly Comment[];
-  reports: readonly HiddenReport[];
+  reports: readonly IncomingReport[];
   text: string;
 }) {
-  const { format, comments, reports, text } = input;
-  const entries = comments.map((comment) => parse(comment, format)).filter((entry) => !!entry);
+  const { policy, comments, reports, text } = input;
+  const { format } = policy;
+  const entries = comments.map((comment) => parse(comment, policy)).filter((entry) => !!entry);
   const lineOf = format === "oxlint" ? physicalLines(text) : (line: number) => line;
   const selected = new Set<Comment>();
-  const unmatched = new Map<string, HiddenReport>();
+  const unmatched = new Map<string, IncomingReport>();
 
   for (const report of reports) {
     const { rule, line, column } = report;
@@ -89,6 +104,12 @@ export function incomingDirectives(input: {
     let single: Comment | undefined;
 
     for (const { comment, name, ids, end } of entries) {
+      if (name === "eslint") {
+        if (ids.includes(rule)) selected.add(comment);
+
+        continue;
+      }
+
       if (ids.length && !ids.includes(rule)) continue;
 
       const before = comment.line < line || (comment.line === line && comment.column < column);
@@ -109,7 +130,7 @@ export function incomingDirectives(input: {
     const match = single ?? specific ?? global;
 
     if (match) selected.add(match);
-    else if (format === "eslint" || entries.some(({ name }) => !name.endsWith("-enable")))
+    else if (report.hidden && entries.some(({ name }) => name.includes("-disable")))
       unmatched.set(JSON.stringify([rule, line, column]), report);
   }
 

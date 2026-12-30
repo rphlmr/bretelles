@@ -89,7 +89,7 @@ export function createFixture(input: Fixture) {
 
 /** Input files include the native linter config. Only explicitly linked dependencies are available. */
 export interface LintFixture extends Fixture {
-  /** Match defineBretelles's inline suppression policy. Defaults to true. */
+  /** Match defineBretelles's inline configuration policy. Defaults to true. */
   readonly strict?: boolean;
   /** Optional paths to check. Defaults to the entire fixture. */
   readonly scope?: readonly string[];
@@ -119,7 +119,7 @@ export function runLint(
   const root = app.root;
 
   const prepared = linter.prepare
-    ? linter.prepare({ root, mode: "check", scope, ...(sources && { sources }) })
+    ? linter.prepare({ root, mode: "check", scope, strict, ...(sources && { sources }) })
     : linter;
 
   if (!prepared) throw new Error(`${linter.name} did not prepare a check.`);

@@ -22,6 +22,8 @@ export interface Context {
 export interface Runner {
   label: string;
   command: (context: Context) => Command;
+  /** Native options that keep file comments from overriding project settings. */
+  strictArgs?: readonly string[];
   /** Inventory only. Use when the JSON reporter omits the list of checked files. */
   listFiles?: (context: Context) => Command;
   /** A host that lists checked files in its report can skip ignored candidates itself. */
@@ -175,6 +177,8 @@ export function runNative(
     env: { ...env, BRETELLES_SCOPE_TOKEN: token, BRETELLES_INCOMING_REPORTS: trace },
   };
   const command = adapter.command(context);
+  const lintArgs =
+    strict && adapter.strictArgs ? [...command.args, ...adapter.strictArgs] : command.args;
   const paths = scope.map((file) => pathIn(root, file));
   // An explicit path can bypass native ignores. Intersect with the host's discovery
   // before requesting individual reporters. Only the original paths count as selected.
@@ -239,7 +243,7 @@ export function runNative(
   using resources = new DisposableStack();
   const execute = (args: readonly string[]) =>
     resources.use(capture({ ...context, ...command, args }));
-  let result = execute([...command.args, ...flags, ...files]);
+  let result = execute([...lintArgs, ...flags, ...files]);
 
   // No process started when the OS rejected the argument list. Native discovery
   // can still cover a large selection in a single lint pass.
@@ -249,7 +253,7 @@ export function runNative(
     planned = undefined;
     files = fallback.map((file) => resolve(root, file));
     checkPaths?.(files);
-    result = execute([...command.args, ...files]);
+    result = execute([...lintArgs, ...files]);
   }
 
   if (result.error) throw result.error;
@@ -305,7 +309,7 @@ export function runNative(
       exitCode: result.status,
       warningLimit,
       files: strict ? (inspected ?? []) : [],
-      hidden: [],
+      incoming: [],
       checkedFiles: direct ?? (discover ? inspected : undefined),
       inspected,
     };

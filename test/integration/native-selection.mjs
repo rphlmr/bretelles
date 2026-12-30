@@ -409,7 +409,10 @@ export function registerSelectionTests({ fixture, cli, files, installed, oxlint,
     assert.equal(hidden.status, 1, hidden.stderr + hidden.stdout);
     assert.deepEqual(
       JSON.parse(hidden.stdout).issues.map(({ rule, at }) => [rule, at.file, at.line]),
-      [["bretelles/no-lint-disable", page, 1]],
+      [
+        ["bretelles/no-inline-config", page, 1],
+        ["policy/no-raw-db", page, 2],
+      ],
     );
     writeFileSync(join(app.root, page), config[page]);
     writeFileSync(join(app.root, options), config[options]);
@@ -486,7 +489,7 @@ export function registerSelectionTests({ fixture, cli, files, installed, oxlint,
     );
   });
 
-  test("inline ESLint activation in an importer cannot be lost when checking the target", () => {
+  test("only native mode can activate an indexed rule in an importer via a comment", () => {
     using app = fixture({
       ...files,
       "bretelles.config.ts":
@@ -495,7 +498,23 @@ export function registerSelectionTests({ fixture, cli, files, installed, oxlint,
         'import guard from "@acme/eslint-plugin-guard";export default [{plugins:{policy:guard},rules:{"policy/no-raw-db":"off"}}];',
       "src/views/cart.js": '/* eslint policy/no-raw-db: "error" */\nimport "../server/db.js";',
     });
-    const result = cli(app.root, ["check", "src/server/db.js"]);
+    const check = () => cli(app.root, ["check", "src/server/db.js"]);
+    const selected = JSON.parse(success(check()));
+    assert.deepEqual(selected.issues, []);
+    assert.equal(selected.index, null);
+
+    const caller = cli(app.root, ["check", "src/views/cart.js"]);
+    assert.equal(caller.status, 1, caller.stderr + caller.stdout);
+    assert.deepEqual(
+      JSON.parse(caller.stdout).issues.map((i) => i.rule),
+      ["bretelles/no-inline-config"],
+    );
+
+    writeFileSync(
+      join(app.root, "bretelles.config.ts"),
+      'import {eslint} from "bretelles/eslint";export default {strict:false,linters:[eslint()]};',
+    );
+    const result = check();
     assert.equal(result.status, 1, result.stderr + result.stdout);
     assert.deepEqual(
       JSON.parse(result.stdout).issues.map((i) => [i.rule, i.at.file]),

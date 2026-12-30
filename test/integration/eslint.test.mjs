@@ -29,24 +29,33 @@ await test("ESLint integration", async (t) => {
   `,
   );
 
-  await t.test("strict catches suppressed warnings in the ESLint file list", () => {
-    write(config, program);
-    write(file, "// eslint-disable-next-line no-debugger\ndebugger;");
-    const data = checkJson(app, { files: [file], status: 1 });
-    assert.deepEqual(
-      data.issues.map(({ rule }) => rule),
-      ["bretelles/no-lint-disable"],
-    );
-    assert.deepEqual(data.warnings, []);
+  await t.test(
+    "strict preserves the project severity when ESLint directives try to disable warnings",
+    () => {
+      write(config, program);
+      write(file, "// eslint-disable-next-line no-debugger\ndebugger;");
+      const data = checkJson(app, { files: [file], status: 1 });
+      assert.deepEqual(
+        data.issues.map(({ rule }) => rule),
+        ["bretelles/no-inline-config"],
+      );
+      assert.deepEqual(
+        data.warnings.map(({ rule }) => rule),
+        ["no-debugger"],
+      );
 
-    write(file, '/* eslint no-debugger: "off" */\ndebugger;');
-    const inline = checkJson(app, { files: [file], status: 1 });
-    assert.deepEqual(
-      inline.issues.map(({ rule }) => rule),
-      ["bretelles/no-lint-disable"],
-    );
-    assert.deepEqual(inline.warnings, []);
-  });
+      write(file, '/* eslint no-debugger: "off" */\ndebugger;');
+      const inline = checkJson(app, { files: [file], status: 1 });
+      assert.deepEqual(
+        inline.issues.map(({ rule }) => rule),
+        ["bretelles/no-inline-config"],
+      );
+      assert.deepEqual(
+        inline.warnings.map(({ rule }) => rule),
+        ["no-debugger"],
+      );
+    },
+  );
 
   await t.test(
     "flat config maps an override, preserves a native warning and types the active keys",

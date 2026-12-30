@@ -47,6 +47,7 @@ export function eslint<C extends readonly object[] = readonly object[]>(
     warnings,
     rules: rules === undefined ? {} : rules,
     engine: "eslint",
+    strictArgs: ["--no-inline-config"],
     eslintFlags: loader,
     unconfirmed(context) {
       const { files } = context.report;

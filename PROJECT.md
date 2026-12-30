@@ -60,20 +60,18 @@ A nonempty selection constrains the whole index. Declare the selection once in
 Without a checkout selection, a restrictive plugin cannot silently narrow another
 plugin's defaults. Conflicts report the participants and their options.
 
-An installed plugin can mix syntax checks and indexed checks. Oxlint can skip
-the index when only syntax checks are active. ESLint lets inline comments enable
-rules, including in an importer outside the requested paths. The index remains
-available when an indexed rule might run there. A project that disables inline
-configuration globally with `linterOptions: { noInlineConfig: true }` can skip the
-index when its ESLint settings activate only syntax checks.
+An installed plugin can mix syntax checks and indexed checks. In strict mode
+the adapters can skip the index when the project only activates syntax checks.
+With `strict: false`, ESLint can activate an indexed rule in an importer through
+a comment. Bretelles keeps the index available unless the config rules this out.
 
-During a [strict targeted check](./LINTERS.md#strict-mode), ESLint identifies reports
-suppressed by a directive. Oxlint omits them from its JSON. For Oxlint, the plugin
-records the ID and location of incoming reports in files containing disable directives.
-Bretelles compares them with the native result before removing the temporary index.
-The importer keeps its own ignores, overrides and severity. It does not count towards
-coverage of the requested paths. A rule disabled before it runs produces no report
-to compare, so CI should also run a full check.
+During a [strict targeted check](./LINTERS.md#strict-mode), each importer keeps
+its own ignores, overrides and severity. Only directives targeting actual incoming
+reports count outside the requested paths. ESLint and Bun ignore inline settings.
+For standalone Oxlint, the plugin records the ID and location of incoming reports
+that a directive could hide. Bretelles compares these with the native result before
+removing the temporary index. Extra importers do not count towards coverage of
+the requested paths.
 
 For an independent parser, provide a `project(root)` loader instead of `sources`.
 Bretelles still discovers the guidelines and leaves the loader in charge of its data.

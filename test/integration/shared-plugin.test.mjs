@@ -18,10 +18,11 @@ consumer.write(
   `
 export {readProject} from "bretelles";
 export {oxlint} from "bretelles/oxlint";
+export {eslint} from "bretelles/eslint";
 export {createFixture,runLint,verifyLint} from "bretelles/testing";
 `,
 );
-const { readProject, oxlint, createFixture, runLint, verifyLint } = await import(
+const { readProject, oxlint, eslint, createFixture, runLint, verifyLint } = await import(
   pathToFileURL(join(consumer.cwd, "api.mjs")).href
 );
 const installed = {
@@ -979,7 +980,7 @@ test("A target-only run must retain the undeclared import found by the full chec
 registerSelectionTests({ fixture, cli, files, installed, oxlint, runLint });
 registerWarningTests({ fixture, cli, command, installed, oxlint, runLint });
 registerActivationTests({ fixture, cli, command });
-registerStrictTests({ fixture, cli });
+registerStrictTests({ fixture, cli, installed, eslint, runLint });
 
 test("the installed adapter contract narrows every preparation mode and keeps inspection in the trusted checkout", () => {
   using app = fixture({

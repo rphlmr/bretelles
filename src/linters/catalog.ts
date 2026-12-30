@@ -13,15 +13,17 @@ export type { Host } from "./config-files.ts";
 async function inspect({
   configs,
   plan,
+  strict,
   explicit,
   format,
 }: {
   configs: ConfigFile[];
   plan: boolean;
+  strict: boolean;
   explicit?: string[];
   format?: Format;
 }) {
-  const entries = await collectPlugins({ configs, explicit, format });
+  const entries = await collectPlugins({ configs, explicit, format, strict });
   const { plans, ...catalog } = describePlugins(entries);
 
   if (!plan) return catalog;
@@ -84,6 +86,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
         configFiles: [],
         declarations: [],
         warningLimit: undefined,
+        respectEslintDisableDirectives: true,
         traversal: [],
         conflicts: [],
       };
@@ -94,7 +97,7 @@ export function discover(context: Context & PrepareInput, host: Host) {
       root: context.root,
       env,
       descriptor: 3,
-      input: JSON.stringify({ configs, plan, explicit, format }),
+      input: JSON.stringify({ configs, plan, explicit, format, strict: context.strict ?? false }),
     });
 
     if (child.error) throw child.error;

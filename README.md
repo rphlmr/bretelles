@@ -56,8 +56,9 @@ for [`reviewWarnings`](./LINTERS.md#keep-reviews-separate-from-violations).
 
 You can also [annotate existing rules](./LINTERS.md#annotate-an-existing-config) in any
 supported linter, including a project using JSON. Bretelles retains native findings even when they have no guideline.
-By default, [strict mode](./LINTERS.md#strict-mode) also rejects inline lint suppressions
-in checked JavaScript and TypeScript files.
+By default, [strict mode](./LINTERS.md#strict-mode) rejects inline lint configuration
+in checked JavaScript and TypeScript files. Scope exceptions to the relevant paths
+with `files` in ESLint or `overrides` in Oxlint.
 
 ## Give agents a starting point
 

@@ -16,8 +16,6 @@ export interface NativeReport {
   files?: string[];
   findings: NativeFinding[];
   warning?: string;
-  /** ESLint identifies suppressions caused by directives separately from its baseline file. */
-  suppressed?: (HiddenReport & { message: string })[];
 }
 
 interface Selection {
@@ -41,10 +39,10 @@ const Incoming = z.object({
   column: z.number().int().positive(),
 });
 
-export type HiddenReport = Omit<z.output<typeof Incoming>, "id">;
+export type IncomingReport = Omit<z.output<typeof Incoming>, "id"> & { hidden?: true };
 
 function incomingReports(trace: string | undefined) {
-  const pending = new Map<string, HiddenReport>();
+  const pending = new Map<string, IncomingReport>();
 
   if (!trace || !existsSync(trace)) return pending;
 
@@ -64,6 +62,7 @@ export function focusReport(input: Selection) {
   const checkedFiles = selectedFiles({ ...input, inventory, requireAll: !accepts });
   const pending = incomingReports(input.trace);
   const relevant: NativeFinding[] = [];
+  const incoming: IncomingReport[] = [];
 
   function blocks(findings: readonly NativeFinding[]) {
     let warnings = 0;
@@ -83,7 +82,14 @@ export function focusReport(input: Selection) {
 
     if (token && original.message.startsWith(token) && (!accepts || accepts(at.file))) {
       const text = original.message.slice(token.length);
-      const traced = pending.delete(text.slice(0, token.length));
+      const id = text.slice(0, token.length);
+      const traced = pending.get(id);
+
+      if (traced) pending.delete(id);
+
+      // Only comments targeting an actual incoming finding can extend a strict check.
+      if (strict && finding.rule && !checkedFiles.has(at.file))
+        incoming.push(traced ?? { ...at, rule: finding.rule });
 
       relevant.push({
         ...finding,
@@ -95,28 +101,28 @@ export function focusReport(input: Selection) {
   }
 
   const files = [...checkedFiles];
-  const filtered =
-    report.format === "eslint"
-      ? (report.suppressed?.filter(({ message }) => strict && token && message.startsWith(token)) ??
-        [])
-      : [...pending.values()];
-  const allowed = filtered.length && new Set(inventory);
-  const hidden = filtered.filter(
-    ({ file }) => allowed && allowed.has(file) && !checkedFiles.has(file),
-  );
+
+  if (pending.size) {
+    // Standalone Oxlint can hide reports behind its own directives.
+    const allowed = new Set(inventory);
+
+    for (const item of pending.values())
+      if (allowed.has(item.file) && !checkedFiles.has(item.file))
+        incoming.push({ ...item, hidden: true });
+  }
 
   return {
     report: { ...report, findings: relevant, ...(report.files && { files }) },
     files: strict ? files : [],
     checkedFiles: files,
-    hidden,
+    incoming,
     // Visiting more candidates is an implementation detail. Only actual
     // incoming diagnostics extend the user's selection for discovery.
     inspected: [
       ...new Set([
         ...files,
         ...relevant.map(({ at }) => at.file),
-        ...hidden.map(({ file }) => file),
+        ...incoming.map(({ file }) => file),
       ]),
     ],
     // Drop a native failure only if removing unrelated findings explains it.

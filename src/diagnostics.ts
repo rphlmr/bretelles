@@ -2,7 +2,7 @@ import type { Location } from "./engine/model/contract.public.ts";
 
 /** An attributed diagnostic with project guidance when configured. */
 export interface Finding {
-  /** Native rule identifier, or the strict-mode convention for an inline suppression. */
+  /** Native rule identifier, or the strict-mode convention for an inline lint directive. */
   readonly rule: string;
   /** Source and one-based coordinates. */
   readonly at: Location;

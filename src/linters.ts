@@ -42,10 +42,10 @@ export interface LinterReport {
   /** Advice about the integration, independent of the native linter's exit status. */
   readonly configWarnings?: readonly string[];
   /** Inline directives caught by strict mode without an equivalent blocking native diagnostic. */
-  readonly suppressions?: readonly Finding[];
+  readonly directives?: readonly Finding[];
   /** Whether the command, warning policy or strict check failed. Throw when a check cannot complete. */
   readonly failed: boolean;
-  /** Present when a native check fails without a visible error or strict suppression. */
+  /** Present when a native check fails without a visible error or strict directive error. */
   readonly failure?: LinterFailure;
 }
 
@@ -66,7 +66,12 @@ export interface Guidance {
 }
 
 /** Resolve plugins in the trusted checkout. Inspect reads source settings only. */
-export type PrepareInput = { readonly root: string; readonly sources?: SourceOptions } & (
+export type PrepareInput = {
+  readonly root: string;
+  readonly sources?: SourceOptions;
+  /** Fix the inline configuration policy for this preparation. Omit it to defer the choice to run. */
+  readonly strict?: boolean;
+} & (
   | { readonly mode: "rules"; readonly file?: string; readonly scope?: never }
   | {
       readonly mode: "inspect";
@@ -86,7 +91,7 @@ export interface Linter {
   readonly name: string;
   /** Project guidance, available before running the linter or scanning files. */
   readonly guidance?: readonly Guidance[];
-  /** Whether this adapter checks the native file selection for inline suppression directives. */
+  /** Whether this adapter checks the native file selection for inline lint configuration. */
   readonly supportsStrict?: boolean;
   /** Resolve plugins in a trusted checkout. Return undefined for a file outside this host in rules mode. */
   readonly prepare?: (input: PrepareInput) => Linter | undefined;
@@ -97,7 +102,7 @@ export interface Linter {
     root: string;
     scope: readonly string[];
     snapshot?: SharedProject;
-    /** Pass the project setting here. Direct calls without a config return the raw lint report. */
+    /** Inherits the prepared policy. Direct calls without a policy use the native configuration. */
     strict?: boolean;
   }) => LinterReport;
 }
@@ -130,14 +135,15 @@ export function sharedSources(
   return requested ? first?.sources : undefined;
 }
 
-/** Only JavaScript and TypeScript files have trustworthy suppression locations. */
+/** Only JavaScript and TypeScript files have trustworthy directive locations. */
 export function checksDirectives(file: string) {
   return /\.[cm]?[jt]sx?$/i.test(file);
 }
 
-export const noLintDisable = {
-  name: "bretelles/no-lint-disable",
-  guideline: "Fix the cause of the lint finding. Remove the suppression directive.",
+export const noInlineConfig = {
+  name: "bretelles/no-inline-config",
+  guideline:
+    "Remove the inline lint directive. Scope the setting to this path with `files` in ESLint or `overrides` in Oxlint.",
 };
 
 export function validateLinters(linters: readonly [Linter, ...Linter[]]) {

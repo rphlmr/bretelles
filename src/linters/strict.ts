@@ -6,26 +6,26 @@ import type { Finding } from "../diagnostics.ts";
 import type { Comment } from "../engine/model/contract.public.ts";
 import { readComments } from "../engine/project/comments.public.ts";
 import type { PluginProject } from "../plugin/modules.public.ts";
-import { checksDirectives, noLintDisable, type LinterFinding } from "../linters.ts";
-import { directive, incomingDirectives } from "./directives.ts";
+import { checksDirectives, noInlineConfig, type LinterFinding } from "../linters.ts";
+import { directive, incomingDirectives, type DirectivePolicy } from "./directives.ts";
 import { pathIn } from "./native.ts";
-import type { HiddenReport, NativeReport } from "./report.ts";
+import type { IncomingReport } from "./report.ts";
 
-interface Check {
+interface Check extends DirectivePolicy {
   root: string;
-  format: NativeReport["format"];
   files: readonly string[];
-  hidden: readonly HiddenReport[];
+  incoming: readonly IncomingReport[];
   project?: PluginProject | undefined;
   findings: readonly LinterFinding[];
 }
 
 // A directive can silence the very rule that would flag it. Inspect the native
 // file selection independently and reuse the project's parsed comments when possible.
-export function checkSuppressions({ root, files, hidden, project, findings, format }: Check) {
-  const suppressions: Finding[] = [];
+export function checkDirectives(input: Check) {
+  const { root, files, incoming, project, findings, format } = input;
+  const directives: Finding[] = [];
 
-  if (!files.length && !hidden.length) return { diagnostics: findings, suppressions };
+  if (!files.length && !incoming.length) return { diagnostics: findings, directives };
 
   const diagnostics = [...findings];
   using resources = new DisposableStack();
@@ -39,7 +39,8 @@ export function checkSuppressions({ root, files, hidden, project, findings, form
   }
 
   function comments(file: string, text: string): readonly Comment[] {
-    if (!/(?:eslint|oxlint)-disable|\/\*\s*eslint\s/.test(text)) return [];
+    if (!/(?:eslint|oxlint)-(?:disable|enable)|\/\*\s*(?:eslint|global|exported)/.test(text))
+      return [];
 
     api ??= resources.use(new API({ cwd: root, runExternalCode: false }));
     using source = api.createSourceFile(file, text);
@@ -47,24 +48,31 @@ export function checkSuppressions({ root, files, hidden, project, findings, form
     return readComments(source.sourceFile, file);
   }
 
-  const incoming = Map.groupBy(hidden, ({ file }) => file);
+  const reportsByFile = Map.groupBy(incoming, ({ file }) => file);
 
-  for (const file of new Set([...files, ...incoming.keys()])) {
+  for (const file of new Set([...files, ...reportsByFile.keys()])) {
     if (!checksDirectives(file)) continue;
 
-    const reports = incoming.get(file);
+    const reports = reportsByFile.get(file);
     const indexed = project?.modules.get(file)?.comments;
+
+    if (indexed && !indexed.length) continue;
+
     const source = !indexed || (reports && format === "oxlint") ? read(file) : "";
     const all = indexed ?? comments(file, source);
-    const matches = reports && incomingDirectives({ format, comments: all, text: source, reports });
+
+    if (!all.length) continue;
+
+    const matches =
+      reports && incomingDirectives({ policy: input, comments: all, text: source, reports });
 
     if (matches) {
       for (const { rule, line, column } of matches.unmatched.values()) {
-        suppressions.push({
-          rule: noLintDisable.name,
+        directives.push({
+          rule: noInlineConfig.name,
           at: { file, line, column },
           message: `A suppression hid the incoming "${rule}" report here.`,
-          guideline: noLintDisable.guideline,
+          guideline: noInlineConfig.guideline,
         });
       }
     }
@@ -72,7 +80,7 @@ export function checkSuppressions({ root, files, hidden, project, findings, form
     for (const comment of all) {
       if (matches && !matches.selected.has(comment)) continue;
 
-      const name = directive(comment, format);
+      const name = directive(comment);
 
       if (!name) continue;
 
@@ -93,22 +101,19 @@ export function checkSuppressions({ root, files, hidden, project, findings, form
       const finding = findings[native];
 
       if (finding) {
-        diagnostics[native] = { guideline: noLintDisable.guideline, ...finding };
+        diagnostics[native] = { guideline: noInlineConfig.guideline, ...finding };
 
         if (finding.severity === "error") continue;
       }
 
-      suppressions.push({
-        rule: noLintDisable.name,
+      directives.push({
+        rule: noInlineConfig.name,
         at: { file, line, column },
-        message:
-          name === "eslint"
-            ? "An inline ESLint configuration turns off a rule."
-            : `Found a suppression directive (${name}).`,
-        guideline: noLintDisable.guideline,
+        message: `Inline lint directive "${name}" is not allowed.`,
+        guideline: noInlineConfig.guideline,
       });
     }
   }
 
-  return { diagnostics, suppressions };
+  return { diagnostics, directives };
 }

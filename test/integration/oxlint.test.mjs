@@ -78,7 +78,7 @@ await test("Oxlint integration", async (t) => {
         ]),
         [
           ["oxlint/no-debugger", "enabled", "warning", true],
-          ["bretelles/no-lint-disable", "enabled", "error", undefined],
+          ["bretelles/no-inline-config", "enabled", "error", undefined],
         ],
       );
 
@@ -101,8 +101,9 @@ await test("Oxlint integration", async (t) => {
         guideline: "Remove breakpoints before delivery.",
       },
       {
-        name: "bretelles/no-lint-disable",
-        guideline: "Fix the cause of the lint finding. Remove the suppression directive.",
+        name: "bretelles/no-inline-config",
+        guideline:
+          "Remove the inline lint directive. Scope the setting to this path with `files` in ESLint or `overrides` in Oxlint.",
       },
     ]);
     assert.match(success(cli("rules", "oxlint/max-params")), /Use named properties/);
@@ -117,13 +118,13 @@ await test("Oxlint integration", async (t) => {
       const result = checkJson(app, { files: [target], status: 1 });
       assert.deepEqual(
         result.issues.map(({ rule, at }) => [rule, at.file, at.line]),
-        [["bretelles/no-lint-disable", target, 1]],
+        [["bretelles/no-inline-config", target, 1]],
       );
       assert.equal(result.linters[0].failed, true);
       assert.deepEqual(result.warnings, []);
       write(config, program.replace("strict: true,", "strict: false,"));
       assert.deepEqual(checkJson(app, { files: [target] }).issues, []);
-      assert.doesNotMatch(success(cli("rules")), /no-lint-disable/);
+      assert.doesNotMatch(success(cli("rules")), /no-inline-config/);
       write(config, program.replace("strict: true,", 'strict: "off",'));
       assert.equal(cli("check", target).status, 2);
       write(target, "export {};");
