@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as z from "zod";
@@ -6,6 +5,8 @@ import * as z from "zod";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { isSource } from "../engine/ownership/contract.public.ts";
 import { sourceGlobs } from "../engine/project/source-globs.public.ts";
+import { capture } from "./output.public.ts";
+import { standaloneConfigs } from "./contract.public.ts";
 
 const InventorySchema = z.strictObject({
   root: z.string().min(1),
@@ -53,25 +54,36 @@ export function listGitFiles(input: GitFiles) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   );
-  const entries = execFileSync(
-    "git",
-    ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env,
-      maxBuffer: 8 * 1_024 * 1_024,
-    },
-  );
+  using entries = capture({
+    program: "git",
+    root,
+    env,
+    args: [
+      "-c",
+      "core.fsmonitor=false",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+    ],
+  });
 
-  return entries
-    .split("\0")
-    .filter(
-      (file) =>
-        file.length > 0 &&
-        (file !== "bretelles.config.ts" || importsOnly(file)) &&
-        (isSource(file) || asset(file)) &&
-        include(file) &&
-        statSync(join(root, file), { throwIfNoEntry: false })?.isFile(),
-    );
+  if (entries.error) throw entries.error;
+
+  if (entries.status !== 0)
+    throw new Error(`git ls-files failed. ${entries.stderr || entries.signal}`);
+
+  const selected: string[] = [];
+
+  for (const file of entries.records("\0"))
+    if (
+      (!standaloneConfigs.includes(file) || importsOnly(file)) &&
+      (isSource(file) || asset(file)) &&
+      include(file) &&
+      statSync(join(root, file), { throwIfNoEntry: false })?.isFile()
+    )
+      selected.push(file);
+
+  return selected;
 }

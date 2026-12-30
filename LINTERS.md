@@ -71,6 +71,10 @@ In JSON, `rules` contains the ID in `name`, the `guideline` and, for a targeted 
 | `disabled` | The rule is off throughout the inspected selection. |
 | `unknown` | The host's settings are inconclusive. Run `check` to see actual findings. |
 
+`review: true` marks a known warning routed to `reviews`. The terminal prints
+`[warning · review]`. This field is absent from the root catalog and when severity
+is mixed or uncertain. Use `check --json` for the actual result and exit status.
+
 `configFile` identifies the selected native config when unique. A preset or a base config
 may supply the actual setting. The reporting file selects its plugin's guideline,
 including for an incoming import. Explicit adapter guidelines in the calling directory
@@ -80,7 +84,8 @@ cannot always identify the plugin behind a reused alias. When the guidelines con
 use distinct aliases or set an explicit guideline for the shared ID.
 
 File lookup describes configuration before inline directives. ESLint resolves its flat
-config per file. Oxlint exposes ordered overrides. Bretelles applies common file globs
+config per file. Oxlint exposes ordered overrides. A match in `excludeFiles` skips
+that override and preserves the previous setting. Bretelles applies common file globs
 and leaves ambiguous extended glob syntax unresolved. Bun can omit JS plugin settings
 from its printed config, so Bretelles also reads registered settings. For a multi-file
 Bun run, `discover` avoids a separate process for each file. A native finding always
@@ -123,7 +128,9 @@ export const bretelles = defineBretelles({
 ```
 
 Bretelles reads the named `bretelles` export from `oxlint.config.ts` or `oxlint.config.mts` in the directory where you
-run the CLI. If you also have a `bretelles.config.ts`, its default export takes precedence.
+run the CLI. A standalone `bretelles.config.ts` or `bretelles.config.mts` takes precedence
+through its default export. Keep one standalone file. Choose `.mts` in CommonJS projects
+to use the same ESM imports without changing the project's module type.
 This selects the Bretelles settings. The Oxlint adapter still reads its native config
 to discover plugins. `--root` changes the scan target and leaves this lookup in the
 calling directory.
@@ -302,7 +309,7 @@ a second lint pass. Bretelles rejects a partial file list.
 
 - Each adapter runs one lint pass from the trusted checkout. Set `denyWarnings: true` in the
   second argument to fail on native lint warnings.
-- `bretelles rules` lists guidance declared by the project. Run `bretelles check` to verify activation.
+- `bretelles rules` lists guidance declared by the project. Run `bretelles discover` to verify activation.
   A stale manual annotation can produce a non-blocking configuration warning even with `denyWarnings`.
   Rules left off in a shared plugin do not produce these warnings.
   Empty guidelines, conflicting annotations and missing linters fail the check.
@@ -319,6 +326,11 @@ a second lint pass. Bretelles rejects a partial file list.
   includes files that can report an incoming violation. The host applies overrides at
   the diagnostic's original location. Unrelated findings outside the requested paths
   do not count toward the warning limit.
+- Git and native file listings are read in blocks. Bretelles stores large command
+  outputs in private temporary files and removes them after use. Individual lint
+  reports and plugin catalogs are limited to 256 MiB. Narrow the checked scope or
+  reduce the plugin catalog if the command reports that limit. An oversized list
+  of possible callers falls back to native discovery before linting.
 
 ### Write a custom adapter
 

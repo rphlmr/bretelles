@@ -470,6 +470,9 @@ export const bretelles = defineBretelles({
 ```
 
 The author checks the namespace and rule keys on the preset literal with `satisfies`.
+For a preset with native option tuples, use `satisfies NonNullable<OxlintConfig["rules"]>`
+with `OxlintConfig` imported as a type from `oxlint`. This keeps the tuples mutable
+as required by Oxlint.
 The consumer checks the shared plugin's namespace at compile time and at runtime.
 Adding a helper to `shared` keeps the preset unchanged. Version changes to
 `recommended` separately from adding rules. Teams that want every new rule enabled

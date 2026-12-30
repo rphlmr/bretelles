@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { capture } from "../definitions/output.public.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -54,15 +54,6 @@ export function localCommand(input: {
   };
 }
 
-function execute(context: Context, { program, args }: Command) {
-  return spawnSync(program, args, {
-    cwd: context.root,
-    env: context.env,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-}
-
 export function listNativeFiles(adapter: Runner, context: Context & { paths?: readonly string[] }) {
   const { root, paths = [] } = context;
   const { label } = adapter;
@@ -71,7 +62,9 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
     throw new Error(`${label} reported an incomplete file list for this check.`);
 
   const command = adapter.listFiles(context);
-  const list = execute(context, {
+  using list = capture({
+    root,
+    env: context.env,
     ...command,
     args: [...command.args, ...paths.map((path) => resolve(root, path))],
   });
@@ -80,13 +73,10 @@ export function listNativeFiles(adapter: Runner, context: Context & { paths?: re
 
   if (list.status !== 0)
     throw new Error(
-      `${label} could not list files for this check. ${list.stderr || list.stdout || list.signal}`,
+      `${label} could not list files for this check. ${list.stderr || list.text(label) || list.signal}`,
     );
 
-  return list.stdout
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((file) => pathIn(root, file));
+  return Array.from(list.records("\n"), (file) => pathIn(root, file));
 }
 
 // ESLint has no --list-files. Routing needs concrete arguments since a directory
@@ -210,7 +200,10 @@ export function runNative(
   let files = (planned ?? (expand ? fallback : paths)).map((file) => resolve(root, file));
   const flags = planned ? (adapter.skipIgnoredArgs ?? []) : [];
   checkPaths?.(files);
-  let result = execute(context, { ...command, args: [...command.args, ...flags, ...files] });
+  using resources = new DisposableStack();
+  const execute = (args: readonly string[]) =>
+    resources.use(capture({ ...context, ...command, args }));
+  let result = execute([...command.args, ...flags, ...files]);
 
   // No process started when the OS rejected the argument list. Native discovery
   // can still cover a large selection in a single lint pass.
@@ -220,20 +213,21 @@ export function runNative(
     planned = undefined;
     files = fallback.map((file) => resolve(root, file));
     checkPaths?.(files);
-    result = execute(context, { ...command, args: [...command.args, ...files] });
+    result = execute([...command.args, ...files]);
   }
 
   if (result.error) throw result.error;
 
-  const first = result.stdout.trimStart()[0];
+  const stdout = result.text(label);
+  const first = stdout.trimStart()[0];
 
   if ((result.status !== 0 && result.status !== 1) || (first !== "[" && first !== "{")) {
     throw new Error(
-      `${label} could not complete its check. ${result.stderr || result.stdout || result.signal}`,
+      `${label} could not complete its check. ${result.stderr || stdout || result.signal}`,
     );
   }
 
-  const report = adapter.decode(JSON.parse(result.stdout), root);
+  const report = adapter.decode(JSON.parse(stdout), root);
   const warning = adapter.warningFromStderr?.(result.stderr);
 
   if (warning) report.warning = warning;

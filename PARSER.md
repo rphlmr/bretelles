@@ -27,12 +27,13 @@ References outside the checkout do not add project owners.
   including packages named `build`.
 - Sources include JS, JSX, TS, TSX, MJS, CJS, MTS and CTS. Declarations can aid resolution.
   `bretelles/testing` can inspect emitted declarations separately.
-- Both inventories skip the root `bretelles.config.ts` by default. To count the imports of that
+- Both inventories skip the root `bretelles.config.ts` or `bretelles.config.mts` by default. To count the imports of that
   configuration or of test files, match them with `sources.importsOnly`. Their dependencies use
   the same resolver and stay separate from the graph. The scanner skips their other syntax
   checks. Invalid caller syntax can leave the import evidence incomplete.
 - Invalid configurations, syntax errors in analyzed modules, noncanonical paths and empty selections
-  fail the scan. Use the project's typecheck for semantic errors. Locations are one-based with
+  fail the scan. Bretelles checks TypeScript compiler options before resolving imports,
+  even for a targeted check. Use the project's typecheck for semantic errors. Locations are one-based with
   UTF-16 columns.
 - Imports include static declarations, reexports, literal dynamic imports, CommonJS `require`,
   import assignments and type queries. A computed specifier is recorded separately. Type and

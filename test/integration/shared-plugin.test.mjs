@@ -158,6 +158,40 @@ test("workspace fixtures use local and hoisted packages, including import-only p
   );
 });
 
+test("verifyLint can reassign overlapping help matches without consuming a diagnostic twice", () => {
+  const paths = [
+    { name: "foo", message: "Read foo and bar" },
+    { name: "bar", message: "Read foo" },
+  ];
+  using app = fixture({
+    ".oxlintrc.json": JSON.stringify({ rules: { "no-restricted-imports": ["error", { paths }] } }),
+  });
+  const error = { file: "app.ts", code: "eslint(no-restricted-imports)" };
+  const specific = { ...error, help: "bar" };
+
+  for (const code of ['import "foo"; import "bar";', 'import "bar"; import "foo";']) {
+    const options = { root: app.root, files: { "app.ts": code } };
+    verifyLint({ ...options, errors: [{ ...error, help: "Read foo" }, specific] });
+    verifyLint({ ...options, errors: [error, specific] });
+    assert.throws(() => verifyLint({ ...options, errors: [specific, specific] }), /Expected.*bar/);
+  }
+});
+
+test("verifyLint preserves root-only excludeFiles when replaying a TypeScript override", () => {
+  const settings = {
+    rules: { "no-debugger": "error" },
+    overrides: [
+      { files: ["**/*.ts"], excludeFiles: ["./cart.ts"], rules: { "no-debugger": "off" } },
+    ],
+  };
+  using app = fixture({ "oxlint.config.ts": `export default ${JSON.stringify(settings)};` });
+  verifyLint({
+    root: app.root,
+    files: { "cart.ts": "debugger;", "src/cart.ts": "debugger;" },
+    errors: [{ file: "cart.ts", code: "eslint(no-debugger)" }],
+  });
+});
+
 test("Oxlint overrides agree in rules, native checks and verifyLint for printed and raw globs", () => {
   const sample = {
     "cart.js": "debugger;",
@@ -288,6 +322,11 @@ for (const name of ["react", "react-hooks"]) {
     typecheck(app.root);
     const lookup = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
     const rule = lookup.rules.find((entry) => entry.name === `oxlint/${id}`);
+    assert.equal(rule.review, true);
+    assert.match(
+      success(command({ root: app.root, args: ["rules", "--file", file] })),
+      /\[warning · review\]/,
+    );
     assert.deepEqual(
       [rule.status, rule.severity, rule.guideline],
       ["enabled", "warning", guideline],
@@ -608,6 +647,58 @@ test("A copied ESLint plugin must not lose incoming findings in a target-only ru
   const direct = eslintCopy(false);
   assert.deepEqual(direct, { status: 1, issues: [["policy/no-raw-db", "src/views/cart.js"]] });
   assert.deepEqual(eslintCopy(true), direct);
+});
+
+test("a standalone .mts config works in a CommonJS package and rejects duplicate entry points", () => {
+  const config =
+    'import {eslint} from "bretelles/eslint"; export default {linters:[eslint({"no-debugger":{guideline:"Remove breakpoints."}})]};';
+  using app = fixture({
+    "package.json": '{"type":"commonjs","private":true}',
+    "bretelles.config.mts": config,
+    "oxlint.config.mts": 'throw new Error("Unrelated config executed.");',
+    "eslint.config.mjs": 'export default [{rules:{"no-debugger":"error"}}];',
+    "app.cjs": "debugger;",
+  });
+  const result = cli(app.root, ["check", "app.cjs"]);
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.equal(JSON.parse(result.stdout).issues[0]?.guideline, "Remove breakpoints.");
+  writeFileSync(join(app.root, "bretelles.config.ts"), config);
+  const duplicate = cli(app.root, ["rules"]);
+  assert.equal(duplicate.status, 2);
+  assert.match(duplicate.stderr, /bretelles\.config\.ts.*bretelles\.config\.mts/);
+});
+
+test("invalid module resolution cannot turn an incoming import violation into a clean check", () => {
+  const target = "src/server/db.ts";
+  using app = fixture({
+    ...oxconfig,
+    "bretelles.config.ts":
+      'import {oxlint} from "bretelles/oxlint"; export default {linters:[oxlint()]};',
+    "lint.ts": "export {};",
+    [target]: "export const db={};",
+    "src/views/cart.ts": "import {db} from '@/server/db'; db.query();",
+  });
+  function configure(compilerOptions) {
+    writeFileSync(
+      join(app.root, "tsconfig.json"),
+      JSON.stringify({ include: ["src/views"], compilerOptions }),
+    );
+  }
+  const common = { moduleResolution: "Bundler", rootDir: "./src", paths: { "@/*": ["./src/*"] } };
+  configure({ ...common, baseUrl: "./src", paths: { "@/*": ["*"] } });
+
+  for (const scope of [[], [target]]) {
+    const invalid = cli(app.root, ["check", ...scope]);
+    assert.equal(invalid.status, 2, invalid.stderr + invalid.stdout);
+    assert.match(invalid.stderr, /tsconfig\.json.*TS50(?:90|89)|tsconfig\.json.*TS5102/);
+  }
+
+  configure({ ...common, module: "ESNext", moduleResolution: "NodeNext" });
+  assert.throws(() => readProject({ root: app.root }), /tsconfig\.json.*TS5110/);
+  configure(common);
+  const valid = cli(app.root, ["check", target]);
+  assert.equal(valid.status, 1, valid.stderr + valid.stdout);
+  assert.equal(JSON.parse(valid.stdout).issues[0]?.rule, "@acme/guard/no-raw-db");
 });
 
 test("An alias in a referenced app config must enforce the same import boundary", () => {

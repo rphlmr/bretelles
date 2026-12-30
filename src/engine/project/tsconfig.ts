@@ -10,12 +10,12 @@ import {
 import { isOutsideRoot } from "../ownership/contract.public.ts";
 import type { Project } from "./adapter.ts";
 
-export function assertValid(diagnostics: readonly Diagnostic[]) {
+export function assertValid(diagnostics: readonly Diagnostic[], source = "TypeScript") {
   if (diagnostics.length) {
     const errors = diagnostics.map((diagnostic) => {
       const line = (diagnostic.startPosition?.line ?? 0) + 1;
 
-      return `${diagnostic.fileName ?? "TypeScript"}:${line} TS${diagnostic.code} ${diagnostic.text}`;
+      return `${diagnostic.fileName ?? source}:${line} TS${diagnostic.code} ${diagnostic.text}`;
     });
 
     throw new Error(errors.join("\n"));
@@ -62,7 +62,14 @@ export function compilerSettings({ api, project, signal, tsconfig }: Settings) {
     visiting.add(path);
     const parsed = api.parseConfigFile(path);
     // The scanner supplies root files even when the config includes none.
-    assertValid(parsed.errors.filter((error) => error.code !== 18003));
+    assertValid(
+      parsed.errors.filter((error) => error.code !== 18003),
+      path,
+    );
+    // TypeScript validates paths and module resolution only at program creation.
+    // Check the original options without adding the scanner's extra roots to rootDir.
+    using probe = api.createProgram([], parsed.options);
+    assertValid(probe.getProgramDiagnostics(), path);
     const owner: Owner = {
       path,
       options: { ...parsed.options, allowJs: true, noEmit: true, types: [] },

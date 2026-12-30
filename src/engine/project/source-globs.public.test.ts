@@ -26,6 +26,36 @@ const patterns = {
   analyze: ["!**/__tests__/**", "!**/*.{test,spec}.ts"],
 } as const;
 
+await test("automatic inventories skip only root-level standalone configs unless requested", () => {
+  const configs = ["bretelles.config.ts", "bretelles.config.mts"];
+  using app = createFixture({
+    from: "git",
+    files: {
+      ...Object.fromEntries(configs.map((file) => [file, 'import "./src/app.js";'])),
+      "src/app.ts": "export {};",
+      "src/bretelles.config.mts": "export {};",
+    },
+  });
+
+  for (const from of ["git", "filesystem"] as const) {
+    const options = { root: app.root, from };
+    assert.deepEqual([...readProject(options).selected].toSorted(), [
+      "src/app.ts",
+      "src/bretelles.config.mts",
+    ]);
+    assert.deepEqual(
+      readProject({ ...options, importsOnly: configs })
+        .additionalImports.map((edge) => edge.file)
+        .toSorted(),
+      configs.toSorted(),
+    );
+    assert.deepEqual(
+      [...readProject({ ...options, files: configs }).selected].toSorted(),
+      configs.toSorted(),
+    );
+  }
+});
+
 await test("source discovery follows Git from the repository root and nested packages", () => {
   const projectFiles = {
     ".gitignore": "generated.ts\n",

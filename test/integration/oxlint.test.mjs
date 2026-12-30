@@ -67,17 +67,18 @@ await test("Oxlint integration", async (t) => {
       assert.match(success(cli("check", "--details", sample)), /\[review\] oxlint\/no-debugger/);
 
       const output = success(cli("discover", sample));
-      assert.match(output, /oxlint\/no-debugger \[warning\]/);
+      assert.match(output, /oxlint\/no-debugger \[warning · review\]/);
       assert.doesNotMatch(output, /Active rules: \(none\)/);
       assert.deepEqual(
         JSON.parse(success(cli("discover", "--json", sample))).rules.map((rule) => [
           rule.name,
           rule.status,
           rule.severity,
+          rule.review,
         ]),
         [
-          ["oxlint/no-debugger", "enabled", "warning"],
-          ["bretelles/no-lint-disable", "enabled", "error"],
+          ["oxlint/no-debugger", "enabled", "warning", true],
+          ["bretelles/no-lint-disable", "enabled", "error", undefined],
         ],
       );
 

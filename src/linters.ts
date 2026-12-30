@@ -46,6 +46,8 @@ export interface Guidance {
   readonly status?: "enabled" | "disabled" | "unknown";
   /** Present only when a single effective severity can be established. */
   readonly severity?: "error" | "warning";
+  /** Present when a guided warning at this severity goes to reviews. Other lint policy still applies. */
+  readonly review?: true;
   /** Selected native config relative to the checkout, when known and unique. */
   readonly configFile?: string;
 }

@@ -11,6 +11,7 @@ import { dependencyFolders } from "../definitions/node.public.ts";
 import { isRecord, parseDefinition } from "../engine/config/validation.public.ts";
 import { oxlintConfig, readJsonConfig } from "../definitions/oxlint-config.public.ts";
 import { FixturePathSchema, RootSchema, localFile, runNode } from "./fixtures.ts";
+import { verifyDiagnostics } from "./diagnostics.ts";
 
 const FileSchema = FixturePathSchema.pipe(SourceFileSchema);
 const OptionsSchema = z.strictObject({
@@ -92,10 +93,15 @@ function fixtureConfig(
 
       // Oxlint expands *.ts to **/*.ts, while ./*.ts prints as *.ts. Restore
       // only the latter anchor before giving the printed config back to Oxlint.
-      if (printed && Array.isArray(override.files))
-        override.files = override.files.map((pattern) =>
-          typeof pattern === "string" && !pattern.includes("/") ? `./${pattern}` : pattern,
-        );
+      if (printed)
+        for (const key of ["files", "excludeFiles"]) {
+          const patterns = override[key];
+
+          if (Array.isArray(patterns))
+            override[key] = patterns.map((pattern) =>
+              typeof pattern === "string" && !pattern.includes("/") ? `./${pattern}` : pattern,
+            );
+        }
 
       return override;
     });
@@ -184,7 +190,7 @@ export function verifyLint(input: Options) {
 
   const report = parseDefinition(ReportSchema, JSON.parse(stdout));
   assert.equal(report.number_of_files, Object.keys(files).length, "Oxlint skipped a fixture file.");
-  const unmatched = report.diagnostics.map(({ filename, code, help, message }) => {
+  const received = report.diagnostics.map(({ filename, code, help, message }) => {
     if (!code)
       throw new Error(`${filename}: ${message ?? "Missing Oxlint diagnostic identifier."}`);
 
@@ -195,23 +201,7 @@ export function verifyLint(input: Options) {
     };
   });
 
-  for (const expected of errors.toSorted((a, b) => (b.help?.length ?? 0) - (a.help?.length ?? 0))) {
-    const index = unmatched.findIndex(
-      (item) =>
-        item.file === expected.file &&
-        item.code === expected.code &&
-        (!expected.help || item.help?.includes(expected.help)),
-    );
-
-    assert.notEqual(
-      index,
-      -1,
-      `Expected ${JSON.stringify(expected)}. Received ${JSON.stringify(unmatched)}.`,
-    );
-    unmatched.splice(index, 1);
-  }
-
-  assert.deepEqual(unmatched, [], "Unexpected Oxlint errors.");
+  verifyDiagnostics(errors, received);
 }
 
 /** Register a test only when the project explicitly imports this helper. */

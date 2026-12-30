@@ -24,7 +24,7 @@ Use rules to read project conventions before editing. It loads the config withou
 Use rules --file to see the native config and severity. Explicit guidance from the calling directory takes precedence.
 Use check to verify changes. Use discover for a non-blocking assessment.
 
-Load bretelles.config.ts or the named "bretelles" export from oxlint.config.ts or oxlint.config.mts in the calling directory.
+Load bretelles.config.ts or bretelles.config.mts, or the named "bretelles" export from oxlint.config.ts or oxlint.config.mts in the calling directory.
 Paths limit the selection, keeping the full graph.
   --file FILE        Inspect native rule settings for one checkout file without linting it.
   --root DIRECTORY   Inspect another source root with explain or --trace-imports.
@@ -160,7 +160,11 @@ function guidedNames(linters: readonly Linter[], options: GuidanceScope): Conven
 }
 
 function printRule(rule: Convention) {
-  const state = rule.status ? ` [${rule.severity ?? rule.status}]` : "";
+  const state = rule.review
+    ? " [warning · review]"
+    : rule.status
+      ? ` [${rule.severity ?? rule.status}]`
+      : "";
   console.log(`${rule.name}${state}${rule.configFile ? ` · ${rule.configFile}` : ""}`);
 
   if (rule.status !== "disabled") console.log(`  ${indent(rule.guideline)}`);

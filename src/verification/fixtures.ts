@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { capture } from "../definitions/output.public.ts";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import * as z from "zod";
@@ -40,9 +40,10 @@ export function runNode({
   exit?: number;
   searchPath?: string;
 }) {
-  const result = spawnSync(process.execPath, args, {
-    cwd: root,
-    encoding: "utf8",
+  using result = capture({
+    program: process.execPath,
+    args,
+    root,
     env: {
       ...process.env,
       NODE_TEST_CONTEXT: undefined,
@@ -50,7 +51,6 @@ export function runNode({
       NODE_OPTIONS: undefined,
       ...(searchPath ? { PATH: searchPath } : {}),
     },
-    maxBuffer: 16 * 1024 * 1024,
     timeout: 60_000,
   });
 
@@ -58,11 +58,13 @@ export function runNode({
     throw result.error;
   }
 
+  const stdout = result.text(args[0] ?? "Node", "Check a smaller fixture.");
+
   if (result.status !== exit) {
     throw new Error(
-      `Expected exit ${exit}, got ${result.status ?? result.signal} for ${args[0]}.\n${result.stdout}${result.stderr}`,
+      `Expected exit ${exit}, got ${result.status ?? result.signal} for ${args[0]}.\n${stdout}${result.stderr}`,
     );
   }
 
-  return result.stdout;
+  return stdout;
 }

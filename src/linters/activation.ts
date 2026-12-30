@@ -1,5 +1,4 @@
 import { posix } from "node:path";
-import { Minimatch } from "minimatch";
 import { isRecord } from "../engine/config/validation.public.ts";
 import type { Guidance } from "../linters.ts";
 import { configFor, type Host } from "./config-files.ts";
@@ -9,7 +8,7 @@ import { printedConfig } from "./flat.public.ts";
 import type { Catalog, guidanceFor, Registration } from "./guidance.ts";
 import { level, status, type Level } from "./levels.ts";
 import type { Context } from "./native.ts";
-import type { Declaration } from "./plugins.ts";
+import { matchesOverride, patterns } from "./overrides.ts";
 import type { NativeFinding } from "./report.ts";
 import { checkTypeSettings } from "./type-settings.ts";
 
@@ -17,38 +16,10 @@ type Settings = Map<string, Set<Level>>;
 interface Lookup extends Context {
   host: Host;
   canonical: (key: string) => string;
+  isReview: (name: string, severity: NativeFinding["severity"] | undefined) => boolean;
   plugins: Catalog;
   rules: ReturnType<typeof guidanceFor>;
   files: readonly string[];
-}
-
-// Oxlint matches relative paths case-sensitively on every platform, including dotfiles.
-// The printer already expands *.tsx to **/*.tsx and strips the anchor from ./*.tsx.
-function matcher(patterns: Declaration["files"]) {
-  if (patterns === undefined) return () => true;
-
-  if (!patterns) return () => undefined;
-
-  const globs = patterns.map((pattern) => {
-    if (/[!()[\]\\|]|\{[^}]*\.\./.test(pattern)) return;
-
-    return new Minimatch(pattern, {
-      platform: "linux",
-      dot: true,
-      nocase: false,
-      nocomment: true,
-      nonegate: true,
-      noext: true,
-      preserveMultipleSlashes: true,
-      optimizationLevel: 0,
-    });
-  });
-
-  return (file: string) => {
-    if (globs.some((glob) => glob?.match(file))) return true;
-
-    return globs.includes(undefined) ? undefined : false;
-  };
 }
 
 function sections(config: Record<string, unknown>, canonical: Lookup["canonical"]) {
@@ -58,15 +29,11 @@ function sections(config: Record<string, unknown>, canonical: Lookup["canonical"
 
       const files = entry.files;
       const rules = isRecord(entry.rules) ? entry.rules : {};
-      const patterns =
-        Array.isArray(files) && files.every((file) => typeof file === "string") ? files : null;
 
       return {
         global: files === undefined,
         plugins: Array.isArray(entry.plugins) ? entry.plugins : [],
-        matches: matcher(
-          files === undefined ? undefined : entry.excludedFiles || entry.ignores ? null : patterns,
-        ),
+        matches: matchesOverride(patterns(entry, true)),
         rules: Object.fromEntries(
           Object.entries(rules).map(([id, value]) => [canonical(id), level(value)]),
         ),
@@ -107,11 +74,7 @@ function resolveSettings({
             toml: s.configFile === "bunfig.toml",
             global: s.files === undefined,
             plugins: s.plugins ?? [],
-            matches: matcher(
-              s.files?.map((pattern) =>
-                pattern.includes("/") ? pattern.replace(/^\.\//, "") : `**/${pattern}`,
-              ) ?? s.files,
-            ),
+            matches: matchesOverride(s),
             rules: Object.fromEntries(
               Object.entries(s.rules).map(([id, value]) => [canonical(id), value]),
             ),
@@ -273,15 +236,23 @@ export function inspectGuidance(lookup: Lookup, findings?: readonly NativeFindin
 
     if (!evidence) continue;
 
-    evidence.levels.delete("unknown");
+    // One observed warning cannot establish the severity of other files
+    // whose native override was inconclusive.
+    if (files.length === 1) evidence.levels.delete("unknown");
+
     evidence.levels.add(severity);
   }
 
   return {
     at,
-    guidance: [...entries.values()].map(({ entry, levels }): Guidance => ({
-      ...entry,
-      ...status(levels),
-    })),
+    guidance: [...entries.values()].map(({ entry, levels }): Guidance => {
+      const effective = status(levels);
+
+      return {
+        ...entry,
+        ...effective,
+        ...(lookup.isReview(entry.name, effective.severity) && { review: true }),
+      };
+    }),
   };
 }

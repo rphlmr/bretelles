@@ -10,6 +10,7 @@ import { pathIn } from "../definitions/selection.public.ts";
 import { level, type Level } from "./levels.ts";
 import { bundledPlugin } from "./bun-plugins.ts";
 import type { Format } from "./config-root.ts";
+import { patterns, type Override } from "./overrides.ts";
 
 interface Registration extends ScopedPlugin {
   meta: { name: string };
@@ -39,6 +40,7 @@ type Section = {
   rules?: Record<string, unknown>;
   linterOptions?: { noInlineConfig?: boolean };
   files?: unknown;
+  excludeFiles?: unknown;
   basePath?: unknown;
   ignores?: unknown;
   plugins?: Record<string, unknown> | Specifier[];
@@ -48,9 +50,8 @@ type Section = {
   lint?: Section;
 };
 
-export interface Declaration {
+export interface Declaration extends Override {
   configFile: string;
-  files?: string[] | null;
   plugins?: string[];
   rules: Record<string, Level>;
 }
@@ -157,17 +158,13 @@ export async function collectPlugins({
     const settings = kind === "bun" ? config.lint : config;
 
     if (settings?.rules) {
-      const files = settings.files;
       declarations.push({
         configFile: owner,
         ...(kind === "oxlint" &&
           Array.isArray(settings.plugins) && {
             plugins: settings.plugins.filter((name) => typeof name === "string"),
           }),
-        ...(files !== undefined && {
-          files:
-            Array.isArray(files) && files.every((item) => typeof item === "string") ? files : null,
-        }),
+        ...patterns(settings, false),
         rules: Object.fromEntries(
           Object.entries(settings.rules).map(([id, value]) => [id, level(value)]),
         ),

@@ -67,6 +67,7 @@ Add these two sentences to your project's `AGENTS.md` or equivalent.
 project's instructions without scanning the codebase or running the linter.
 Once the path is known, `rules --file` checks the native configuration for that file,
 including nested configs and overrides. Look for the severity and the config path.
+A `[warning · review]` label means Bretelles routes this warning to the review list.
 An `unknown` status means the host did not provide enough evidence to decide.
 
 ```sh

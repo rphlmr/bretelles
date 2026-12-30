@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { capture } from "../definitions/output.public.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -114,18 +114,18 @@ const Response = z.array(
 );
 
 export function eslintSettings(context: Context, input: z.input<typeof Request>) {
-  const result = spawnSync(process.execPath, [import.meta.filename], {
-    cwd: context.root,
+  using result = capture({
+    program: process.execPath,
+    args: [import.meta.filename],
+    root: context.root,
     env: context.env,
     input: JSON.stringify(input),
-    encoding: "utf8",
-    stdio: ["pipe", "ignore", "pipe", "pipe"],
-    maxBuffer: 64 * 1024 * 1024,
+    descriptor: 3,
   });
 
   if (result.error) throw result.error;
 
-  const output = result.output[3];
+  const output = result.text("ESLint configuration");
 
   if (result.status !== 0 || !output)
     throw new Error(`Could not inspect ESLint configuration. ${result.stderr}`);

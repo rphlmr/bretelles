@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { capture, maxResponseBytes } from "../definitions/output.public.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { readSnapshot } from "../plugin/snapshot.public.ts";
@@ -31,13 +31,24 @@ async function inspect({
   if (!snapshot) throw new Error("Missing project snapshot for native file selection.");
 
   const files = new Set<string>();
+  // A reporter list is an optimization. Fall back to native discovery before
+  // serializing an oversized list, without dropping any plugin metadata.
+  let bytes = Buffer.byteLength(JSON.stringify({ ...catalog, files: [] }));
 
   for (const select of plans) {
     const related = select(snapshot.project);
 
     if (!related) return catalog;
 
-    for (const file of related) files.add(file);
+    for (const file of related) {
+      if (files.has(file)) continue;
+
+      bytes += Buffer.byteLength(JSON.stringify(file)) + 1;
+
+      if (bytes > maxResponseBytes) return catalog;
+
+      files.add(file);
+    }
   }
 
   return { ...catalog, files: [...files] };
@@ -76,22 +87,21 @@ export function discover(context: Context & PrepareInput, host: Host) {
         conflicts: [],
       };
 
-    const child = spawnSync(
-      bun ? "bun" : process.execPath,
-      [bun ? "--no-install" : "--experimental-import-meta-resolve", import.meta.filename],
-      {
-        cwd: context.root,
-        env,
-        encoding: "utf8",
-        stdio: ["pipe", "ignore", "pipe", "pipe"],
-        input: JSON.stringify({ configs, plan, explicit, format }),
-        maxBuffer: 64 * 1024 * 1024,
-      },
-    );
+    using child = capture({
+      program: bun ? "bun" : process.execPath,
+      args: [bun ? "--no-install" : "--experimental-import-meta-resolve", import.meta.filename],
+      root: context.root,
+      env,
+      descriptor: 3,
+      input: JSON.stringify({ configs, plan, explicit, format }),
+    });
 
     if (child.error) throw child.error;
 
-    const data = child.output[3];
+    const data = child.text(
+      `${host.engine} plugin catalog`,
+      "Reduce the number or size of registered plugin guidelines.",
+    );
 
     if (child.status !== 0 || !data)
       throw new Error(`Could not load ${host.engine} plugins. ${child.stderr.trim()}`);

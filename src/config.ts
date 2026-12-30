@@ -19,7 +19,7 @@ export interface Config extends ConfigInput {
 
 /**
  * Configure how Bretelles launches native linters and applies project guidance.
- * Use the default export of bretelles.config.ts or the named bretelles export of oxlint.config.ts or oxlint.config.mts.
+ * Use the default export of bretelles.config.ts or bretelles.config.mts, or the named bretelles export of oxlint.config.ts or oxlint.config.mts.
  * @example export const bretelles = defineBretelles({ linters: [oxlint(configured)] })
  */
 export function defineBretelles<const List extends ConfigInput["linters"]>(

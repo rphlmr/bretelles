@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { nodeEnvironment } from "./definitions/node.public.ts";
 import { runChecker } from "./command.ts";
 import { oxlintConfig } from "./definitions/oxlint-config.public.ts";
+import { standaloneConfigs } from "./definitions/contract.public.ts";
 
 function runWithNode(args: string[]) {
   if (!process.env.BRETELLES_NODE_REEXEC) {
@@ -25,21 +26,24 @@ function runWithNode(args: string[]) {
 
 function run(args: string[]) {
   // Only the calling project can supply executable configuration, even with --root.
-  const standalone = existsSync("bretelles.config.ts");
+  const standalone = standaloneConfigs.filter((file) => existsSync(file));
 
   return runChecker({
     args,
     async load() {
-      const configFile = standalone ? "bretelles.config.ts" : oxlintConfig(process.cwd());
+      if (standalone.length > 1)
+        throw new Error(`Keep a single Bretelles config. Found ${standalone.join(", ")}.`);
+
+      const configFile = standalone[0] ?? oxlintConfig(process.cwd());
 
       if (!configFile?.endsWith("ts"))
         throw new Error(
-          'Add bretelles.config.ts or export a named "bretelles" config from oxlint.config.ts or oxlint.config.mts.',
+          'Add bretelles.config.ts or bretelles.config.mts, or export a named "bretelles" config from oxlint.config.ts or oxlint.config.mts.',
         );
 
       const config = await import(pathToFileURL(resolve(configFile)).href);
 
-      if (standalone) return config.default;
+      if (standalone.length) return config.default;
 
       if (!Object.hasOwn(config, "bretelles"))
         throw new Error(

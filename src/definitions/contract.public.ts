@@ -1,6 +1,9 @@
 import * as z from "zod";
 import { isSource } from "../engine/ownership/contract.public.ts";
 
+/** Standalone CLI entry points reserved at the root of an automatic inventory. */
+export const standaloneConfigs: readonly string[] = ["bretelles.config.ts", "bretelles.config.mts"];
+
 /** Literal paths retain brackets and other route syntax. No glob expansion takes place. */
 export const ProjectPathSchema = z
   .string()

@@ -130,7 +130,13 @@ function ruleNames({
     explicit.set(key, entry);
   }
 
-  return { canonical, explicit, review: new Set(adapter.warnings.reviewWarnings.map(canonical)) };
+  const review = new Set(adapter.warnings.reviewWarnings.map(canonical));
+
+  function isReview(name: string, severity: LinterFinding["severity"] | undefined) {
+    return severity === "warning" && review.has(canonical(name));
+  }
+
+  return { canonical, explicit, review, isReview };
 }
 
 /** Run the native linter once and retain the diagnostics and failures relevant to the requested paths. */
@@ -156,7 +162,7 @@ export function createLinter(adapter: Adapter): Linter {
     {
       root,
       env,
-      names: { explicit, canonical, review },
+      names: { explicit, canonical, isReview },
       project,
       rules,
       plugins,
@@ -186,7 +192,16 @@ export function createLinter(adapter: Adapter): Linter {
     const resolved =
       discovery || reporters?.length
         ? inspectGuidance(
-            { root, env, host: adapter, plugins, rules, canonical, files: reporters ?? [] },
+            {
+              root,
+              env,
+              host: adapter,
+              plugins,
+              rules,
+              canonical,
+              isReview,
+              files: reporters ?? [],
+            },
             findings,
           )
         : undefined;
@@ -234,9 +249,7 @@ export function createLinter(adapter: Adapter): Linter {
         ...(extra
           ? projectAdvice(original.message, extra.guideline)
           : { message: original.message }),
-        ...(extra &&
-          severity === "warning" &&
-          review.has(canonical(extra.name)) && { review: true }),
+        ...(extra && isReview(extra.name, severity) && { review: true }),
         original,
       };
     });
@@ -290,14 +303,22 @@ export function createLinter(adapter: Adapter): Linter {
       !format && plugins.format === "oxlint"
         ? ruleNames({ adapter, entries, oxlint: true })
         : defaults;
-    const { canonical, review } = names;
+    const { canonical, review, isReview } = names;
     const rules = guidanceFor({ plugins, explicit: names.explicit, canonical, label });
 
     if (adapter.engine === "bun" && (file || checking)) rules.assertUnambiguous();
 
     const guidance = file
-      ? inspectGuidance({ root, env, host: adapter, plugins, rules, canonical, files: [file] })
-          ?.guidance
+      ? inspectGuidance({
+          root,
+          env,
+          host: adapter,
+          plugins,
+          rules,
+          canonical,
+          isReview,
+          files: [file],
+        })?.guidance
       : rules.catalog;
 
     if (!guidance) return;

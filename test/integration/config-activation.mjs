@@ -5,6 +5,102 @@ import { test } from "node:test";
 import { bunTests, success } from "../helpers/consumer.mjs";
 
 export function registerActivationTests({ fixture, cli }) {
+  test("review guidance requires a known warning level across the selected files", () => {
+    const id = "no-debugger";
+    using app = fixture({
+      "bretelles.config.ts": `import {oxlint} from "bretelles/oxlint";
+        export default {linters:[oxlint({"no-debugger":{guideline:"Check the debugging workflow."},"no-console":{guideline:"Use the logger."}},{denyWarnings:true,reviewWarnings:["no-debugger"]})]};`,
+      ".oxlintrc.json": JSON.stringify({
+        categories: { correctness: "off" },
+        rules: { [id]: "warn", "no-console": "warn" },
+        overrides: [
+          { files: ["infra/**"], rules: { [id]: "error" } },
+          { files: ["tests/**"], rules: { [id]: "off" } },
+          { files: ["legacy/[a-z]*.js"], rules: { [id]: "error" } },
+        ],
+      }),
+      "src/view.js": "debugger;",
+      "infra/start.js": "debugger;",
+      "tests/view.js": "debugger;",
+      "legacy/view.js": "export {};",
+    });
+    const lookup = (...args) => JSON.parse(success(cli(app.root, args))).rules;
+    const entry = (...args) => lookup(...args).find(({ name }) => name === "oxlint/no-debugger");
+    const file = (path) => entry("rules", "--file", path);
+    assert.ok(lookup("rules").every((rule) => !("review" in rule)));
+    assert.equal(file("src/view.js").review, true);
+    assert.equal(
+      lookup("rules", "--file", "src/view.js").find(({ name }) => name === "oxlint/no-console")
+        .review,
+      undefined,
+    );
+
+    for (const path of ["infra/start.js", "tests/view.js", "legacy/view.js"])
+      assert.ok(!("review" in file(path)));
+
+    assert.equal(entry("discover", "src", "tests").review, true);
+
+    for (const dir of ["infra", "legacy"]) {
+      const rule = entry("discover", "src", dir);
+      assert.equal(rule.status, "enabled");
+      assert.equal(rule.severity, undefined);
+      assert.ok(!("review" in rule));
+    }
+  });
+
+  for (const host of ["oxlint", "bun"]) {
+    test(
+      `${host} skips excluded override paths without dropping them from native coverage`,
+      host === "bun" ? bunTests() : {},
+      () => {
+        const active = "src/views/cart.js";
+        const excluded = "src/views/test/cart.js";
+        const target = "src/server/db.js";
+        const id = "policy/no-raw-db";
+        using app = fixture({
+          "bretelles.config.ts": `import {${host}} from "bretelles/${host}";
+          export default {linters:[${host}({"no-debugger":{guideline:"Remove breakpoints."}},{denyWarnings:true,reviewWarnings:["${id}"]})]};`,
+          ".oxlintrc.json": JSON.stringify({
+            categories: { correctness: "off" },
+            jsPlugins: [{ name: "policy", specifier: "@acme/eslint-plugin-guard" }],
+            rules: { [id]: "off", "no-debugger": "error" },
+            overrides: [
+              {
+                files: ["src/**"],
+                excludeFiles: ["src/views/test/**"],
+                rules: { [id]: "warn", "no-debugger": "off" },
+              },
+            ],
+          }),
+          [active]: 'import "../server/db.js"; debugger;',
+          [excluded]: 'import "../../server/db.js"; debugger;',
+          [target]: "export {};",
+        });
+
+        for (const file of [active, excluded]) {
+          const { rules } = JSON.parse(success(cli(app.root, ["rules", "--file", file])));
+          const setting = (key) => rules.find(({ name }) => name === `${host}/${key}`);
+          assert.equal(setting(id).review, file === active ? true : undefined);
+          assert.equal(setting(id).status, file === active ? "enabled" : "disabled");
+          assert.equal(setting("no-debugger").status, file === active ? "disabled" : "enabled");
+        }
+
+        const report = JSON.parse(success(cli(app.root, ["discover", excluded])));
+        assert.equal(report.rules.find(({ name }) => name === `${host}/${id}`).status, "disabled");
+        assert.deepEqual(
+          report.issues.map(({ rule }) => rule),
+          ["no-debugger"],
+        );
+        const result = JSON.parse(success(cli(app.root, ["check", target])));
+        assert.deepEqual(
+          result.reviews.map(({ at }) => at.file),
+          [active],
+        );
+        assert.deepEqual(result.issues, []);
+      },
+    );
+  }
+
   test("Bun auto resolves native review IDs without a separate linter config", bunTests(), () => {
     const file = "src/adapter.js";
     const id = "eslint/no-debugger";

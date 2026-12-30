@@ -184,7 +184,7 @@ In both cases `packages/cart/src/index.ts` belongs to the declared `packages/car
 By default Bretelles reads `packages` from `pnpm-workspace.yaml` when present, then
 falls back to `package.json` workspaces. It never needs to run pnpm.
 
-The root `bretelles.config.ts` is skipped by default. Include it in `importsOnly` to count it
+The root `bretelles.config.ts` or `bretelles.config.mts` is skipped by default. Include it in `importsOnly` to count it
 as a caller. The same option works for `oxlint.config.ts`, which otherwise follows normal
 source selection. Both configs can still be checked by the linter.
 

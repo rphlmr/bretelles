@@ -1,6 +1,7 @@
 import { join, matchesGlob, relative, resolve, sep } from "node:path";
 import { isSeq, parseDocument } from "yaml";
 import { sourceGlobs } from "./source-globs.public.ts";
+import { standaloneConfigs } from "../../definitions/contract.public.ts";
 
 import type { Project, ProjectInput, ProjectServiceDependencies, Workspace } from "./adapter.ts";
 import { isOutsideRoot, isSource, parent } from "../ownership/contract.public.ts";
@@ -229,7 +230,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
 
           if (
             !files &&
-            (file !== "bretelles.config.ts" || importsOnly?.(file)) &&
+            (!standaloneConfigs.includes(file) || importsOnly?.(file)) &&
             (isSource(file) || pathsOnly?.(file)) &&
             (!include || include(file))
           ) {
