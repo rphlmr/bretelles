@@ -21,7 +21,7 @@ linter controls which rules run, where they apply and how severe a finding is.
 npm install -D bretelles
 ```
 
-Bretelles requires Node.js 24.24+ and uses the linter installed in your project.
+Bretelles requires Node.js 26 LTS (`^26.13.0`) and uses the linter installed in your project.
 Check your linter's file selection before the first run. For example, add `node_modules/`
 to `.gitignore` so Oxlint skips installed packages.
 

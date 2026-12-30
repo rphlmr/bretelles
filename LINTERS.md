@@ -253,7 +253,7 @@ const runtime = bun({ "no-console": { guideline: "Use the request logger." } });
   can inherit executable settings outside the checkout. A local `bunfig.toml` bounds
   inherited Bun lint settings. In Oxlint mode `[lint.rules]` applies after native
   overrides. Bretelles passes `--no-script` to avoid
-  running a package script named `lint`. The Bretelles CLI still requires Node.js 24.24+ on `PATH`
+  running a package script named `lint`. The Bretelles CLI still requires Node.js 26 LTS on `PATH`
   when launched by `bun run`.
 
 ## Split targeted checks between linters

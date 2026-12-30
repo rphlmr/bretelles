@@ -12,7 +12,7 @@ import { createValueLookup } from "./symbols.ts";
 
 export function openCompiler(options: ConstructorParameters<typeof API>[0]) {
   // The synchronous TypeScript channel needs Node's native child-process pipe handles.
-  if (process.versions.bun) throw new Error("Run readProject with Node.js 24.24+.");
+  if (process.versions.bun) throw new Error("Run readProject with Node.js 26 LTS.");
 
   return new API(options);
 }

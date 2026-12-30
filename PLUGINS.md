@@ -338,7 +338,7 @@ native host, including Bun. Indexed helpers require `sources` or `project` at pl
 definition time. Plain native rules and syntax-only helpers can run without either.
 
 When you run the linter directly, the plugin loads the index on first use and
-reuses it per root and plugin instance. For `bun lint`, keep Node 24.24+ on `PATH`
+reuses it per root and plugin instance. For `bun lint`, keep Node.js 26 LTS on `PATH`
 for the TypeScript scan. Bun still runs the visitors. A persistent host must call
 `shop.reset()` between runs.
 

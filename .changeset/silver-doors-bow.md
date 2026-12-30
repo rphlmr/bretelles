@@ -8,3 +8,4 @@ Define native rules and helpers with `rule` beside `guideline`. Publish typed ru
 - Inspect effective settings and reviews with `rules --file`. Route targeted checks across linters while preserving incoming violations and native warning limits.
 - Keep lint settings in project config. Strict mode rejects inline directives with `bretelles/no-inline-config` and exposes them through `runLint(...).directives`.
 - Follow TypeScript project references and workspace dependencies. Test packaged plugins with `runLint` and `verifyLint` in isolated consumers.
+- Run Bretelles on Node.js 26 LTS (`^26.13.0`).

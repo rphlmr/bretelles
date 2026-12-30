@@ -11,13 +11,9 @@ permissions:
 
 jobs:
   verify:
-    name: Verify on Node ${{ matrix.node }}
+    name: Verify on Node LTS
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [24.24.0, 26.15.1]
     env:
       BRETELLES_TEST_BUN: "1"
     steps:
@@ -26,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -36,8 +32,7 @@ jobs:
           bun-version: 1.5.0
       - run: npm ci
       - run: npm run verify
-      - if: matrix.node == '26.15.1'
-        run: |
+      - run: |
           npm --prefix quality ci
           npm --prefix quality run lint
           npm --prefix quality run format:check

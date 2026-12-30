@@ -19,7 +19,7 @@ function runWithNode(args: string[]) {
     if (!child.error) return child.status ?? 2;
   }
 
-  console.error("Bretelles requires Node.js 24.24+ on PATH. Run bun run without --bun.");
+  console.error("Bretelles requires Node.js 26 LTS on PATH. Run bun run without --bun.");
 
   return 2;
 }

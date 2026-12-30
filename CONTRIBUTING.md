@@ -1,6 +1,7 @@
 # Developing Bretelles
 
-Use Node.js 24.24 or newer. From a checkout, install the dependencies and build the CLI.
+Use Node.js 26 LTS. CI and releases use the exact version in [`.node-version`](./.node-version).
+From a checkout, install the dependencies and build the CLI.
 
 ```sh
 npm ci
@@ -55,7 +56,7 @@ For repository lint and formatting run
 `npm --prefix quality ci`, `npm --prefix quality run lint` and `npm --prefix quality run format:check`.
 Use `npm --prefix quality run format` to apply Oxfmt. The Stylistic rule for blank lines
 around control flow uses Oxlint's `--fix`.
-When changing Node versions in CI, update the required check names for `main` on GitHub.
+The required GitHub check is `Verify on Node LTS`. Keep its name stable when updating Node.
 See [PARSER.md](./PARSER.md) for what the scanner can prove.
 
 ## Releasing Bretelles
