@@ -17,5 +17,11 @@
     "noEmit": true
   },
   "include": ["**/*.ts"],
-  "exclude": ["**/*.test.ts"]
+  "exclude": [
+    "adoption/**/*.test.ts",
+    "engine/**/*.test.ts",
+    "definitions/**/*.test.ts",
+    "verification/**/*.test.ts",
+    "check.test.ts"
+  ]
 }

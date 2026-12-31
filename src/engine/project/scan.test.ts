@@ -32,18 +32,14 @@ await describe("TypeScript project adapter", async () => {
       ].join("\n"),
     });
 
-    const snapshot = project.scan();
+    const { issues } = project.scan();
+
     assert.deepEqual(
-      snapshot.imports({ target: "src/palette/shade.ts" }).map((edge) => [edge.line, edge.kind]),
-      [
-        [2, "import"],
-        [3, "export"],
-        [4, "type"],
-        [5, "dynamic"],
-        [6, "require"],
-      ],
+      issues.filter((issue) => issue.code === "private_import").map((issue) => issue.line),
+      [2, 3, 4, 5, 6],
     );
-    assert.equal(snapshot.imports().at(-1)?.resolution, "missing");
+    assert.equal(issues[0]?.target, "src/palette/shade.ts");
+    assert.equal(issues.at(-1)?.code, "unresolved_import");
   });
 
   await it("should distinguish ESM and CommonJS conditions within the same source", () => {
@@ -59,13 +55,11 @@ await describe("TypeScript project adapter", async () => {
       "src/account/read.ts": 'import "#settings";\nconst snapshot = require("#settings");',
     });
 
-    assert.deepEqual(
-      project
-        .scan()
-        .imports()
-        .map((edge) => edge.target),
-      ["src/prefs/contract.ts", "src/prefs/store.ts"],
-    );
+    const { issues } = project.scan();
+
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0]?.line, 2);
+    assert.equal(issues[0]?.target, "src/prefs/store.ts");
   });
 
   await it("should inspect JavaScript, TSX, module-specific extensions and literal template strings", () => {
@@ -78,15 +72,11 @@ await describe("TypeScript project adapter", async () => {
       "src/ui/client.js": "const load = name => import(name);",
     });
 
-    const snapshot = project.scan();
-    assert.equal(snapshot.modules.get("src/ui/client.js")?.computed[0]?.kind, "import");
+    const { issues } = project.scan();
+
     assert.deepEqual(
-      snapshot.imports().map(({ kind, target }) => [kind, target]),
-      [
-        ["import-equals", "src/feed/flags.cts"],
-        ["dynamic", "src/feed/flags.cts"],
-        ["import", "src/feed/detail.tsx"],
-      ],
+      issues.map((issue) => issue.code),
+      ["dynamic_import", "private_import", "private_import", "private_import"],
     );
   });
 
@@ -102,12 +92,16 @@ await describe("TypeScript project adapter", async () => {
       "packages/labels/src/release/notes.ts": 'import "@studio/labels";',
     });
 
-    const dependencies = project.scan().imports();
-    assert.deepEqual(
-      dependencies.map((edge) => edge.resolution),
-      ["package_export", "package_export", "undeclared", "source", "source"],
-    );
+    const { issues, dependencies } = project.scan();
 
+    assert.deepEqual(
+      issues.map(({ code, line }) => [code, line]),
+      [
+        ["package_boundary", 3],
+        ["package_boundary", 4],
+        ["private_import", 1],
+      ],
+    );
     assert.equal(dependencies[1]?.target, "packages/labels/src/labels/keys.ts");
   });
 
@@ -121,26 +115,10 @@ await describe("TypeScript project adapter", async () => {
       }),
     });
 
-    const dependency = project.scan().imports()[0];
-    assert.equal(dependency?.resolution, "undeclared");
-    assert.equal(dependency?.target, "packages/labels/src/labels/local.ts");
-  });
+    const { issues } = project.scan();
 
-  await it("keeps selected modules in path order across different tsconfigs", () => {
-    using project = makeProject({
-      "src/a.ts": "",
-      "src/nested/tsconfig.json": "{}",
-      "src/nested/b.ts": "",
-      "src/z.ts": "",
-      "unselected.ts": "",
-    });
-
-    const snapshot = project.scan({ scope: ["src"] });
-    assert.deepEqual([...snapshot.selected], ["src/a.ts", "src/nested/b.ts", "src/z.ts"]);
-    assert.deepEqual(
-      snapshot.selectedModules.map(({ file }) => file),
-      [...snapshot.selected],
-    );
+    assert.equal(issues[0]?.code, "package_boundary");
+    assert.equal(issues[0]?.target, "packages/labels/src/labels/local.ts");
   });
 
   await it("should use the nearest config per file and report cycles across config boundaries", () => {
@@ -153,7 +131,9 @@ await describe("TypeScript project adapter", async () => {
       "src/numbers/contract.ts": 'import "peer";',
     });
 
-    assert.equal(project.scan().graph().cycles({ includeTypes: false }).length, 1);
+    const { issues } = project.scan();
+
+    assert.equal(issues[0]?.code, "file_cycle");
   });
 
   await it("resolves a transitive file in its own config in either traversal order", () => {
@@ -175,21 +155,20 @@ await describe("TypeScript project adapter", async () => {
       });
 
       for (const scope of [[], [library]]) {
-        const edges = project.scan({ scope }).imports({ from: `${library}/contract.ts` });
-        assert.equal(edges[0]?.target, `${library}/bad.test.ts`);
+        const { issues } = project.scan({ scope });
+        assert.deepEqual(
+          issues.map(({ file, target, code }) => [file, target, code]),
+          [[`${library}/contract.ts`, `${library}/bad.test.ts`, "test_import"]],
+        );
       }
-
       project.write(config, peerConfig("./ok.ts"));
-      assert.equal(
-        project.scan().imports({ from: `${library}/contract.ts` })[0]?.target,
-        `${library}/ok.ts`,
-      );
+      assert.deepEqual(project.scan().issues, []);
     }
   });
 
   await it("should fail visibly for broken configurations, empty scopes, parse errors and cancellation", () => {
     using project = makeProject({});
-    assert.throws(() => project.scan(), /No source files/);
+    assert.throws(() => project.scan(), /No implementation files/);
     project.write("src/edit.ts", "const = ");
     assert.throws(() => project.scan(), /edit.ts:1 TS/);
     project.write("src/edit.ts", "export {};");
@@ -210,10 +189,10 @@ await describe("TypeScript project adapter", async () => {
       join(project.root, "src/albums/shortcut.ts"),
     );
 
-    assert.equal(project.scan().imports()[0]?.target, "src/media/store.ts");
+    assert.equal(project.scan().issues[0]?.code, "private_import");
     assert.equal(
-      project.scan({ files: ["src/albums/play.ts"] }).imports()[0]?.resolution,
-      "outside",
+      project.scan({ files: ["src/albums/play.ts"] }).issues[0]?.code,
+      "outside_project",
     );
   });
 });
@@ -226,7 +205,10 @@ await describe("source identity", async () => {
       "src/pricing/adjust.d.ts": "export declare const fee: number;",
     });
 
-    assert.equal(project.scan().imports()[0]?.target, "src/pricing/adjust.js");
+    const { issues } = project.scan();
+
+    assert.equal(issues[0]?.code, "private_import");
+    assert.equal(issues[0]?.target, "src/pricing/adjust.js");
   });
 
   await it("should distinguish a declared workspace runtime target from its type declaration", () => {
@@ -239,8 +221,9 @@ await describe("source identity", async () => {
       "packages/labels/dist/index.d.ts": "export declare const title: string;",
     });
 
-    const dependencies = project.scan().imports();
+    const { issues, dependencies } = project.scan();
 
+    assert.deepEqual(issues, []);
     assert.equal(dependencies[0]?.target, "packages/labels/src/labels/api.ts");
   });
 
@@ -250,9 +233,9 @@ await describe("source identity", async () => {
       "src/page/show.ts": 'import "../build/plan.js";',
     });
 
-    const snapshot = project.scan({ scope: ["./src/"] });
-    assert.ok(snapshot.selected.has("src/build/plan.ts"));
-    assert.equal(snapshot.imports()[0]?.target, "src/build/plan.ts");
+    const { issues } = project.scan({ featuresIn: ["./src/"] });
+
+    assert.equal(issues[0]?.code, "private_import");
   });
 
   await it("should accept existing non-code assets and report missing files", () => {
@@ -261,12 +244,11 @@ await describe("source identity", async () => {
       "src/web/theme.css": "body {}",
     });
 
+    const { issues } = project.scan();
+
     assert.deepEqual(
-      project
-        .scan()
-        .imports()
-        .map((item) => item.resolution),
-      ["asset", "missing"],
+      issues.map((item) => item.line),
+      [2],
     );
   });
 });

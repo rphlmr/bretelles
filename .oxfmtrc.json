@@ -10,6 +10,7 @@
   "ignorePatterns": [
     "**/*.*",
     "!**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+    "!/.oxlintrc.json",
     "!/.oxfmtrc.json",
     "!/tsconfig*.json",
     "!/quality/package.json",

@@ -11,13 +11,14 @@
   "include": [],
   "files": [
     "src/index.ts",
-    "src/plugin.ts",
-    "src/files.ts",
-    "src/signatures.ts",
     "src/testing.ts",
-    "src/cli.ts",
-    "src/adapters/oxlint.ts",
-    "src/adapters/eslint.ts",
-    "src/adapters/bun.ts"
+    "src/presets.ts",
+    "src/signatures.ts",
+    "src/react.ts",
+    "src/paths.ts",
+    "src/contracts.ts",
+    "src/portability.ts",
+    "src/adoption.ts",
+    "src/cli-api.ts"
   ]
 }

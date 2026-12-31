@@ -1,19 +1,15 @@
-import type { Diagnostic, RawCompilerOptions } from "typescript/sync";
+import type { API, Diagnostic, RawCompilerOptions } from "typescript/sync";
 import { join } from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
-import { API, JsxEmit, ModuleKind } from "typescript/sync";
+import { JsxEmit, ModuleKind } from "typescript/sync";
 
-import type { Dependency, ModuleFacts, Source } from "../model/contract.public.ts";
+import type { Evidence, Source } from "../model/contract.ts";
+import type { CheckedModule, Policy } from "../rules/contract.ts";
 import type { Project } from "./adapter.ts";
+import { getSyntaxRequest } from "../rules/check.public.ts";
 import { createExportLookup, createResolver } from "./resolution.ts";
-import { readModule, readDependencies } from "./imports.ts";
-
-export function openCompiler(options: ConstructorParameters<typeof API>[0]) {
-  // The synchronous TypeScript channel needs Node's native child-process pipe handles.
-  if (process.versions.bun) throw new Error("Run readProject with Node.js 24.24+.");
-
-  return new API(options);
-}
+import { collectEvidence } from "./evidence.ts";
+import { readModule } from "./imports.ts";
 
 export function assertValid(diagnostics: readonly Diagnostic[]) {
   if (diagnostics.length) {
@@ -47,22 +43,32 @@ interface ReadInput {
   readonly project: Project;
   readonly api: API;
   readonly sources: ReadonlyMap<string, Source>;
+  readonly selected: ReadonlySet<string>;
+  readonly rulesFor: Policy["rulesFor"];
   readonly signal: AbortSignal | undefined;
+  readonly evidence: Evidence | undefined;
 }
 
 /** Use the nearest tsconfig for each importer, then join all edges into one project graph. */
-export function readModules({ project, api, sources, signal }: ReadInput) {
+export function readModules({
+  project,
+  api,
+  sources,
+  selected,
+  rulesFor,
+  signal,
+  evidence,
+}: ReadInput) {
   const grouped = new Map<string | null, string[]>();
-  const modules = new Map<string, ModuleFacts>();
-  const additionalImports: Dependency[] = [];
+  const modules = new Map<string, CheckedModule>();
 
-  for (const { file, analyzed, importsOnly, pathOnly } of sources.values()) {
-    if ((!analyzed && !importsOnly) || pathOnly) continue;
-
-    const config = project.getConfig(file);
-    const group = grouped.get(config) ?? [];
-    group.push(file);
-    grouped.set(config, group);
+  for (const { file, role } of sources.values()) {
+    if (role !== "test") {
+      const config = project.getConfig(file);
+      const group = grouped.get(config) ?? [];
+      group.push(file);
+      grouped.set(config, group);
+    }
   }
 
   using runtime = project.runtimeManifests.length
@@ -83,11 +89,7 @@ export function readModules({ project, api, sources, signal }: ReadInput) {
       resolvePackageJsonExports: true,
     });
 
-    const checked = files
-      .filter((file) => sources.get(file)?.analyzed)
-      .map((file) => join(project.root, file));
-
-    if (checked.length) assertValid(program.getSyntacticDiagnostics(checked));
+    assertValid(program.getSyntacticDiagnostics(roots));
 
     const compiler = {
       api,
@@ -114,12 +116,23 @@ export function readModules({ project, api, sources, signal }: ReadInput) {
       }
 
       const resolve = createResolver(compiler, file);
-      const input = { file, source, checker, resolve };
+      const info = sources.get(file);
+      const rules = selected.has(file) ? rulesFor(file) : undefined;
+      const syntax = rules && info ? getSyntaxRequest(info, rules) : undefined;
+      const facts = readModule({ file, source, checker, resolve, syntax });
+      modules.set(file, facts);
 
-      if (sources.get(file)?.importsOnly) additionalImports.push(...readDependencies(input));
-      else modules.set(file, readModule(input));
+      if (evidence) {
+        collectEvidence({
+          project,
+          source,
+          facts,
+          evidence,
+          checksLint: syntax?.comments === true,
+        });
+      }
     }
   }
 
-  return { modules, additionalImports };
+  return modules;
 }

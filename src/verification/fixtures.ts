@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import * as z from "zod";
+import { z } from "zod";
 
-import { ProjectPathSchema } from "../definitions/contract.public.ts";
+import { ProjectPathSchema } from "../definitions/contract.ts";
 
 export const RootSchema = z.string().trim().min(1).default(".");
 

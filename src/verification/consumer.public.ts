@@ -14,14 +14,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import * as z from "zod";
+import { z } from "zod";
 
 import type { PortableModule } from "../definitions/portable.public.ts";
-import {
-  FileListSchema,
-  PackageNameSchema,
-  SourceFileSchema,
-} from "../definitions/contract.public.ts";
+import { FileListSchema, PackageNameSchema, SourceFileSchema } from "../definitions/contract.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { FixturePathSchema, RootSchema, localFile, runNode, writeFile } from "./fixtures.ts";
 
@@ -31,16 +27,7 @@ const OptionsSchema = z.strictObject({
   workspaces: z.array(FixturePathSchema).readonly().default([]),
   runtime: z.enum(["node", "tsx"]).exactOptional(),
 });
-interface Options {
-  /** Trusted project supplying the files and installed dependencies. Defaults to the current directory. */
-  readonly root?: string;
-  /** Exact path to the consumer entry to typecheck against the copied module. */
-  readonly entry: string;
-  /** Workspace directories whose package manifests the consumer needs. Defaults to none. */
-  readonly workspaces?: readonly string[];
-  /** Also execute the trusted consumer using this runtime. Omit for a typecheck only. */
-  readonly runtime?: "node" | "tsx";
-}
+type Options = z.input<typeof OptionsSchema>;
 
 const compilerOptions = {
   target: "ES2024",
@@ -137,14 +124,12 @@ export function verifyConsumer(module: PortableModule, input: Options) {
   const options = parseDefinition(OptionsSchema, input);
   const files = parseDefinition(FileListSchema, module.files);
   const dependencies = parseDefinition(z.array(PackageNameSchema), module.dependencies);
-
   if (
     options.runtime === "node" &&
     [options.entry, ...files].some((file) => /\.[jt]sx$/.test(file))
   ) {
     throw new Error("Use runtime: 'tsx' to run a consumer with JSX files.");
   }
-
   const root = realpathSync(options.root);
   using folder = mkdtempDisposableSync(join(tmpdir(), "architecture-consumer-"));
   const directory = realpathSync(folder.path);

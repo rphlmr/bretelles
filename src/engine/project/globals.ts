@@ -1,8 +1,10 @@
 import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
-import type { GlobalAccess, Location } from "../model/contract.public.ts";
+import type { Location } from "../model/contract.ts";
 import { getPropertyKey } from "./origins.ts";
+
+const hosts = new Set(["globalThis", "global", "self", "window"]);
 
 interface Access {
   readonly root: ts.Identifier;
@@ -175,7 +177,7 @@ function getGlobalName(access: Access, aliases: ReturnType<typeof resolveRoots>)
   const parts = [...access.parts];
   const seen = new Set<ts.Identifier>();
 
-  // Reading an alias of a value is already reported at its initializer.
+  // Reading an alias of a restricted value is already reported at its initializer.
   if (!parts.length && aliases.has(root)) {
     return null;
   }
@@ -194,23 +196,29 @@ function getGlobalName(access: Access, aliases: ReturnType<typeof resolveRoots>)
 
   parts.unshift(root.text);
 
-  return parts;
+  while (parts.length > 1 && parts[0] && hosts.has(parts[0])) {
+    parts.shift();
+  }
+
+  return parts.join(".");
 }
 
 /** Collect statically named accesses using the same program and checker as the import graph. */
 export function createGlobalReader({
+  couldMatch,
   checker,
   locate,
 }: {
+  readonly couldMatch: (key: string) => boolean;
   readonly checker: Checker;
   readonly locate: (node: ts.Node) => Location;
 }) {
   const accesses: Access[] = [];
-  const globals: GlobalAccess[] = [];
+  const globals: (Location & { name: string })[] = [];
 
   function visit(node: ts.Node) {
     if (ts.isIdentifier(node)) {
-      if (isValueUse(node) && !isErased(node)) {
+      if (couldMatch(node.text) && isValueUse(node) && !isErased(node)) {
         accesses.push({ root: node, parts: [], site: node });
       }
 
@@ -218,8 +226,8 @@ export function createGlobalReader({
     }
 
     if (ts.isVariableDeclaration(node)) {
-      if (ts.isIdentifier(node.name) && isAmbientGlobal(node)) {
-        globals.push({ ...locate(node), path: [node.name.text], kind: "declaration" });
+      if (ts.isIdentifier(node.name) && couldMatch(node.name.text) && isAmbientGlobal(node)) {
+        globals.push({ ...locate(node), name: node.name.text });
       }
 
       return;
@@ -227,7 +235,7 @@ export function createGlobalReader({
 
     if (ts.isBindingElement(node)) {
       const key = getBindingKey(node);
-      const path = key ? getBindingPath(node) : null;
+      const path = key && couldMatch(key) ? getBindingPath(node) : null;
 
       if (path) {
         accesses.push({ ...path, site: node });
@@ -237,8 +245,10 @@ export function createGlobalReader({
     }
 
     if (
-      ts.isPropertyAccessExpression(node) ||
-      (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression))
+      (ts.isPropertyAccessExpression(node) && couldMatch(node.name.text)) ||
+      (ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLikeNode(node.argumentExpression) &&
+        couldMatch(node.argumentExpression.text))
     ) {
       const path = readPath(node);
 
@@ -255,16 +265,11 @@ export function createGlobalReader({
       const name = getGlobalName(access, aliases);
 
       if (name) {
-        globals.push({
-          ...locate(access.site),
-          path: name,
-          ...((aliases.has(access.root) || ts.isBindingElement(access.site)) && { indirect: true }),
-          kind: ts.isBindingElement(access.site) ? "binding" : "read",
-        });
+        globals.push({ ...locate(access.site), name });
       }
     }
 
-    return globals.toSorted((a, b) => a.line - b.line || a.column - b.column);
+    return globals;
   }
 
   return { visit, finish };

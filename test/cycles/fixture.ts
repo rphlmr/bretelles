@@ -1,5 +1,7 @@
 import type { Arc } from "../../src/engine/cycles/contract.ts";
-import type { Phase } from "../../src/engine/model/contract.public.ts";
+import type { Phase } from "../../src/engine/model/contract.ts";
+
+export const relayLayout = { featuresIn: { only: ["src/features"] } };
 
 /** A type cycle through an unowned module that also exports an unrelated symbol. */
 export function makeRelays() {
@@ -25,8 +27,6 @@ export function makeEdge({ start, end, phase }: { start: string; end: string; ph
     origin: end,
     dependency: {
       file: start,
-      kind: "import",
-      namedOnly: true,
       target: end,
       specifier: end,
       phase,

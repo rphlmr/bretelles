@@ -11,15 +11,13 @@ permissions:
 
 jobs:
   verify:
-    name: Verify on Node ${{ matrix.node }}
+    name: Verify on Node ${{ matrix.node == '24.24.0' && 'LTS' || matrix.node }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         node: [24.24.0, 26.15.1]
-    env:
-      BRETELLES_TEST_BUN: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,9 +29,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             quality/package-lock.json
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
       - run: npm ci
       - run: npm run verify
       - if: matrix.node == '26.15.1'

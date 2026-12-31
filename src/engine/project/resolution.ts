@@ -11,9 +11,9 @@ import { dirname, extname, join, resolve } from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
 import { ModuleKind } from "typescript/sync";
 
-import type { Dependency, Phase, Source } from "../model/contract.public.ts";
+import type { Dependency, Phase, Source } from "../model/contract.ts";
 import type { ImportRequest, Project, ResolvePhase, Workspace } from "./adapter.ts";
-import { isDeclaration, isOutsideRoot, isSource } from "../ownership/contract.public.ts";
+import { isDeclaration, isSource } from "../ownership/contract.ts";
 
 function isLocal(specifier: string, options: RawCompilerOptions): boolean {
   if (isBuiltin(specifier)) {
@@ -68,7 +68,6 @@ export function createExportLookup(resolver: ModuleResolver) {
 
   return function lookupExport({ name, directory, condition, snapshot }: ModuleLookup) {
     let cache = views.get(snapshot);
-
     if (!cache) {
       cache = new Map<string, ResolvedModule | undefined>();
       views.set(snapshot, cache);
@@ -76,24 +75,14 @@ export function createExportLookup(resolver: ModuleResolver) {
 
     // A missing export is a result too. Re-read it when the next scan creates a new resolver.
     const key = JSON.stringify([directory, name, condition]);
-
     if (!cache.has(key)) {
       const { resolvedModule } = resolver.resolveModuleName(name, directory, condition, {
         snapshot,
       });
       cache.set(key, resolvedModule);
     }
-
     return cache.get(key);
   };
-}
-
-// A package linked from a sibling checkout loses node_modules in its canonical path.
-function isInstalledDependency(path: string, resolved: ResolvedModule | undefined) {
-  return (
-    path.split("/").includes("node_modules") ||
-    (resolved?.isExternalLibraryImport === true && isOutsideRoot(path))
-  );
 }
 
 function createSourceLookup({ api, project }: Compiler) {
@@ -112,7 +101,7 @@ function createSourceLookup({ api, project }: Compiler) {
       const file = result.resolvedFileName;
       const path = project.getCanonicalPath(file);
 
-      if (!isDeclaration(path) || isInstalledDependency(path, result) || removed.has(file)) {
+      if (!isDeclaration(path) || path.split("/").includes("node_modules") || removed.has(file)) {
         return path;
       }
 
@@ -248,7 +237,6 @@ export function createResolver(compiler: Compiler, file: string) {
 
     return function destination(requested: Phase): Destination {
       const view = requested === "runtime" ? snapshot : undefined;
-
       if (localPackage) {
         return resolveExport({ localPackage, name, condition, snapshot: view, actual });
       }
@@ -270,7 +258,7 @@ export function createResolver(compiler: Compiler, file: string) {
       }
 
       if (target) {
-        if (isInstalledDependency(target, resolved)) {
+        if (target.split("/").includes("node_modules")) {
           return { resolution: "external", target: null };
         }
 
@@ -298,13 +286,11 @@ export function createResolver(compiler: Compiler, file: string) {
     // Bound the variadic call even for generated files with thousands of imports.
     const batchSize = 256;
     const results: ResolvePhase[] = [];
-
     for (let start = 0; start < requests.length; start += batchSize) {
       compiler.signal?.throwIfAborted();
       const batch = requests.slice(start, start + batchSize);
       results.push(...compiler.api.batch(...batch.map(readSite)));
     }
-
     return results;
   };
 }

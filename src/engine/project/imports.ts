@@ -1,18 +1,12 @@
-import { createSyntaxReader } from "./syntax.ts";
-import { readValues } from "./values.ts";
 import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
-import type {
-  Dependency,
-  Location,
-  Phase,
-  Selection,
-  ModuleFacts,
-} from "../model/contract.public.ts";
-
+import type { Dependency, Location, Phase, Selection } from "../model/contract.ts";
+import type { CheckedModule } from "../rules/contract.ts";
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
+import { getCalleeOrigin } from "./origins.ts";
 import { readExports } from "./exports.ts";
+import { createSyntaxReader } from "./syntax.ts";
 
 interface ImportSite {
   readonly node: ts.Node;
@@ -25,7 +19,109 @@ interface LiteralSite extends ImportRequest {
   readonly node: ts.Node;
 }
 
-function getImportSite(node: ts.Node): ImportSite | null {
+function unwrap(expression: ts.Expression): ts.Expression {
+  let node = expression;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertion(node) ||
+    ts.isSatisfiesExpression(node)
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
+
+function isNodeModule(name: string | null) {
+  return name === "module" || name === "node:module";
+}
+
+function isFactory(expression: ts.Expression, checker: Checker) {
+  const factory = unwrap(expression);
+  if (ts.isIdentifier(factory)) {
+    const origin = getCalleeOrigin(factory, checker);
+    return origin?.name === "createRequire" && isNodeModule(origin.module);
+  }
+  if (!ts.isPropertyAccessExpression(factory) || factory.name.text !== "createRequire") {
+    return false;
+  }
+  const base = unwrap(factory.expression);
+  if (!ts.isIdentifier(base)) {
+    return false;
+  }
+  return (
+    checker.getSymbolAtLocation(base)?.declarations.some((item) => {
+      const binding = item.resolve();
+      if (!binding) {
+        return false;
+      }
+      if (ts.isImportSpecifier(binding)) {
+        const name = (binding.propertyName ?? binding.name).text;
+        if (binding.isTypeOnly || (name !== "Module" && name !== "default")) {
+          return false;
+        }
+      }
+      const clause = ts.isImportSpecifier(binding)
+        ? binding.parent.parent
+        : ts.isNamespaceImport(binding)
+          ? binding.parent
+          : binding;
+      if (!ts.isImportClause(clause) || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
+        return false;
+      }
+      const statement = clause.parent;
+      return (
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteralLikeNode(statement.moduleSpecifier) &&
+        isNodeModule(statement.moduleSpecifier.text)
+      );
+    }) ?? false
+  );
+}
+
+function isAmbientVariable(variable: ts.VariableDeclaration) {
+  for (let node: ts.Node = variable.parent; !ts.isSourceFile(node); node = node.parent) {
+    if (
+      (ts.isVariableStatement(node) || ts.isModuleDeclaration(node)) &&
+      node.modifiers?.some(ts.isDeclareKeyword)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isLoader(callee: ts.Identifier, checker: Checker) {
+  for (const item of checker.getSymbolAtLocation(callee)?.declarations ?? []) {
+    if (/\.d\.[cm]?ts$/.test(item.path)) {
+      continue;
+    }
+    const local = item.resolve();
+    if (
+      !local ||
+      ts.isTypeOnlyImportDeclaration(local) ||
+      ts.isTypeAliasDeclaration(local) ||
+      ts.isInterfaceDeclaration(local)
+    ) {
+      continue;
+    }
+    if (ts.isFunctionDeclaration(local) && !local.body) {
+      continue;
+    }
+    if (!ts.isVariableDeclaration(local)) {
+      return false;
+    }
+    if (isAmbientVariable(local)) {
+      continue;
+    }
+    const factory = local.initializer && unwrap(local.initializer);
+    return !!factory && ts.isCallExpression(factory) && isFactory(factory.expression, checker);
+  }
+  return true;
+}
+
+export function getImportSite(node: ts.Node, checker: Checker): ImportSite | null {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const erased = ts.isImportDeclaration(node)
       ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
@@ -50,13 +146,12 @@ function getImportSite(node: ts.Node): ImportSite | null {
   }
 
   if (ts.isCallExpression(node)) {
-    const callee = node.expression;
-
+    const callee = unwrap(node.expression);
     if (callee.kind === ts.SyntaxKind.ImportKeyword) {
       return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
     }
 
-    if (ts.isIdentifier(callee) && callee.text === "require") {
+    if (ts.isIdentifier(callee) && callee.text === "require" && isLoader(callee, checker)) {
       return { node, argument: node.arguments[0], mode: "require", phase: "runtime" };
     }
   }
@@ -157,41 +252,6 @@ function getNamedClause(node: ts.Node) {
     : null;
 }
 
-function describeImport(node: ts.Node): Pick<Dependency, "kind" | "namedOnly"> {
-  if (ts.isImportDeclaration(node)) {
-    const clause = node.importClause;
-    const named = clause?.namedBindings;
-    return {
-      kind: "import",
-      namedOnly:
-        !clause?.name &&
-        (!named ||
-          (ts.isNamedImports(named) &&
-            named.elements.every((item) => ts.isIdentifier(item.propertyName ?? item.name)))),
-    };
-  }
-
-  if (ts.isExportDeclaration(node)) {
-    return !node.exportClause
-      ? { kind: "export-all", namedOnly: false }
-      : ts.isNamespaceExport(node.exportClause)
-        ? { kind: "namespace-export", namedOnly: false }
-        : { kind: "export", namedOnly: true };
-  }
-
-  if (ts.isImportTypeNode(node)) return { kind: "type", namedOnly: false };
-
-  if (ts.isImportEqualsDeclaration(node)) return { kind: "import-equals", namedOnly: false };
-
-  return {
-    kind:
-      ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-        ? "dynamic"
-        : "require",
-    namedOnly: false,
-  };
-}
-
 function readSelections({
   node,
   dependency,
@@ -267,37 +327,28 @@ function readSelections({
   }
 }
 
-function location({ file, source }: ModuleInput) {
-  return (node: ts.Node): Location => {
-    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    return { file, line: line + 1, column: character + 1 };
-  };
-}
-
-function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => void) {
-  const { file, source, checker, resolve } = input;
-  const locate = location(input);
+/** Collect syntax and resolve in the importing file's compiler context without evaluating the module. */
+export function readModule({ file, source, checker, resolve, syntax }: ModuleInput): CheckedModule {
   const edges = new Map<ts.Node, Dependency>();
   const namespaces = new Map<string, Namespace>();
   const bindings: Bindings = new Map();
-  const computed: ModuleFacts["computed"][number][] = [];
+  const computed: CheckedModule["computed"][number][] = [];
   const sites: LiteralSite[] = [];
+  const reader = syntax && createSyntaxReader({ file, source, checker, locate, request: syntax });
+
+  function locate(node: ts.Node): Location {
+    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+
+    return { file, line: line + 1, column: character + 1 };
+  }
 
   function collect({ node, argument, phase, mode }: ImportSite) {
-    // Match the native listener. A locally bound require is an ordinary function call.
-    if (mode === "require" && ts.isCallExpression(node)) {
-      const symbol = checker.getSymbolAtLocation(node.expression);
-
-      if (symbol?.declarations.some((item) => !/\.d\.[cm]?ts$/.test(item.path))) return;
-    }
-
     if (!argument || !ts.isStringLiteralLikeNode(argument)) {
       const call = ts.isCallExpression(node) && argument && !ts.isSpreadElement(argument);
       const kind = call ? (mode === "require" ? "require" : "import") : null;
       computed.push({ ...locate(node), kind });
       return;
     }
-
     sites.push({ node, literal: argument, mode, phase });
   }
 
@@ -305,7 +356,6 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
     const dependency: CollectedEdge = {
       ...locate(node),
       ...destination(phase),
-      ...describeImport(node),
       specifier: literal.text,
       phase,
       selections: [],
@@ -329,8 +379,8 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
   }
 
   function visit(node: ts.Node) {
-    inspect?.(node);
-    const site = getImportSite(node);
+    reader?.visit(node);
+    const site = getImportSite(node, checker);
 
     if (site) {
       collect(site);
@@ -342,10 +392,8 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
   visit(source);
   // Resolve together, then record in source order before linking namespace uses and exports.
   const destinations = resolve(sites);
-
   for (const [index, site] of sites.entries()) {
     const destination = destinations[index];
-
     if (!destination) {
       throw new Error(`Missing resolution for ${site.literal.text} in ${file}.`);
     }
@@ -378,29 +426,11 @@ function collectDependencies(input: ModuleInput, inspect?: (node: ts.Node) => vo
     Object.freeze(dependency);
   }
 
-  return { dependencies, computed, exports, bindings, edges, locate };
-}
-
-/** Observe dependencies in the caller's compiler context without evaluating its other syntax. */
-export function readDependencies(input: ModuleInput) {
-  return collectDependencies(input).dependencies;
-}
-
-/** Collect syntax and resolve in the importing file's compiler context without evaluating the module. */
-export function readModule(input: ModuleInput): ModuleFacts {
-  const { file, source, checker } = input;
-  const syntax = createSyntaxReader({ file, source, checker, locate: location(input) });
-  const { dependencies, computed, exports, bindings, edges, locate } = collectDependencies(
-    input,
-    syntax.visit,
-  );
-
   return {
     file,
     dependencies,
     computed,
     ...exports,
-    ...syntax.finish(),
-    ...readValues({ source, locate, bindings, edges }),
+    ...(reader ? { syntax: reader.finish() } : {}),
   };
 }

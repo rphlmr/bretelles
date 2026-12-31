@@ -1,7 +1,9 @@
 import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
-import type { Location, Signature } from "../model/contract.public.ts";
+import type { Location } from "../model/contract.ts";
+import { getCalleeOrigin } from "./origins.ts";
+import type { Signature } from "../rules/contract.ts";
 
 function getName(node: ts.SignatureDeclaration) {
   if ("name" in node && node.name && ts.isIdentifier(node.name)) {
@@ -25,7 +27,13 @@ function getName(node: ts.SignatureDeclaration) {
 }
 
 function getInterface(node: ts.SignatureDeclaration) {
-  if (ts.isFunctionTypeNode(node)) {
+  if (
+    ts.isFunctionTypeNode(node) ||
+    ts.isConstructorTypeNode(node) ||
+    ts.isMethodSignatureDeclaration(node) ||
+    ts.isCallSignatureDeclaration(node) ||
+    ts.isConstructSignatureDeclaration(node)
+  ) {
     for (let cursor = node.parent; !ts.isSourceFile(cursor); cursor = cursor.parent) {
       if (ts.isInterfaceDeclaration(cursor)) {
         return cursor.name.text;
@@ -36,31 +44,57 @@ function getInterface(node: ts.SignatureDeclaration) {
   return null;
 }
 
-function typeName(type: ts.TypeNode | undefined) {
-  return type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)
-    ? type.typeName.text
-    : null;
+function isIndexed(type: ts.TypeNode) {
+  return (
+    ts.isIndexedAccessTypeNode(type) ||
+    (ts.isTypeReferenceNode(type) &&
+      ts.isIdentifier(type.typeName) &&
+      type.typeName.text === "NonNullable" &&
+      type.typeArguments?.[0] &&
+      ts.isIndexedAccessTypeNode(type.typeArguments[0]))
+  );
 }
 
-function readAnnotation(node: ts.SignatureDeclaration): Signature["annotation"] {
+function getSignatureContext(node: ts.SignatureDeclaration): Signature["context"] {
   const parent = node.parent;
 
-  if (!ts.isVariableDeclaration(parent) || parent.initializer !== node || !parent.type) return null;
+  if (
+    (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+    parent.arguments?.some((item) => item === node)
+  ) {
+    return "callback";
+  }
 
-  const type = parent.type;
-  const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
+  if (
+    (ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) &&
+    node.parameters.some((parameter) => parameter.modifiers?.some(ts.isDecorator))
+  ) {
+    return "decorated";
+  }
 
-  return {
-    kind: ts.isTypeQueryNode(type)
-      ? "query"
-      : ts.isIndexedAccessTypeNode(type)
-        ? "indexed"
-        : ts.isTypeReferenceNode(type)
-          ? "reference"
-          : "other",
-    name: typeName(type),
-    indexedArgument: !!argument && ts.isIndexedAccessTypeNode(argument),
-  };
+  if (
+    ts.isVariableDeclaration(parent) &&
+    parent.initializer === node &&
+    parent.type &&
+    (ts.isTypeQueryNode(parent.type) || isIndexed(parent.type))
+  ) {
+    return "annotated";
+  }
+
+  if (ts.isFunctionTypeNode(node) && node.parameters.length === 3) {
+    const type = node.parameters[2]?.type;
+
+    if (
+      type &&
+      ts.isTypeReferenceNode(type) &&
+      ts.isIdentifier(type.typeName) &&
+      type.typeName.text === "TypedPropertyDescriptor"
+    ) {
+      return "descriptor";
+    }
+  }
+
+  return "local";
 }
 
 function getOptions(node: ts.SignatureDeclaration, checker: Checker): Signature["options"] {
@@ -84,37 +118,15 @@ function getOptions(node: ts.SignatureDeclaration, checker: Checker): Signature[
     return null;
   }
 
-  const symbol = checker.getSymbolAtLocation(callee);
-  const local = symbol?.declarations.find((item) => !/\.d\.[cm]?ts$/.test(item.path));
-
-  if (!local) {
-    return { constructorName: callee.text, module: null, argument, property: field.name.text };
-  }
-
-  const binding = ts.isImportSpecifier.Handle(local) ? local.resolve() : undefined;
-
-  if (!binding || binding.isTypeOnly) {
-    return null;
-  }
-
-  const clause = binding.parent.parent;
-  const statement = clause.parent;
-
-  if (
-    !ts.isImportClause(clause) ||
-    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-    !ts.isImportDeclaration(statement) ||
-    !ts.isStringLiteralLikeNode(statement.moduleSpecifier)
-  ) {
-    return null;
-  }
-
-  return {
-    constructorName: (binding.propertyName ?? binding.name).text,
-    module: statement.moduleSpecifier.text,
-    argument,
-    property: field.name.text,
-  };
+  const origin = getCalleeOrigin(callee, checker);
+  return (
+    origin && {
+      constructorName: origin.name,
+      module: origin.module,
+      argument,
+      property: field.name.text,
+    }
+  );
 }
 
 /** Preserve the immediate caller and the actual imported constructor, including renamed imports. */
@@ -127,22 +139,23 @@ export function readSignature({
   readonly checker: Checker;
   readonly locate: (node: ts.Node) => Location;
 }): Signature {
-  const parameters = node.parameters.filter(
+  const count = node.parameters.filter(
     (parameter) => !ts.isIdentifier(parameter.name) || parameter.name.text !== "this",
-  );
+  ).length;
 
   return {
     ...locate(node),
-    count: parameters.length,
+    count,
     name: getName(node),
     interfaceName: getInterface(node),
-    functionType: ts.isFunctionTypeNode(node),
-    parameterTypes: parameters.map((p) => typeName(p.type)),
-    annotation: readAnnotation(node),
-    decorated: node.parameters.some((p) => p.modifiers?.some(ts.isDecorator)),
-    callback:
-      (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) &&
-      !!node.parent.arguments?.some((item) => item === node),
+    kind: ts.isFunctionTypeNode(node)
+      ? "function-type"
+      : ts.isCallSignatureDeclaration(node)
+        ? "call"
+        : ts.isConstructSignatureDeclaration(node) || ts.isConstructorTypeNode(node)
+          ? "construct"
+          : "method",
+    context: getSignatureContext(node),
     options: getOptions(node, checker),
   };
 }
