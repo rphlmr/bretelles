@@ -254,7 +254,7 @@ node --test tools/architecture/adoption.test.ts &&
 Review the diff to `architecture.baseline.json`. Pruning only removes
 entries. If the same change introduces a violation, fix it first. Moving a
 file or changing a rule identifier can change its identity. Review such
-migrations separately. Once the list is empty, switch CI to the strict
+changes separately. Once the list is empty, switch CI to the strict
 command and remove the reference.
 
 ## 4. Protect the reference in CI

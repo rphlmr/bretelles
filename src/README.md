@@ -321,27 +321,6 @@ If all starter conventions still apply, use
 `layout: { extend: { featuresIn: ["app/areas"], wireServicesIn: ["app/start"] } }`.
 Either list can be omitted. An extension and a complete layout are mutually exclusive.
 
-### Migrating an older project
-
-Move `publicTypeAliases` into `conventions` when adding a module convention.
-The existing top-level setting still works on its own. Mixing the two
-forms in one policy is an error.
-
-For low-level presets, use `type Custom = Architecture & { … }` when
-adding fields to your own derived type. `Architecture` and `ProjectOptions`
-use a union to check the exclusive choice, so an interface cannot extend
-them directly. Each explicit permission list replaces the corresponding
-list in an inherited preset. Use `[]` to clear it.
-
-Move flat options in `defineProject` into `layout`. Additive `featuresIn` and
-`wireServicesIn` lists move to `layout.extend`. For an exact layout, replace
-`featuresIn.only` with one `by: "feature"` root per directory and place any
-folder and layer strategies in the same `ownership` array. Move
-`wireServicesIn.only` to `composition`. Set `rootWorkspace` explicitly, use
-`publicEntries` for `isPublicFile` and choose the production directories
-whose complement was previously selected by `isTool`. The low-level
-[native policy](engine/config/contract.ts) still accepts custom `owner` callbacks.
-
 ## Reading the result
 
 The plain command always reports strict results. It ignores any baseline.

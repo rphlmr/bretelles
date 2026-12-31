@@ -262,7 +262,7 @@ await describe("layout validation", async () => {
     }
   });
 
-  await it("points a copied project at the migration instead of scanning with the wrong defaults", () => {
+  await it("rejects unsupported project options before scanning", () => {
     using app = makeChecker();
     app.configure(
       [

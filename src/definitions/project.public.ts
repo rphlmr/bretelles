@@ -46,7 +46,7 @@ export interface RuleContext {
   ) => ReturnType<typeof markedOwners>;
 }
 
-const migrated = new Map(
+const replacedOptions = new Map(
   Object.entries({
     featuresIn:
       "layout.ownership with by: 'feature', or layout.extend.featuresIn to add to the defaults",
@@ -133,7 +133,7 @@ function prepareProject(project: ProjectDefinition) {
   const { files, inventory, layout, coding, rules = [], ...options } = project;
 
   for (const key of Object.keys(options)) {
-    const replacement = migrated.get(key);
+    const replacement = replacedOptions.get(key);
     if (replacement) {
       throw new Error(`Move "${key}" into layout. Use ${replacement}. See examples/layout.ts.`);
     }
