@@ -12,3 +12,8 @@ export function maxParameters({
     throw new RangeError("Expected a non-negative parameter limit.");
   return sourceCheck({ maxParameters: max, ...(reviewInterface && { reviewInterface }) });
 }
+
+/** Require optional TypeScript inputs to be passed inside a named options object. */
+export function namedOptions() {
+  return sourceCheck({ namedOptions: true });
+}

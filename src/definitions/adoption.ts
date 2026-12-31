@@ -27,7 +27,15 @@ const ImportSchema = z.union([
   }),
 ]);
 const SourceSchema = z.union([
-  z.strictObject({ code: z.enum(["lint_disable", "max_parameters", "explicit_members"]) }),
+  z.strictObject({
+    code: z.enum([
+      "lint_disable",
+      "max_parameters",
+      "named_options",
+      "explicit_members",
+      "restricted_jsx",
+    ]),
+  }),
   z.strictObject({ code: z.literal("restricted_global"), ruleId: RuleIdSchema }),
 ]);
 const CheckSchema = z.union([

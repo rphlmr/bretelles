@@ -116,6 +116,8 @@ function describe({ entry, issue }: Observation, from: Source | undefined) {
     case "explicit_members":
     case "lint_disable":
     case "max_parameters":
+    case "named_options":
+    case "restricted_jsx":
     case "missing_registration":
     case "policy":
     case "private_entry":

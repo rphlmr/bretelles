@@ -117,6 +117,8 @@ export type Issue =
         | "source_path"
         | "lint_disable"
         | "max_parameters"
+        | "named_options"
+        | "restricted_jsx"
         | "explicit_members";
       readonly message: string;
       /** Named project rules retain their stable id alongside the engine code. */
@@ -129,7 +131,7 @@ export type Issue =
 
 /** Reviews stay visible even when the project accepts a manual check. */
 export type Review = Location & { readonly message: string } & (
-    | { readonly code: "max_parameters" }
+    | { readonly code: "max_parameters" | "named_options" }
     | { readonly code: "dynamic_import"; readonly kind: DynamicImportKind; readonly reason: string }
   );
 
@@ -159,6 +161,8 @@ export const issueCodes = {
   source_path: "source_path",
   lint_disable: "lint_disable",
   max_parameters: "max_parameters",
+  named_options: "named_options",
+  restricted_jsx: "restricted_jsx",
   explicit_members: "explicit_members",
 } as const satisfies { [Code in IssueCode]: Code };
 
@@ -244,7 +248,12 @@ export interface CyclicImport extends Location {
 export interface Evidence {
   /** Files on which each source check runs, including files with no violations. */
   readonly coding?: Record<
-    "kebabCasePaths" | "noLintDisable" | "maxParameters" | "explicitMembers",
+    | "kebabCasePaths"
+    | "noLintDisable"
+    | "maxParameters"
+    | "namedOptions"
+    | "explicitMembers"
+    | "noJsx",
     number
   >;
   /** Track comments matching noLintDisable outside its scope without retaining their text. */

@@ -63,35 +63,55 @@ interface Plan {
   readonly bind?: ReturnType<typeof prepareOwnership>["bind"];
 }
 
+function entrySelector(entries: CustomLayout["publicEntries"], publicOnly: boolean) {
+  if (entries === "public-only") return isPublicModule;
+  if (typeof entries === "function") {
+    return publicOnly ? (file: string) => isPublicModule(file) && entries(file) : entries;
+  }
+  if (publicOnly) {
+    throw new Error(
+      'A preset requires layout.publicEntries: "public-only" or a narrower selector.',
+    );
+  }
+  return isEntry;
+}
+
 /** A custom layout replaces all inferred roots. Adding to the starter is a separate, explicit choice. */
-export function prepareLayout(layout: Layout | undefined): Plan {
+export function prepareLayout(
+  layout: Layout | undefined,
+  { publicOnly, featuresIn: roots }: { publicOnly: boolean; featuresIn: readonly string[] },
+): Plan {
+  const starter = {
+    ...(publicOnly && { isPublicFile: isPublicModule }),
+    ...(roots.length && { featuresIn: roots }),
+  };
   if (layout === undefined) {
-    return { conventions: {} };
+    return { conventions: starter };
   }
 
   assertRecord(layout, "layout");
 
   if ("extend" in layout) {
     const { extend } = parseDefinition(ExtensionSchema, layout);
-    return { conventions: extend };
+    return {
+      conventions: {
+        ...starter,
+        ...extend,
+        ...(extend.featuresIn && { featuresIn: [...roots, ...extend.featuresIn] }),
+      },
+    };
   }
 
   const { rootWorkspace, production, publicEntries, testFiles, ownership, composition } =
     parseDefinition(LayoutSchema, layout);
   const { featuresIn, bind } = prepareOwnership(ownership);
   const inside = production === "all" ? null : underDirectory(production);
-  const isPublicFile =
-    publicEntries === "standard"
-      ? isEntry
-      : publicEntries === "public-only"
-        ? isPublicModule
-        : publicEntries;
 
   return {
     conventions: {
       rootWorkspace,
       featuresIn,
-      isPublicFile,
+      isPublicFile: entrySelector(publicEntries, publicOnly),
       ...(testFiles && { isTestFile: testFiles }),
       wireServicesIn: { only: composition },
       ...(inside ? { isTool: (file: string) => !inside(file) } : {}),

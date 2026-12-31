@@ -93,18 +93,28 @@ export function createSyntaxReader({
 }) {
   const signatures: Signature[] = [];
   const fields: (Location & { name: string | null })[] = [];
-  const { markers, maxParameters } = request;
+  const jsx: Location[] | undefined = request.noJsx ? [] : undefined;
+  let jsxEnd = 0;
+  const { markers, maxParameters, namedOptions } = request;
+  const checkSignatures = maxParameters !== undefined || namedOptions;
   const globals = request.globalKey
     ? createGlobalReader({ couldMatch: request.globalKey, checker, locate })
     : undefined;
 
   function visit(node: ts.Node) {
+    // The traversal visits parents first. Report the outer tree once, including a fragment.
     if (
-      maxParameters !== undefined &&
-      ts.isSignatureDeclaration(node) &&
-      node.parameters.length > maxParameters
+      jsx &&
+      node.pos >= jsxEnd &&
+      (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node))
     ) {
-      signatures.push(readSignature({ node, checker, locate }));
+      jsx.push(locate(node));
+      jsxEnd = node.end;
+    }
+
+    if (checkSignatures && ts.isSignatureDeclaration(node) && node.parameters.length) {
+      const signature = readSignature({ node, checker, locate, request });
+      if (signature) signatures.push(signature);
     }
 
     if (markers.length && ts.isObjectLiteralExpression(node)) {
@@ -116,6 +126,7 @@ export function createSyntaxReader({
 
   function finish(): SyntaxFacts {
     return {
+      ...(jsx && { jsx }),
       fields,
       signatures,
       globals: globals?.finish() ?? [],

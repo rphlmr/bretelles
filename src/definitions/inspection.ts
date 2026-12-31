@@ -89,7 +89,14 @@ export function inspectInventory({
     );
   }
 
-  const coding = { noLintDisable: 0, maxParameters: 0, kebabCasePaths: 0, explicitMembers: 0 };
+  const coding = {
+    noLintDisable: 0,
+    maxParameters: 0,
+    namedOptions: 0,
+    noJsx: 0,
+    kebabCasePaths: 0,
+    explicitMembers: 0,
+  };
   const evidence: Evidence = {
     coding,
     ...(mode === "discover" && { discovery: { uncheckedLint: 0, firstUnchecked: null } }),

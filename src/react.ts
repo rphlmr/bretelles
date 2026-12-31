@@ -1,10 +1,18 @@
 import type { Source } from "./engine/model/contract.ts";
 import { defineRules } from "./definitions/rules.public.ts";
 import { anyFile } from "./definitions/selectors.public.ts";
+import { sourceCheck } from "./plugins.ts";
 
-export function noProductEffects({
-  from = anyFile,
-}: { readonly from?: (file: Source) => boolean } = {}) {
+interface Scope {
+  readonly from?: (file: Source) => boolean;
+}
+
+/** Report JSX syntax even with automatic runtime transforms. No UI package import is required. */
+export function noJsx({ from = anyFile }: Scope = {}) {
+  return sourceCheck({ noJsx: from });
+}
+
+export function noProductEffects({ from = anyFile }: Scope = {}) {
   return defineRules("forbid-import", {
     "react/no-product-effects": {
       from,

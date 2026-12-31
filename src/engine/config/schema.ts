@@ -186,6 +186,8 @@ const FileRulesSchema = z.strictObject({
     })
     .exactOptional(),
   noLintDisable: z.boolean().exactOptional(),
+  namedOptions: z.boolean().exactOptional(),
+  noJsx: callback("noJsx", z.boolean()).exactOptional(),
   maxParameters: z
     .union([z.literal(false), z.int().nonnegative()], {
       error: "Use a non-negative integer or false.",

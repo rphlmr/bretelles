@@ -8,11 +8,11 @@ dependency graph, even when reporting on one file. It runs independently of your
 Use Node 24.24+ from the root of a trusted project. Bretelles executes
 `bretelles.config.ts`. The generated file uses ES modules. In a **new**
 directory, run `npm init -y` and `npm pkg set type=module` first. If your
-existing package explicitly uses CommonJS, the generated imports will fail
-in 0.2.0. Keep your application's module format intact.
+existing package explicitly uses CommonJS, the generated imports will fail.
+Keep your application's module format intact.
 
 ```sh
-npm install --save-dev --save-exact bretelles@0.2.0
+npm install --save-dev --save-exact bretelles@0.3.0
 npx --no-install bretelles init
 npm pkg set scripts.check:architecture="bretelles check"
 npm run check:architecture
@@ -22,6 +22,64 @@ For React, use `npx --no-install bretelles init --react` in place of the init
 command above. Init creates only the config and refuses to overwrite it.
 If you already have a check script, add `bretelles check` to it. Commit the
 config, manifest and lockfile. In CI, run `npm ci` and the same check as locally.
+
+## Share business operations across a UI and a CLI
+
+Use `npx --no-install bretelles init --headless` for features whose business
+logic runs without a UI. Add `--react` for a React host. This generates
+the following policy with both flags.
+
+```ts
+import { defineProject } from "bretelles";
+import { headlessFeatures, workflows, react } from "bretelles/presets";
+
+const under = "src/features";
+
+export default defineProject({
+  presets: [headlessFeatures({ under }), workflows({ under }), react()],
+});
+```
+
+For example, orders owns the price. A CLI and a screen can call the same
+operation. Only the feature can import its internal price table.
+
+```ts
+// src/features/orders/contract.ts
+export const unitPriceInCents = 1200;
+```
+
+```ts
+// src/features/orders/quote.public.ts
+import { unitPriceInCents } from "./contract.ts";
+
+export function quote({ quantity }: { quantity: number }) {
+  return { totalInCents: unitPriceInCents * quantity };
+}
+```
+
+```ts
+// src/cli/quote.ts
+import { quote } from "../features/orders/quote.public.ts";
+
+console.log(quote({ quantity: 2 }).totalInCents);
+```
+
+```tsx
+// src/renderer/quote.tsx
+import { quote } from "../features/orders/quote.public.ts";
+
+export function Quote({ quantity }: { quantity: number }) {
+  return <output>{quote({ quantity }).totalInCents}</output>;
+}
+```
+
+Try importing `../features/orders/contract.ts` from the CLI. Expect
+`private_import`. Move the calculation back into `quote.public.ts` and
+call it from the CLI. Keep React and JSX in the renderer.
+
+Change `under` to match your feature roots. Use `hosts()` to isolate local
+host directories. See [Presets and rules](PRESETS.md) for what each preset
+checks, an equivalent hand-written policy, and how to migrate an existing project.
 
 ## See a boundary fail
 
@@ -54,7 +112,7 @@ import { priceInCents } from "../catalog/api.public.ts";
 export const total = (quantity: number) => priceInCents() * quantity;
 ```
 
-Run the check again. It should pass. The starter also accepts `contract.ts`
+Run the check again. It should pass. The default starter without `--headless` also accepts `contract.ts`
 as a public entry. Define the contract there directly. Simply re-exporting
 a private implementation from a public file triggers `public_forward`.
 
@@ -75,7 +133,8 @@ and visibility with `--explain`, then confirm where imports resolve with
 
 ### Map your folders
 
-Suppose features live in `app/modules` and expose `index.ts`. Add this
+For a project without `headlessFeatures()`, suppose features live in
+`app/modules` and expose `index.ts`. Add this
 property inside `defineProject({ ... })` in `bretelles.config.ts` and import
 `matches` from `bretelles`.
 
@@ -132,10 +191,12 @@ to match your actual domain path.
   production dependencies on tests and inline lint suppressions. Explicitly approve
   startup wiring with `defineWiring`. Use `layout` for ownership and `inventory:
   { source: "git" }` for tracked and unignored new files.
-- Plugins provide `maxParameters`, `kebabCasePaths` and `explicitMembers` from
-  `bretelles/signatures`, `bretelles/paths` and `bretelles/contracts`. Choose one
+- Plugins provide `maxParameters` and `namedOptions` from `bretelles/signatures`,
+  `kebabCasePaths` from `bretelles/paths`, `explicitMembers` from `bretelles/contracts`
+  and `noJsx` from `bretelles/react`. Choose one
   owner for each check. Signature reviews are advisory for externally imposed calls.
-- `definePreset({ rules })` bundles rules. Project rules precede presets. Duplicate
+- `presets` apply reusable rules and conventions. Keep project-specific decisions
+  in `rules`. Project rules take priority on matching imports. Duplicate
   source checks are errors. The React preset uses `noProductEffects` from
   `bretelles/react` and requires named runtime imports. Narrow its scope with
   `react({ from: files({ except: ["src/clock/binding.ts"] }) })` only for an

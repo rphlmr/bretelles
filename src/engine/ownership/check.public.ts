@@ -204,7 +204,7 @@ export function checkImport(
     const owner = to.owner ?? to.composition;
     const guidance = canWire
       ? "Authorize this exact import at the composition root."
-      : "Import the public contract and inject the implementation.";
+      : "Use the feature's public entry or inject the dependency.";
 
     return {
       ...site,
