@@ -3,27 +3,100 @@
 Check the architecture of a JavaScript or TypeScript project. Bretelles reads the whole
 dependency graph, even when reporting on one file. It runs independently of your linter.
 
-## Start with one feature
+## Run your first check
 
-Use Node 24.24+ and install the standalone 0.2 release as a dev dependency.
+Use Node 24.24+ from the root of a trusted project. Bretelles executes
+`bretelles.config.ts`. The generated file uses ES modules. In a **new**
+directory, run `npm init -y` and `npm pkg set type=module` first. If your
+existing package explicitly uses CommonJS, the generated imports will fail
+in 0.2.0. Keep your application's module format intact.
 
 ```sh
 npm install --save-dev --save-exact bretelles@0.2.0
-npx --no-install bretelles init --react
-npx --no-install bretelles check --discover
+npx --no-install bretelles init
+npm pkg set scripts.check:architecture="bretelles check"
+npm run check:architecture
 ```
 
-Omit `--react` outside React. Init writes only `bretelles.config.ts` in the current
-directory and refuses to overwrite it. Commit the policy and lockfile. Add
-`bretelles check` to your normal check alongside native lint, type checks and tests.
+For React, use `npx --no-install bretelles init --react` in place of the init
+command above. Init creates only the config and refuses to overwrite it.
+If you already have a check script, add `bretelles check` to it. Commit the
+config, manifest and lockfile. In CI, run `npm ci` and the same check as locally.
 
-The starter groups folders under src by feature. Import a neighbor's
-`catalog/api.public.ts` or `catalog/contract.ts` from `basket/page.ts`. Importing
-`catalog/service.ts` directly should fail with `private_import`. Verify both calls
-using your actual resolver and file extensions. Use `--explain` and `--trace-imports`
-to check ownership, packages and resolution before enforcing the policy.
+## See a boundary fail
 
-## Project policy
+The starter treats `src/catalog` and `src/basket` as separate features.
+Try these three files in an empty project.
+
+```ts
+// src/catalog/service.ts
+export const internalPrice = 1200;
+```
+
+```ts
+// src/catalog/api.public.ts
+import { internalPrice } from "./service.ts";
+export const priceInCents = () => internalPrice;
+```
+
+```ts
+// src/basket/page.ts
+import { internalPrice } from "../catalog/service.ts";
+export const total = (quantity: number) => internalPrice * quantity;
+```
+
+Run `npm run check:architecture`. Expect `private_import` in the basket.
+Catalog owns the price implementation. Let the basket use its public API.
+
+```ts
+// src/basket/page.ts
+import { priceInCents } from "../catalog/api.public.ts";
+export const total = (quantity: number) => priceInCents() * quantity;
+```
+
+Run the check again. It should pass. The starter also accepts `contract.ts`
+as a public entry. Define the contract there directly. Simply re-exporting
+a private implementation from a public file triggers `public_forward`.
+
+## Adapt the policy to your project
+
+Start with two features that already interact. Inspect what Bretelles sees
+before changing the policy. Substitute your own paths below.
+
+```sh
+npm run check:architecture -- --discover
+npm run check:architecture -- --explain src/basket/page.ts
+npm run check:architecture -- --trace-imports src/basket/page.ts
+```
+
+Discovery lists candidate boundaries without writing files. Check the owner
+and visibility with `--explain`, then confirm where imports resolve with
+`--trace-imports`. A path filters the report. The graph still covers the project.
+
+### Map your folders
+
+Suppose features live in `app/modules` and expose `index.ts`. Add this
+property inside `defineProject({ ... })` in `bretelles.config.ts` and import
+`matches` from `bretelles`.
+
+```ts
+layout: {
+  rootWorkspace: "package",
+  composition: [],
+  production: ["app"],
+  ownership: [{ under: "app/modules", by: "feature" }],
+  publicEntries: matches(/^app\/modules\/[^/]+\/index\.ts$/),
+},
+```
+
+Verify that `app/modules/basket/page.ts` can use `../catalog/index.ts`
+and still fails on `../catalog/service.ts`. Keep both cases in your tests.
+
+### Add a rule your team owns
+
+For example, orders should receive a repository instead of making HTTP
+requests from domain code. Here is a complete React project config.
+Omit the React import and `presets` outside React.
 
 ```ts
 import { defineProject, defineRules, files } from "bretelles";
@@ -46,6 +119,15 @@ export default defineProject({
 });
 ```
 
+Try `export const load = () => fetch("/orders")` in
+`src/orders/domain/load.ts`. The check should report `orders/no-http` with
+the message above. Change the function to receive a loader or move the HTTP
+call to an adapter outside the domain. Run the check again. Adjust `from`
+to match your actual domain path.
+
+## Choose where a check belongs
+
+- Keep syntax, formatting and general lint rules in your existing tools.
 - Core checks include private imports, workspace exports, unresolved imports, cycles,
   production dependencies on tests and inline lint suppressions. Explicitly approve
   startup wiring with `defineWiring`. Use `layout` for ownership and `inventory:
@@ -63,7 +145,7 @@ export default defineProject({
   for comparing findings. `project.inspect({ root })` exposes sources, dependencies,
   issues and reviews. Keep product-specific checks in the consumer.
 
-## Adoption
+## Run in CI
 
 Run the CLI from a trusted directory. It executes that directory's config, including
 when inspecting another checkout with `--root`. Use `check --json` for automation.
@@ -74,6 +156,8 @@ Compare the existing and proposed checks on real consumers and deliberate violat
 For reviewed legacy debt, use `check --baseline init` once, commit the baseline,
 then run `check --ratchet --base <protected-sha>` in CI. Use `check --baseline prune`
 to remove resolved entries. The default check remains strict.
+
+## Advanced configuration
 
 Use `readImportSpecifiers([{ file, text }])` from `bretelles` for literal imports in a supplied batch of source files, including tests and declarations. It returns file, line, column and specifier, skips computed loads and reports syntax errors. Use the project graph for resolution and ownership.
 
