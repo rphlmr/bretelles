@@ -1,5 +1,16 @@
 # bretelles
 
+## 0.3.0
+
+### Minor Changes
+
+- Start UI-independent features with `bretelles init --headless`. Add `--react` for a React host. Existing configs and the default starter keep their current behavior.
+
+  - Use `headlessFeatures()` for named public operations, private contracts, named options, explicit contract members, strict paths and checks on UI dependencies and JSX.
+  - Compose `workflows()`, `hosts()`, `electronIpc()`, `layers()`, `operationRegistry()` and `portableModule()` with project rules. The headless starter includes workflows.
+  - Discover policies with `bretelles presets [name] [--json]` and extend them with `definePreset({ extends, rules })`.
+  - Use `namedOptions()` and `noJsx()` independently. See the included `PRESETS.md` for examples and migration guidance.
+
 ## 0.2.0
 
 ### Minor Changes
