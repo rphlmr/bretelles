@@ -1,9 +1,9 @@
-import type { Checker } from "typescript/sync";
+import { SymbolFlags, type Checker, type Type } from "typescript/sync";
 import * as ts from "typescript/ast";
 
 import type { Location } from "../model/contract.ts";
 import { getCalleeOrigin } from "./origins.ts";
-import type { Signature } from "../rules/contract.ts";
+import type { Signature, SyntaxRequest } from "../rules/contract.ts";
 
 function getName(node: ts.SignatureDeclaration) {
   if ("name" in node && node.name && ts.isIdentifier(node.name)) {
@@ -129,23 +129,64 @@ function getOptions(node: ts.SignatureDeclaration, checker: Checker): Signature[
   );
 }
 
+/** Resolve aliases and imported option records. A callable, tuple or scalar is still positional. */
+function isOptionsRecord(type: Type, checker: Checker): boolean {
+  if (type.isTypeParameter()) {
+    const constraint = checker.getBaseConstraintOfType(type);
+    return !!constraint && constraint !== type && isOptionsRecord(constraint, checker);
+  }
+  if (type.isUnionType() || type.isIntersectionType()) {
+    return type.getTypes().every((part) => isOptionsRecord(part, checker));
+  }
+  if (
+    !type.isObjectType() ||
+    (type.getSymbol()?.flags ?? 0) & SymbolFlags.Class ||
+    type.isTupleType() ||
+    checker.isArrayType(type) ||
+    type.getCallSignatures().length ||
+    type.getConstructSignatures().length
+  )
+    return false;
+  const fields = type.getProperties();
+  return fields.length > 0 && fields.every(({ flags }) => (flags & SymbolFlags.Property) !== 0);
+}
+
+function optionalInput(node: ts.SignatureDeclaration, checker: Checker) {
+  for (const parameter of node.parameters) {
+    if (!parameter.questionToken && !parameter.initializer) continue;
+    if (ts.isObjectBindingPattern(parameter.name)) continue;
+    if (parameter.initializer && !checker.isOptionalParameter(parameter)) continue;
+    const type = checker.getTypeAtLocation(parameter).getNonNullableType();
+    if (isOptionsRecord(type, checker)) continue;
+    return ts.isIdentifier(parameter.name) ? parameter.name.text : "array binding";
+  }
+  return null;
+}
+
 /** Preserve the immediate caller and the actual imported constructor, including renamed imports. */
 export function readSignature({
   node,
   checker,
   locate,
+  request,
 }: {
   readonly node: ts.SignatureDeclaration;
   readonly checker: Checker;
   readonly locate: (node: ts.Node) => Location;
-}): Signature {
-  const count = node.parameters.filter(
-    (parameter) => !ts.isIdentifier(parameter.name) || parameter.name.text !== "this",
-  ).length;
+  readonly request: SyntaxRequest;
+}): Signature | undefined {
+  const first = node.parameters[0]?.name;
+  const count =
+    node.parameters.length - (first && ts.isIdentifier(first) && first.text === "this" ? 1 : 0);
+  const overLimit = request.maxParameters !== undefined && count > request.maxParameters;
+  const optionalParameter =
+    request.namedOptions && !overLimit ? optionalInput(node, checker) : null;
+  if (!overLimit && optionalParameter === null) return;
 
   return {
     ...locate(node),
     count,
+    optionalParameter,
     name: getName(node),
     interfaceName: getInterface(node),
     kind: ts.isFunctionTypeNode(node)

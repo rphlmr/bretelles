@@ -1,6 +1,6 @@
 {
   "name": "bretelles",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Check JavaScript and TypeScript architecture boundaries, dependencies and project conventions.",
   "keywords": [
     "architecture",
@@ -24,7 +24,8 @@
   },
   "files": [
     "dist",
-    "bin"
+    "bin",
+    "PRESETS.md"
   ],
   "type": "module",
   "exports": {

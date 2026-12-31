@@ -1,0 +1,365 @@
+# Architecture presets
+
+A feature owns an operation that can run without a screen. A renderer,
+CLI or server calls its public API. The feature keeps its state, policy
+and implementation private. See the [orders example](README.md#share-business-operations-across-a-ui-and-a-cli).
+
+Start with `bretelles init --headless` in a new ESM project. Add `--react`
+when the project has a React host. For an existing config, edit its
+`presets` and remove overlapping checks from `rules`. Run
+`bretelles check --discover` and check a real caller with
+`bretelles check --explain src/cli/quote.ts`.
+
+## What goes where
+
+| Use | When | Example |
+| --- | --- | --- |
+| `presets` | Several projects share a policy. Supply the paths and names the project owns. | `headlessFeatures({ under: "src/features" })` |
+| `rules` | You need one check or a project-specific exception, message or restriction. | `namedOptions()` or `defineRules({ ... })` |
+| A plugin export | A check needs syntax or type information beyond import selectors. Use the helper in `rules` or a preset. | `namedOptions` from `bretelles/signatures`, `noJsx` from `bretelles/react` |
+
+Presets use the same engine as project rules. The first matching import
+restriction supplies the diagnostic. Project rules come first, followed by
+presets in declaration order. Duplicate source checks are configuration
+errors. For a shared local policy, `definePreset` accepts `rules` and a
+synchronous `rulesFor` factory for checks that need the current inventory.
+
+Use `bretelles presets` to list the built-ins and `bretelles presets hosts`
+for one example. Add `--json` for structured output. These commands work
+without loading project code. Use `bretelles presets extend` to build a
+reusable local policy.
+
+## headlessFeatures()
+
+Keep business operations independent of the UI and expose a small public API.
+
+```ts
+import { defineProject } from "bretelles";
+import { headlessFeatures } from "bretelles/presets";
+
+export default defineProject({
+  presets: [headlessFeatures({ under: "src/features" })],
+});
+```
+
+- **Inside `under`**, `headlessFeatures()` rejects JSX and direct imports
+  from React, React DOM, Electron, `@xstate/react` and `@xstate/store-react`, including type imports
+  and package subpaths. Move bindings to a host. Set `under` to a directory
+  or a list of directories. It defaults to `src/features`.
+- **Across the project**, only named `*.public.*` modules are public.
+  `contract.ts` stays private. Define the operation at its public entry.
+  Forwarding a private implementation or renaming an existing public type
+  triggers a diagnostic. Paths use strict kebab-case. Objects marked by
+  `[contractGroup]` require explicit lower camel case members. Change the
+  markers with `contractGroups: ["myGroup"]`.
+- **Signatures** allow at most two positional parameters. Optional
+  TypeScript inputs, including trailing defaults, belong in an options
+  object. Change `save(id, force?: boolean)` to
+  `save(id, options?: { force?: boolean })`. Destructuring works too.
+  A type used as an options record must resolve to named data properties.
+  Arrays, callables and class instances are positional values. Review
+  callback signatures imposed by a framework. Use `reviewInterface(name, kind)`
+  only for interfaces owned by another caller.
+
+The starter adds `under` to its feature roots. A full `layout` controls
+ownership itself. Declare matching roots there and set `publicEntries` to
+`"public-only"` or a selector that narrows it. Check `--explain` for
+one public entry and its closest private sibling. A path filter limits
+reported findings while the checker still builds the full graph.
+
+A workspace export into these feature roots must also point at a public
+entry. Exports outside the roots follow the project's package policy.
+Use `hosts()` for local host directories and `workflows()` for workflow
+owners. The `--headless` starter includes both `headlessFeatures()` and
+`workflows()`.
+
+## workflows()
+
+Keep XState private and move network calls and timers out of marked workflows.
+
+```ts
+import { defineProject } from "bretelles";
+import { workflows } from "bretelles/presets";
+
+export const entries = { under: "src/features", marker: "workflow.public.ts" };
+export default defineProject({
+  presets: [workflows({ ...entries, dependencies: [] })],
+});
+```
+
+The `workflow.public.ts` marker identifies its owner. Inject I/O through
+ports. Let the machine own delays and retries. The check covers network
+globals, global timers and runtime imports of Node timers. All public
+entries under `under` must keep direct `xstate` and `@xstate/react` imports
+private, even without a marker. Change `marker` for another filename.
+Use `publicUnder` for additional public roots, such as a renderer.
+The renderer can still subscribe to a store with `@xstate/store-react`.
+
+With `dependencies: []`, a workflow may import its own files and external
+`xstate`. List other allowed packages or workspace exports when needed.
+Omitting `dependencies` leaves imports open to the other checks.
+
+### Check the inferred API
+
+An actor returned by a private helper can leak through an inferred return
+type. For TypeScript projects with a marked workflow, add this test beside
+the config above and run `node --test workflow-api.test.ts` in the normal
+check. Share just the entry selector with the source preset.
+
+```ts
+// workflow-api.test.ts
+import { testDeclarations } from "bretelles/testing";
+import { entries } from "./bretelles.config.ts";
+
+testDeclarations({ entries, allowPackages: [] });
+```
+
+The test emits declarations in memory and follows reachable files.
+Permit only external packages intended for consumers in `allowPackages`.
+Keep XState private even when the implementation imports it. The test
+requires resolvable types, uses strict TypeScript with bundler resolution
+and fails if no entry matches. It runs separately from the source scan.
+Check a working API that returns business data. Temporarily return the
+actor instead and expect a path from the public entry to `xstate`.
+Use a behavioral test for late results after cancellation.
+
+## react()
+
+Keep product effects out of React hosts.
+
+```ts
+import { defineProject } from "bretelles";
+import { react } from "bretelles/presets";
+
+export default defineProject({ presets: [react()] });
+```
+
+Use named React imports and handle work in events, loaders or subscriptions.
+For a necessary external binding, import `files` from `bretelles` and use
+`react({ from: files({ except: ["src/clock/binding.ts"] }) })`.
+Keep the exception specific to the reviewed adapter and test its cleanup.
+The `--react` flag includes this preset.
+
+## hosts()
+
+Separate Desktop, CLI, MCP and server code while sharing application operations.
+
+```ts
+import { defineProject } from "bretelles";
+import { headlessFeatures, hosts, workflows } from "bretelles/presets";
+
+const under = "src/features";
+export default defineProject({
+  presets: [
+    headlessFeatures({ under }),
+    workflows({ under }),
+    hosts({
+      application: { under, shared: true },
+      desktop: { under: ["src/desktop", "src/renderer"], packages: ["electron", "react", "react-dom"] },
+      cli: { under: "src/cli" },
+      mcp: { under: "src/mcp" },
+      server: { under: "src/server" },
+    }),
+  ],
+});
+```
+
+Keep the roots disjoint. Only listed scopes participate. Each host can use
+shared operations. Shared code cannot import a host, and hosts cannot import
+one another, even through type imports or resolved aliases. Reserve host
+packages and their subpaths with `packages`. Remove hosts the project lacks.
+
+The CLI, MCP tool and desktop adapter can all import
+`../features/orders/quote.public.ts`. Import a renderer module from the
+CLI and expect `hosts/desktop`. Move the shared decision into the feature.
+Use `electronIpc()` for IPC owners within Desktop. Test which operations
+each host actually exposes, including denied requests.
+
+## electronIpc()
+
+Reserve Electron IPC handlers, the preload bridge and IPC calls for named owners.
+
+```ts
+import { defineProject } from "bretelles";
+import { electronIpc } from "bretelles/presets";
+
+export default defineProject({
+  presets: [
+    electronIpc({
+      under: ["src/desktop", "src/renderer"],
+      ipcMain: ["src/desktop/main/channels.ts"],
+      contextBridge: ["src/desktop/preload/bridge.ts"],
+      ipcRenderer: ["src/desktop/preload/transport.ts"],
+    }),
+  ],
+});
+```
+
+Grant exact files inside the selected roots. Omitted grants stay closed.
+Use named runtime imports. An opaque load or default import cannot prove
+which capability it uses. Keep channel names, request validation, dispatch
+permissions and product-specific bridge restrictions in the project.
+
+## operationRegistry()
+
+Require runtime registration of feature operation declarations.
+
+Suppose `operationsFor` binds a feature to a runtime. Each declaration
+belongs in an `operations.public.ts` file. A registry must import the
+declaration at runtime. Express both constraints once with the preset.
+
+```ts
+import { defineProject } from "bretelles";
+import { operationRegistry } from "bretelles/presets";
+
+export default defineProject({
+  presets: [
+    operationRegistry({
+      under: "src/features",
+      target: "@shop/operations",
+      members: ["operationsFor"],
+      registry: "src/composition/operations.ts",
+    }),
+  ],
+});
+```
+
+Here are the equivalent checks in `rules`. Choose this form when your
+project needs different selectors or specific instructions.
+
+```ts
+import { defineProject, defineRules, files } from "bretelles";
+
+const under = "src/features";
+const binding = { target: "@shop/operations", members: ["operationsFor"] };
+export default defineProject({
+  rules: [
+    defineRules({
+      "operations/declaration": {
+        kind: "forbid-import",
+        from: files({ under, except: [{ endsWith: "operations.public.ts" }] }),
+        ...binding,
+        phase: "runtime",
+        message: "Declare feature operations in a file ending in operations.public.ts.",
+      },
+      "operations/registration": {
+        kind: "require-registration",
+        from: files({ under }),
+        ...binding,
+        registry: "src/composition/operations.ts",
+        message: "Load the operation declaration with a runtime import in src/composition/operations.ts.",
+      },
+    }),
+  ],
+});
+```
+
+An `import type` in the registry fails the registration check. For a local
+binding with aliases, use `moduleRef("src/runtime/bind.public.ts", "@shop/operations")`
+from `bretelles` as `target`. Set `when: "registry-exists"` only when a
+checkout can legitimately omit the registry. The check proves an import
+exists. Exercise the registered handler through a real caller as well.
+
+## layers()
+
+Keep the domain and application independent of technical adapters.
+
+For `server/orders/domain`, `server/orders/application` and
+`server/orders/adapters`, map ownership explicitly.
+
+```ts
+import { defineProject } from "bretelles";
+import { layers } from "bretelles/presets";
+
+export default defineProject({
+  layout: {
+    rootWorkspace: "package",
+    production: "all",
+    publicEntries: "public-only",
+    ownership: [{
+      under: "server",
+      by: "layer",
+      layers: ["domain", "application", "adapters", "infrastructure"],
+      standalone: ["composition"],
+    }],
+    composition: ["server/composition"],
+  },
+  presets: [layers({ infrastructure: "infrastructure", packages: ["pg"] })],
+});
+```
+
+The domain cannot depend on application code or Node builtins. Both
+layers must stay independent of adapters, composition, selected infrastructure
+and listed packages. Use ports. Keep adapters private and declare the exact
+`allowWiring` edges composition needs. Omit `infrastructure` from both
+lists when that layer does not exist.
+
+## portableModule()
+
+Restrict a module to an explicit file set and its declared external dependencies.
+
+Share one list between the import check and a real isolated consumer.
+
+```ts
+import { defineProject } from "bretelles";
+import { definePortableModule } from "bretelles/portability";
+import { portableModule } from "bretelles/presets";
+
+export const pricing = definePortableModule({
+  files: ["src/features/orders/contract.ts", "src/features/orders/quote.public.ts"],
+});
+export default defineProject({ presets: [portableModule(pricing)] });
+```
+
+Only listed files and exact external names in `dependencies` are allowed,
+including type imports. In a Node test, import `pricing` from the config
+and `testConsumer` from `bretelles/testing`. Call
+`testConsumer(pricing, { entry: "fixtures/consumer.ts", runtime: "node" })`.
+The fixture runs at the temporary project root. Import the public operation
+and assert its result. Use `testDeclarations` to inspect inferred public types.
+
+## Extend a preset
+
+Add one project rule alongside existing presets or share the combination with `definePreset`.
+
+```ts
+import { definePreset, defineProject, defineRules, files } from "bretelles";
+import { headlessFeatures, workflows } from "bretelles/presets";
+
+const under = "src/features";
+export const shop = definePreset({
+  extends: [headlessFeatures({ under }), workflows({ under })],
+  rules: [
+    defineRules({
+      "shop/orders-network": {
+        kind: "forbid-global",
+        from: files({ under: "src/features/orders" }),
+        names: ["fetch"],
+        message: "Pass the orders client to the operation.",
+      },
+    }),
+  ],
+});
+
+export default defineProject({ presets: [shop] });
+```
+
+The extension retains inherited ownership conventions, source checks and
+inventory-dependent rules. Matching import restrictions run in order,
+starting with the project's own rules, then the extension, then its parents.
+To change an individual setting, configure the parent before extending it.
+Register each rule ID and source check once. For independent local decisions,
+use `defineProject({ presets: [...], rules: [...] })` directly.
+
+## Adopting a preset
+
+1. Compare the old and new configs on the same clean sources with
+   `bretelles check --json`. Keep project-specific rules and reviewed exceptions.
+2. Verify each protected boundary with a working caller and one forbidden
+   edit. Check the expected diagnostic and restore the caller.
+3. Keep the normal check blocking. If a team adopts gradually, record only
+   reviewed debt and use the [CI ratchet](README.md#run-in-ci).
+
+Static checks cannot choose who owns a decision, establish a workflow's
+correct transitions, or prove that a port works. Keep these decisions in
+the project guide and test their observable effects.

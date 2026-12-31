@@ -80,6 +80,10 @@ export function collectEvidence({ project, evidence, facts, source, checksLint }
     return;
   }
 
+  for (const site of facts.syntax.jsx ?? []) {
+    identify(site, { code: "restricted_jsx", subject: [expression(site)] });
+  }
+
   for (const site of facts.syntax.comments) {
     const start = offset(site);
     const block = source.text.startsWith("/*", start);
@@ -92,10 +96,12 @@ export function collectEvidence({ project, evidence, facts, source, checksLint }
   }
 
   for (const site of facts.syntax.signatures) {
-    identify(site, {
-      code: "max_parameters",
-      subject: [site.name, site.count, site.context, site.interfaceName],
-    });
+    const subject = [site.name, site.count, site.context, site.interfaceName];
+    if (site.optionalParameter === null) {
+      identify(site, { code: "max_parameters", subject });
+    } else {
+      identify(site, { code: "named_options", subject: [...subject, site.optionalParameter] });
+    }
   }
 
   for (const site of facts.syntax.globals) {

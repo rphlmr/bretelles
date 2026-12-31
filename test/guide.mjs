@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+function snippets(text) {
+  return Array.from(text.matchAll(/```tsx?\n([\s\S]+?)```/gu), (match) => match[1]);
+}
+
+function application(cwd, name) {
+  const bin = join(cwd, "node_modules/.bin");
+  const root = join(cwd, name);
+  const config = join(root, "bretelles.config.ts");
+  const put = (file, content) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  };
+  const run = (status, ...args) => {
+    const result = spawnSync(join(bin, "bretelles"), args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    return result.stdout;
+  };
+  const issues = (status) => JSON.parse(run(status, "check", "--json")).issues;
+  put("package.json", '{"private":true,"type":"module"}');
+  return { root, config, put, run, issues };
+}
+
+export async function checkGuide(t, cwd) {
+  const doc = (file) => readFileSync(join(cwd, "node_modules/bretelles", file), "utf8");
+  const catalog = application(cwd, "catalog");
+  catalog.put(
+    "bretelles.config.ts",
+    'throw Error("Never load project code to discover presets.");',
+  );
+  const list = JSON.parse(catalog.run(0, "presets", "--json"));
+  const guides = Object.fromEntries(
+    [...list.map(({ name }) => name), "extend"].map((name) => {
+      const detail = JSON.parse(catalog.run(0, "presets", name, "--json"));
+      return [name, detail];
+    }),
+  );
+
+  await t.test("the offline catalog covers every public preset and its examples typecheck", () => {
+    const exported = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'import * as presets from "bretelles/presets"; console.log(JSON.stringify(Object.keys(presets)));',
+      ],
+      { cwd, encoding: "utf8" },
+    );
+    assert.deepEqual(list.map(({ name }) => name).toSorted(), JSON.parse(exported).toSorted());
+    assert.match(catalog.run(0, "presets"), /headlessFeatures\(\)/u);
+    assert.match(catalog.run(0, "presets", "hosts"), /hosts\/desktop/u);
+    catalog.run(2, "presets", "unknown");
+    catalog.run(2, "presets", "hosts", "react");
+    const configs = Object.entries(guides).map(([name, { example, markdown }]) => {
+      assert.ok(doc("PRESETS.md").includes(markdown));
+      assert.ok(example.includes("defineProject"));
+      const file = `${name}.ts`;
+      catalog.put(file, example);
+      return file;
+    });
+    catalog.put("rules.ts", snippets(guides.operationRegistry.markdown)[1]);
+    execFileSync(
+      join(cwd, "node_modules/.bin/tsc"),
+      ["--strict", "--module", "nodenext", "--noEmit", "--types", "node", "rules.ts", ...configs],
+      { cwd: catalog.root },
+    );
+  });
+
+  await t.test(
+    "the generated policy runs the orders example and rejects changes at each boundary",
+    () => {
+      const { root, config, put, run, issues } = application(cwd, "headless");
+      assert.match(run(0, "init", "--help"), /--headless/);
+      run(2, "init", "--unknown");
+      run(2, "init", "--headless", "--headless");
+      assert.equal(existsSync(config), false);
+      run(0, "init", "--react", "--headless");
+      const starter = readFileSync(config, "utf8");
+      run(2, "init", "--headless");
+      assert.equal(readFileSync(config, "utf8"), starter);
+      const [policy, ...files] = snippets(
+        doc("README.md").split("## Share business operations")[1].split("## See a boundary")[0],
+      );
+      assert.equal(starter.replace(/^\/\/.*\n/gmu, ""), policy);
+      for (const source of files) put(source.split("\n")[0].slice(3), source);
+      assert.deepEqual(issues(0), []);
+      assert.equal(
+        execFileSync(process.execPath, ["src/cli/quote.ts"], {
+          cwd: root,
+          encoding: "utf8",
+        }).trim(),
+        "2400",
+      );
+      put("policies/portable.ts", guides.portableModule.example);
+      put(
+        "fixtures/consumer.ts",
+        [
+          'import { quote } from "./src/features/orders/quote.public.ts";',
+          'if (quote({quantity: 2}).totalInCents !== 2400) throw new Error("Incorrect price");',
+        ].join("\n"),
+      );
+      put(
+        "consumer.test.ts",
+        [
+          'import { verifyConsumer } from "bretelles/testing";',
+          'import { pricing } from "./policies/portable.ts";',
+          'verifyConsumer(pricing, { entry: "fixtures/consumer.ts", runtime: "node" });',
+        ].join("\n"),
+      );
+      execFileSync(process.execPath, ["consumer.test.ts"], { cwd: root });
+      put("src/cli/quote.ts", 'import "../features/orders/contract.ts";');
+      put("src/features/orders/view.tsx", "export const page = <span />;");
+      put("src/features/orders/workflow.public.ts", 'import type { Actor } from "xstate";');
+      put(
+        "src/features/orders/machine.ts",
+        'export function load(force?: boolean) { return fetch("/"); }',
+      );
+      put("src/renderer/quote.tsx", 'import { useEffect } from "react";');
+      assert.deepEqual(
+        issues(1)
+          .map((item) => item.ruleId ?? item.code)
+          .toSorted(),
+        [
+          "named_options",
+          "private_import",
+          "react/no-product-effects",
+          "restricted_jsx",
+          "workflow/api",
+          "workflow/effects",
+        ],
+      );
+    },
+  );
+
+  await t.test("the documented hosts and the local extension keep the same public caller", () => {
+    const { put, issues } = application(cwd, "hosts");
+    put("bretelles.config.ts", guides.hosts.example);
+    put("src/features/orders/quote.public.ts", "export const quote = () => 1200;");
+    for (const host of ["cli", "mcp", "renderer"]) {
+      put(
+        `src/${host}/quote.ts`,
+        'import { quote } from "../features/orders/quote.public.ts"; quote();',
+      );
+    }
+    assert.deepEqual(issues(0), []);
+    put("src/cli/quote.ts", 'import "../renderer/view.public.ts";');
+    put("src/renderer/view.public.ts", "export const title = 'Quote';");
+    assert.deepEqual(
+      issues(1).map((item) => item.ruleId),
+      ["hosts/desktop"],
+    );
+    put("bretelles.config.ts", guides.extend.example);
+    put(
+      "src/features/orders/quote.public.ts",
+      'export function quote(force?: boolean) { return fetch("/"); }',
+    );
+    assert.deepEqual(
+      issues(1)
+        .map((item) => item.ruleId ?? item.code)
+        .toSorted(),
+      ["named_options", "shop/orders-network"],
+    );
+  });
+
+  await t.test("the same registration in rules and a preset returns identical diagnostics", () => {
+    const { put, issues } = application(cwd, "registration");
+    const [registry, rules] = snippets(guides.operationRegistry.markdown);
+    const compare = (status) => {
+      put("bretelles.config.ts", rules);
+      const expected = issues(status);
+      put("bretelles.config.ts", registry);
+      assert.deepEqual(issues(status), expected);
+      return expected.map(({ ruleId, code }) => ruleId ?? code).toSorted();
+    };
+    const declaration =
+      'import { operationsFor as bind } from "@shop/operations"; export const orders = bind();';
+    put("src/features/orders/operations.public.ts", declaration);
+    put("src/composition/operations.ts", 'import "../features/orders/operations.public.ts";');
+    assert.deepEqual(compare(0), []);
+    put("src/features/orders/other.public.ts", declaration);
+    put(
+      "src/composition/operations.ts",
+      [
+        'import type { orders } from "../features/orders/operations.public.ts";',
+        'import "../features/orders/other.public.ts";',
+      ].join("\n"),
+    );
+    assert.deepEqual(compare(1), ["operations/declaration", "operations/registration"]);
+  });
+
+  await t.test(
+    "declarations catch an inferred XState actor even when the source scan is clean",
+    () => {
+      const { root, put, issues } = application(cwd, "workflows");
+      const [config, test] = snippets(guides.workflows.markdown);
+      put("bretelles.config.ts", config);
+      put("workflow-api.test.ts", test);
+      put(
+        "src/features/orders/machine.ts",
+        [
+          'import {createActor,createMachine} from "xstate";',
+          'const machine = createMachine({initial:"ready",states:{ready:{}}});',
+          "export function start() { return createActor(machine).start(); }",
+        ].join("\n"),
+      );
+      const verify = (result) => {
+        put(
+          "src/features/orders/workflow.public.ts",
+          [
+            'import {start} from "./machine.ts";',
+            `export function open() { const actor = start(); return ${result}; }`,
+          ].join("\n"),
+        );
+        assert.deepEqual(issues(0), []);
+        return spawnSync(process.execPath, ["--test", "workflow-api.test.ts"], {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+        });
+      };
+      const good = verify(
+        "{ ready: () => actor.getSnapshot().matches('ready'), close: () => { actor.stop() } }",
+      );
+      assert.equal(good.status, 0, good.stdout + good.stderr);
+      const bad = verify("actor");
+      assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+      assert.match(bad.stdout + bad.stderr, /workflow\.public\.ts .*→ xstate/u);
+    },
+  );
+}

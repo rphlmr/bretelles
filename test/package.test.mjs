@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
-test("an installed project uses the public API and CLI without a linter", (t) => {
+import { checkGuide } from "./guide.mjs";
+
+test("an installed project uses the public API and CLI without a linter", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "bretelles-app-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const [archive] = JSON.parse(
@@ -25,6 +27,7 @@ test("an installed project uses the public API and CLI without a linter", (t) =>
       "--no-fund",
       "--no-audit",
       `./${archive.filename}`,
+      "xstate@5.33.4",
       `@types/node@${manifest.devDependencies["@types/node"]}`,
     ],
     { cwd },
@@ -80,4 +83,6 @@ test("an installed project uses the public API and CLI without a linter", (t) =>
     ["lint_disable", "max_parameters", "private_import", "restricted_import"],
   );
   assert.ok(scan(1, "src/orders/service.ts").issues.some((i) => i.code === "private_import"));
+
+  await checkGuide(t, cwd);
 });

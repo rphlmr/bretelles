@@ -58,6 +58,10 @@ export interface Rules {
   readonly noLintDisable?: boolean;
   /** Set false to disable a preset limit. Zero permits no positional parameters. */
   readonly maxParameters?: number | false;
+  /** Detect optional positional inputs in TypeScript signatures. */
+  readonly namedOptions?: boolean;
+  /** Select sources in which JSX expressions are forbidden. */
+  readonly noJsx?: SourceFilter;
   /** Include function types in these interfaces in the non-blocking review list. */
   readonly reviewInterface?: (name: string, kind: Signature["kind"]) => boolean;
   /** Computed marker names that identify objects requiring explicit, lower camel case members. */
@@ -81,6 +85,8 @@ export interface SyntaxRequest {
   readonly globalKey: ((key: string) => boolean) | null;
   readonly markers: readonly string[];
   readonly maxParameters: number | undefined;
+  readonly namedOptions: boolean;
+  readonly noJsx: boolean;
   readonly comments: boolean;
 }
 
@@ -88,6 +94,7 @@ export interface SyntaxRequest {
 export interface Signature extends Location {
   readonly name: string;
   readonly count: number;
+  readonly optionalParameter: string | null;
   readonly interfaceName: string | null;
   readonly kind: "function-type" | "method" | "call" | "construct";
   readonly context: "callback" | "decorated" | "descriptor" | "annotated" | "local";
@@ -101,6 +108,8 @@ export interface Signature extends Location {
 
 /** No compiler nodes, source text or symbol tables survive the scan. */
 export interface SyntaxFacts {
+  /** Present only when this file was checked for JSX. */
+  readonly jsx?: readonly Location[];
   readonly globals: readonly (Location & { readonly name: string })[];
   readonly comments: readonly Location[];
   readonly signatures: readonly Signature[];

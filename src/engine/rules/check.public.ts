@@ -39,14 +39,27 @@ function getGlobalKeyFilter(globals: readonly GlobalRule[]) {
   };
 }
 
+function checksNamedOptions(source: Source, rules: Rules) {
+  return rules.namedOptions === true && /\.(?:[cm]?ts|tsx)$/.test(source.file);
+}
+
 /** Request only the syntax needed for this file. Import and path policies need no syntax pass. */
 export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | undefined {
   const globals = rules.globals?.filter((rule) => !rule.from || rule.from(source)) ?? [];
   const markers = rules.explicitMembers ?? [];
   const comments = rules.noLintDisable === true;
   const maxParameters = rules.maxParameters === false ? undefined : rules.maxParameters;
+  const namedOptions = checksNamedOptions(source, rules);
+  const noJsx = rules.noJsx?.(source) ?? false;
 
-  if (!globals.length && !markers.length && !comments && maxParameters === undefined) {
+  if (
+    !globals.length &&
+    !markers.length &&
+    !comments &&
+    maxParameters === undefined &&
+    !namedOptions &&
+    !noJsx
+  ) {
     return undefined;
   }
 
@@ -55,6 +68,8 @@ export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | 
     markers,
     comments,
     maxParameters,
+    namedOptions,
+    noJsx,
   };
 }
 
@@ -307,6 +322,8 @@ export function checkSource({
     if (checkPath) coding.kebabCasePaths++;
     if (rules.noLintDisable) coding.noLintDisable++;
     if (typeof rules.maxParameters === "number") coding.maxParameters++;
+    if (checksNamedOptions(source, rules)) coding.namedOptions++;
+    if (syntax?.jsx) coding.noJsx++;
     if (rules.explicitMembers?.length) coding.explicitMembers++;
   }
 
@@ -329,6 +346,14 @@ export function checkSource({
 
   if (!syntax) {
     return { issues, reviews };
+  }
+
+  for (const site of syntax.jsx ?? []) {
+    issues.push({
+      ...site,
+      code: "restricted_jsx",
+      message: "Move JSX to the UI and return data from the headless operation.",
+    });
   }
 
   for (const site of syntax.comments) {
@@ -372,20 +397,19 @@ export function checkSource({
   }
 
   for (const signature of syntax.signatures) {
-    const { file, line, column, name, count } = signature;
-
-    if (typeof rules.maxParameters !== "number" || count <= rules.maxParameters) {
-      continue;
-    }
-
-    const description = `${name} takes ${count} parameter${count === 1 ? "" : "s"}.`;
+    const { file, line, column, name, count, optionalParameter } = signature;
+    const code = optionalParameter === null ? "max_parameters" : "named_options";
+    const description =
+      optionalParameter === null
+        ? `${name} takes ${count} parameter${count === 1 ? "" : "s"}.`
+        : `${name} takes an optional positional parameter (${optionalParameter}).`;
 
     if (requiresReview(signature, rules)) {
       reviews.push({
         file,
         line,
         column,
-        code: "max_parameters",
+        code,
         message: `${description} Confirm the caller requires this signature.`,
       });
     } else {
@@ -393,8 +417,11 @@ export function checkSource({
         file,
         line,
         column,
-        code: "max_parameters",
-        message: `${description} Use an object with named properties.`,
+        code,
+        message:
+          optionalParameter === null
+            ? `${description} Use an object with named properties.`
+            : `${description} Move it into an options object with named properties.`,
       });
     }
   }

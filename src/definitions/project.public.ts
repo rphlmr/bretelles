@@ -1,4 +1,4 @@
-import { collect, type Group } from "../plugins.ts";
+import { collect, preparePresets, type Group, type Preset } from "../plugins.ts";
 import { resolve } from "node:path";
 import { z } from "zod";
 
@@ -8,7 +8,7 @@ import type { Report } from "../engine/model/contract.ts";
 import type { Rules } from "../engine/rules/contract.ts";
 import type { Binding, Inspectable, Request, Scan } from "./inspection.ts";
 import type { Layout } from "./layout.ts";
-import type { InLayer, Ownership, RootDefinitions } from "./ownership.public.ts";
+import type { Ownership, RootDefinitions, RuleContext } from "./ownership.public.ts";
 
 import { isSynchronous, parseDefinition } from "../engine/config/validation.public.ts";
 import { inspectConfigured } from "../engine/inspect.public.ts";
@@ -27,7 +27,12 @@ import { markedOwners } from "./ownership.public.ts";
 
 interface Coding extends Pick<
   Rules,
-  "noLintDisable" | "maxParameters" | "reviewInterface" | "explicitMembers"
+  | "noLintDisable"
+  | "maxParameters"
+  | "namedOptions"
+  | "reviewInterface"
+  | "explicitMembers"
+  | "noJsx"
 > {
   /** Check every path segment. Use "strict" to reject special routing names like [id] and _index. */
   readonly kebabCasePaths?: NonNullable<Rules["kebabCase"]>;
@@ -37,14 +42,6 @@ const InventorySchema = z.strictObject({
   source: z.literal("git"),
   exclude: z.array(ProjectPathSchema).readonly().exactOptional(),
 });
-
-/** Both selectors share the complete inventory of the current scan. */
-export interface RuleContext {
-  readonly inLayer: InLayer;
-  readonly markedOwners: (
-    options: Parameters<typeof markedOwners>[1],
-  ) => ReturnType<typeof markedOwners>;
-}
 
 const replacedOptions = new Map(
   Object.entries({
@@ -63,6 +60,7 @@ interface Policy extends Pick<Architecture, "allowWiring"> {
   /** Omit for starter conventions. Supply a complete layout to replace them, or explicitly extend them. */
   readonly layout?: Layout;
   readonly coding?: Coding;
+  readonly presets?: readonly Preset[];
   /** First matching import wins. Factories run once per scan, before scoping. */
   readonly rules?: readonly Group[] | ((context: RuleContext) => readonly Group[]);
 }
@@ -102,7 +100,16 @@ function sourceChecks(coding: Coding = {}) {
   const { kebabCasePaths, ...rest } = coding;
 
   for (const key of Object.keys(rest)) {
-    if (!["noLintDisable", "maxParameters", "reviewInterface", "explicitMembers"].includes(key)) {
+    if (
+      ![
+        "noLintDisable",
+        "maxParameters",
+        "namedOptions",
+        "noJsx",
+        "reviewInterface",
+        "explicitMembers",
+      ].includes(key)
+    ) {
       throw new Error(`Unknown coding option "${key}".`);
     }
   }
@@ -130,7 +137,7 @@ function prepareProject(project: ProjectDefinition) {
     throw new Error("A Git inventory supplies files. Remove the explicit files list.");
   }
 
-  const { files, inventory, layout, coding, rules = [], ...options } = project;
+  const { files, inventory, layout, coding, rules: local = [], presets = [], ...options } = project;
 
   for (const key of Object.keys(options)) {
     const replacement = replacedOptions.get(key);
@@ -147,12 +154,16 @@ function prepareProject(project: ProjectDefinition) {
     assertRecord(options.conventions, "conventions");
   }
 
-  if (typeof rules === "function" && !isSynchronous(rules)) {
-    throw new Error("Provide a synchronous rule factory.");
+  const { rules, publicOnly, featuresIn, forbidAliases } = preparePresets(presets, local);
+  if (
+    forbidAliases &&
+    (options.conventions?.publicTypeAliases === "allow" || options.publicTypeAliases === "allow")
+  ) {
+    throw new Error('A preset requires conventions.publicTypeAliases: "forbid".');
   }
 
   const git = inventory === undefined ? undefined : parseDefinition(InventorySchema, inventory);
-  const { conventions, bind } = prepareLayout(layout);
+  const { conventions, bind } = prepareLayout(layout, { publicOnly, featuresIn });
   const checks = sourceChecks(coding);
 
   function inspect(context: Context & Pick<Scan, "scope">, { binding, evidence, edit }: Request) {
@@ -209,6 +220,7 @@ function prepareProject(project: ProjectDefinition) {
             ...options,
             rules: { ...checks, ...fixed },
           },
+          ...(forbidAliases ? [{ conventions: { publicTypeAliases: "forbid" as const } }] : []),
         ],
       },
       configure: bind || typeof rules === "function" ? configure : undefined,

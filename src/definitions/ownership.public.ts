@@ -80,6 +80,12 @@ export type Ownership = readonly Root[];
 export type RootDefinitions = z.input<typeof DefinitionsSchema>;
 export type InLayer = ReturnType<typeof defineOwnership>["inLayer"];
 
+/** Both selectors share the complete inventory of the current scan. */
+export interface RuleContext {
+  readonly inLayer: InLayer;
+  readonly markedOwners: (options: Parameters<typeof markedOwners>[1]) => MarkedOwners;
+}
+
 function createFolders({ under, groups = [], stopAt = [] }: z.output<typeof FolderSchema>) {
   const containers = new Set(groups);
 

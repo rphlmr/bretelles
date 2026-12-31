@@ -118,7 +118,12 @@ async function run(options: CheckerOptions) {
 
   if (values.help) {
     const intro = options.configName
-      ? `Usage: bretelles init [--react]\n       bretelles check [options] [path ...]\n\nConfigure the project in ${options.configName}.`
+      ? `Usage: bretelles init [--headless] [--react]
+       bretelles presets [name | extend] [--json]
+       bretelles check [options] [path ...]
+
+Use init --headless for UI-independent features in src/features. Add --react for React effects.
+Configure shared presets and project-specific rules in ${options.configName}.`
       : `Usage: node tools/architecture/${basename(process.argv[1] ?? "check.ts")} [options] [path ...]
 
 Start with DECISIONS.md beside this script, then edit project.ts.

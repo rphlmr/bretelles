@@ -26,6 +26,8 @@ await describe("adopting an architecture policy", async () => {
     assert.deepEqual(adoption.coding, {
       noLintDisable: strict.files,
       maxParameters: strict.files,
+      namedOptions: 0,
+      noJsx: 0,
       kebabCasePaths: 0,
       explicitMembers: 0,
     });

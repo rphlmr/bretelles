@@ -59,6 +59,8 @@ await describe("whole-project discovery", async () => {
       coding: {
         noLintDisable: true,
         maxParameters: 0,
+        namedOptions: true,
+        noJsx: ({ file }) => file.startsWith("src/catalog/"),
         explicitMembers: ["defineMenu"],
         kebabCasePaths: ({ file }) => {
           calls++;
@@ -71,6 +73,8 @@ await describe("whole-project discovery", async () => {
     assert.deepEqual(first.coding, {
       noLintDisable: 2,
       maxParameters: 2,
+      namedOptions: 2,
+      noJsx: 1,
       kebabCasePaths: 1,
       explicitMembers: 2,
     });
@@ -78,6 +82,8 @@ await describe("whole-project discovery", async () => {
     assert.deepEqual(omitted.coding, {
       noLintDisable: 0,
       maxParameters: 0,
+      namedOptions: 0,
+      noJsx: 0,
       kebabCasePaths: 0,
       explicitMembers: 0,
     });

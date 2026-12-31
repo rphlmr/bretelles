@@ -83,6 +83,8 @@ const FailureSiteSchema = ExampleSiteSchema.extend({
       "source_path",
       "lint_disable",
       "max_parameters",
+      "named_options",
+      "restricted_jsx",
       "explicit_members",
     ])
     .exactOptional(),
@@ -92,7 +94,7 @@ const FindingSiteSchema = FailureSiteSchema.extend({
   ruleId: z.string().min(1).exactOptional(),
 });
 const ReviewSiteSchema = ExampleSiteSchema.extend({
-  code: z.enum(["dynamic_import", "max_parameters"]),
+  code: z.enum(["dynamic_import", "max_parameters", "named_options"]),
 });
 
 function examplesAt(site: z.ZodType) {

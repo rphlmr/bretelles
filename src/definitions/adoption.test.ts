@@ -195,7 +195,12 @@ await describe("checking a policy against the checkout", async () => {
       "src/catalog/contract.ts": 'import "../shop/contract.js";',
     });
     const project = defineProject({
-      coding: { maxParameters: 2, explicitMembers: ["marker"] },
+      coding: {
+        maxParameters: 2,
+        namedOptions: true,
+        explicitMembers: ["marker"],
+        noJsx: () => true,
+      },
       rules: [
         defineRules("forbid-global", {
           "shop/no-log": { names: ["console.warn"], message: "Use the logger." },
@@ -206,6 +211,8 @@ await describe("checking a policy against the checkout", async () => {
 
     for (const [append, diagnostic] of [
       ["function save(a, b, c) {}", { code: "max_parameters" }],
+      ["function list(limit?: number) {}", { code: "named_options" }],
+      ["const row = <Row />;", { code: "restricted_jsx" }],
       ["console.warn(123);", { code: "restricted_global", ruleId: "shop/no-log" }],
       ["const group = { [marker]: 1, InvalidKey: 123 };", { code: "explicit_members" }],
     ] as const) {
