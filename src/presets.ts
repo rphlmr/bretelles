@@ -9,6 +9,7 @@ import { definePreset } from "./plugins.ts";
 import { noJsx, noProductEffects } from "./react.ts";
 import { maxParameters, namedOptions } from "./signatures.ts";
 
+export { electronIpc, type ElectronIpcOptions } from "./presets/electron.public.ts";
 export { hosts, type HostScope } from "./presets/hosts.public.ts";
 export { layers, type LayersOptions } from "./presets/layers.public.ts";
 export {
@@ -39,7 +40,8 @@ const HeadlessFeaturesSchema = z.strictObject({
 });
 
 /**
- * Forbid JSX and direct React, React DOM, @xstate/react and Electron imports, including types, under the selected roots.
+ * Forbid JSX and direct React, React DOM, XState React bindings and Electron imports, including types, under the selected roots.
+ * Workspace exports into those roots must resolve to public entries. Other package exports stay independent.
  * The whole project uses named *.public entries, no public type renames, strict kebab-case paths,
  * explicit contract groups and named options for 3+ parameters or optional TypeScript inputs.
  * A complete layout keeps its own ownership roots and may narrow the public entry selector.
@@ -64,8 +66,15 @@ export function headlessFeatures(options: HeadlessFeaturesOptions = {}) {
       defineRules("forbid-import", {
         "headless/dependencies": {
           from,
-          target: imports({ packages: ["react", "react-dom", "electron", "@xstate/react"] }),
+          target: imports({
+            packages: ["react", "react-dom", "electron", "@xstate/react", "@xstate/store-react"],
+          }),
           message: "Move UI bindings to the host. Expose a headless operation to its callers.",
+        },
+        "headless/private-exports": {
+          target: imports({ resolution: "package_export", to: files({ under, role: "internal" }) }),
+          message:
+            "Point the workspace export at a *.public entry. Keep feature internals private.",
         },
       }),
     ],

@@ -119,6 +119,7 @@ async function run(options: CheckerOptions) {
   if (values.help) {
     const intro = options.configName
       ? `Usage: bretelles init [--headless] [--react]
+       bretelles presets [name | extend] [--json]
        bretelles check [options] [path ...]
 
 Use init --headless for UI-independent features in src/features. Add --react for React effects.

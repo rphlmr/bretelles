@@ -1,4 +1,4 @@
-# Headless features
+# Architecture presets
 
 A feature owns an operation that can run without a screen. A renderer,
 CLI or server calls its public API. The feature keeps its state, policy
@@ -24,10 +24,26 @@ presets in declaration order. Duplicate source checks are configuration
 errors. For a shared local policy, `definePreset` accepts `rules` and a
 synchronous `rulesFor` factory for checks that need the current inventory.
 
-## What the starter checks
+Use `bretelles presets` to list the built-ins and `bretelles presets hosts`
+for one example. Add `--json` for structured output. These commands work
+without loading project code. Use `bretelles presets extend` to build a
+reusable local policy.
+
+## headlessFeatures()
+
+Keep business operations independent of the UI and expose a small public API.
+
+```ts
+import { defineProject } from "bretelles";
+import { headlessFeatures } from "bretelles/presets";
+
+export default defineProject({
+  presets: [headlessFeatures({ under: "src/features" })],
+});
+```
 
 - **Inside `under`**, `headlessFeatures()` rejects JSX and direct imports
-  from React, React DOM, Electron and `@xstate/react`, including type imports
+  from React, React DOM, Electron, `@xstate/react` and `@xstate/store-react`, including type imports
   and package subpaths. Move bindings to a host. Set `under` to a directory
   or a list of directories. It defaults to `src/features`.
 - **Across the project**, only named `*.public.*` modules are public.
@@ -44,19 +60,6 @@ synchronous `rulesFor` factory for checks that need the current inventory.
   Arrays, callables and class instances are positional values. Review
   callback signatures imposed by a framework. Use `reviewInterface(name, kind)`
   only for interfaces owned by another caller.
-- **Workflows** are opt-in through `workflows({ under })`, included by
-  `init --headless`. A `workflow.public.ts` file marks its owner. Move direct
-  network calls and timers in that owner behind injected ports. Keep direct
-  XState imports out of **all** public entries under these roots, even
-  without a marker. Change `marker` for another filename. Add
-  `publicUnder` to check more public APIs. Set `dependencies: []` for a closed
-  workflow that imports only its own files and external `xstate`, or list
-  extra packages and workspace exports. Omitting `dependencies` leaves
-  imports open to the other checks.
-- **React hosts** get `react()` with `--react`. Use named React imports and
-  handle work in events, loaders or subscriptions. For a necessary external
-  binding, narrow `react({ from: files({ except: ["src/clock/binding.ts"] }) })`
-  to the reviewed adapter and test its cleanup.
 
 The starter adds `under` to its feature roots. A full `layout` controls
 ownership itself. Declare matching roots there and set `publicEntries` to
@@ -64,36 +67,142 @@ ownership itself. Declare matching roots there and set `publicEntries` to
 one public entry and its closest private sibling. A path filter limits
 reported findings while the checker still builds the full graph.
 
-## Isolate local host code
+A workspace export into these feature roots must also point at a public
+entry. Exports outside the roots follow the project's package policy.
+Use `hosts()` for local host directories and `workflows()` for workflow
+owners. The `--headless` starter includes both `headlessFeatures()` and
+`workflows()`.
 
-Import checks on packages cannot identify every local UI helper. Specify
-which directories are hosts and which are shared. Each host can use shared
-operations. Shared code cannot import a host, and hosts cannot import one
-another. Keep the roots disjoint. Only listed scopes participate.
+## workflows()
+
+Keep XState private and move network calls and timers out of marked workflows.
 
 ```ts
 import { defineProject } from "bretelles";
-import { headlessFeatures, hosts, react, workflows } from "bretelles/presets";
+import { workflows } from "bretelles/presets";
+
+export const entries = { under: "src/features", marker: "workflow.public.ts" };
+export default defineProject({
+  presets: [workflows({ ...entries, dependencies: [] })],
+});
+```
+
+The `workflow.public.ts` marker identifies its owner. Inject I/O through
+ports. Let the machine own delays and retries. The check covers network
+globals, global timers and runtime imports of Node timers. All public
+entries under `under` must keep direct `xstate` and `@xstate/react` imports
+private, even without a marker. Change `marker` for another filename.
+Use `publicUnder` for additional public roots, such as a renderer.
+The renderer can still subscribe to a store with `@xstate/store-react`.
+
+With `dependencies: []`, a workflow may import its own files and external
+`xstate`. List other allowed packages or workspace exports when needed.
+Omitting `dependencies` leaves imports open to the other checks.
+
+### Check the inferred API
+
+An actor returned by a private helper can leak through an inferred return
+type. For TypeScript projects with a marked workflow, add this test beside
+the config above and run `node --test workflow-api.test.ts` in the normal
+check. Share just the entry selector with the source preset.
+
+```ts
+// workflow-api.test.ts
+import { testDeclarations } from "bretelles/testing";
+import { entries } from "./bretelles.config.ts";
+
+testDeclarations({ entries, allowPackages: [] });
+```
+
+The test emits declarations in memory and follows reachable files.
+Permit only external packages intended for consumers in `allowPackages`.
+Keep XState private even when the implementation imports it. The test
+requires resolvable types, uses strict TypeScript with bundler resolution
+and fails if no entry matches. It runs separately from the source scan.
+Check a working API that returns business data. Temporarily return the
+actor instead and expect a path from the public entry to `xstate`.
+Use a behavioral test for late results after cancellation.
+
+## react()
+
+Keep product effects out of React hosts.
+
+```ts
+import { defineProject } from "bretelles";
+import { react } from "bretelles/presets";
+
+export default defineProject({ presets: [react()] });
+```
+
+Use named React imports and handle work in events, loaders or subscriptions.
+For a necessary external binding, import `files` from `bretelles` and use
+`react({ from: files({ except: ["src/clock/binding.ts"] }) })`.
+Keep the exception specific to the reviewed adapter and test its cleanup.
+The `--react` flag includes this preset.
+
+## hosts()
+
+Separate Desktop, CLI, MCP and server code while sharing application operations.
+
+```ts
+import { defineProject } from "bretelles";
+import { headlessFeatures, hosts, workflows } from "bretelles/presets";
 
 const under = "src/features";
 export default defineProject({
   presets: [
     headlessFeatures({ under }),
     workflows({ under }),
-    react(),
     hosts({
-      features: { under, shared: true },
-      renderer: { under: "src/renderer", packages: ["react", "react-dom"] },
+      application: { under, shared: true },
+      desktop: { under: ["src/desktop", "src/renderer"], packages: ["electron", "react", "react-dom"] },
       cli: { under: "src/cli" },
+      mcp: { under: "src/mcp" },
+      server: { under: "src/server" },
     }),
   ],
 });
 ```
 
-Keep the orders example green. Then import a renderer module from the
-CLI and expect `hosts/renderer`. Move the shared decision into the feature.
+Keep the roots disjoint. Only listed scopes participate. Each host can use
+shared operations. Shared code cannot import a host, and hosts cannot import
+one another, even through type imports or resolved aliases. Reserve host
+packages and their subpaths with `packages`. Remove hosts the project lacks.
 
-## Compare a preset with its rules
+The CLI, MCP tool and desktop adapter can all import
+`../features/orders/quote.public.ts`. Import a renderer module from the
+CLI and expect `hosts/desktop`. Move the shared decision into the feature.
+Use `electronIpc()` for IPC owners within Desktop. Test which operations
+each host actually exposes, including denied requests.
+
+## electronIpc()
+
+Reserve Electron IPC handlers, the preload bridge and IPC calls for named owners.
+
+```ts
+import { defineProject } from "bretelles";
+import { electronIpc } from "bretelles/presets";
+
+export default defineProject({
+  presets: [
+    electronIpc({
+      under: ["src/desktop", "src/renderer"],
+      ipcMain: ["src/desktop/main/channels.ts"],
+      contextBridge: ["src/desktop/preload/bridge.ts"],
+      ipcRenderer: ["src/desktop/preload/transport.ts"],
+    }),
+  ],
+});
+```
+
+Grant exact files inside the selected roots. Omitted grants stay closed.
+Use named runtime imports. An opaque load or default import cannot prove
+which capability it uses. Keep channel names, request validation, dispatch
+permissions and product-specific bridge restrictions in the project.
+
+## operationRegistry()
+
+Require runtime registration of feature operation declarations.
 
 Suppose `operationsFor` binds a feature to a runtime. Each declaration
 belongs in an `operations.public.ts` file. A registry must import the
@@ -151,7 +260,9 @@ from `bretelles` as `target`. Set `when: "registry-exists"` only when a
 checkout can legitimately omit the registry. The check proves an import
 exists. Exercise the registered handler through a real caller as well.
 
-## Add layers only where they exist
+## layers()
+
+Keep the domain and application independent of technical adapters.
 
 For `server/orders/domain`, `server/orders/application` and
 `server/orders/adapters`, map ownership explicitly.
@@ -183,7 +294,9 @@ and listed packages. Use ports. Keep adapters private and declare the exact
 `allowWiring` edges composition needs. Omit `infrastructure` from both
 lists when that layer does not exist.
 
-## Verify a portable module
+## portableModule()
+
+Restrict a module to an explicit file set and its declared external dependencies.
 
 Share one list between the import check and a real isolated consumer.
 
@@ -204,6 +317,39 @@ and `testConsumer` from `bretelles/testing`. Call
 `testConsumer(pricing, { entry: "fixtures/consumer.ts", runtime: "node" })`.
 The fixture runs at the temporary project root. Import the public operation
 and assert its result. Use `testDeclarations` to inspect inferred public types.
+
+## Extend a preset
+
+Add one project rule alongside existing presets or share the combination with `definePreset`.
+
+```ts
+import { definePreset, defineProject, defineRules, files } from "bretelles";
+import { headlessFeatures, workflows } from "bretelles/presets";
+
+const under = "src/features";
+export const shop = definePreset({
+  extends: [headlessFeatures({ under }), workflows({ under })],
+  rules: [
+    defineRules({
+      "shop/orders-network": {
+        kind: "forbid-global",
+        from: files({ under: "src/features/orders" }),
+        names: ["fetch"],
+        message: "Pass the orders client to the operation.",
+      },
+    }),
+  ],
+});
+
+export default defineProject({ presets: [shop] });
+```
+
+The extension retains inherited ownership conventions, source checks and
+inventory-dependent rules. Matching import restrictions run in order,
+starting with the project's own rules, then the extension, then its parents.
+To change an individual setting, configure the parent before extending it.
+Register each rule ID and source check once. For independent local decisions,
+use `defineProject({ presets: [...], rules: [...] })` directly.
 
 ## Adopting a preset
 

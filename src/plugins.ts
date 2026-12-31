@@ -18,6 +18,8 @@ export interface SourceCheck {
 }
 export type Group = RuleSet | SourceCheck;
 export interface Preset {
+  /** Apply these presets after the local rules, preserving their project conventions. */
+  readonly extends?: readonly Preset[];
   readonly rules: readonly Group[];
   /** Resolve inventory-dependent groups after the static groups, once per inspection. */
   readonly rulesFor?: (context: RuleContext) => readonly Group[];
@@ -37,8 +39,19 @@ export function sourceCheck(options: Options): SourceCheck {
 export function definePreset(preset: Preset): Preset {
   assertRecord(preset, "preset");
   if (!Array.isArray(preset.rules)) throw new Error("Provide a preset with a rules array.");
+  if ("extends" in preset && !Array.isArray(preset.extends))
+    throw new Error("Provide an array of presets in extends.");
   for (const key of Object.keys(preset)) {
-    if (!["rules", "rulesFor", "featuresIn", "publicEntries", "publicTypeAliases"].includes(key))
+    if (
+      ![
+        "extends",
+        "rules",
+        "rulesFor",
+        "featuresIn",
+        "publicEntries",
+        "publicTypeAliases",
+      ].includes(key)
+    )
       throw new Error(`Unknown preset option "${key}".`);
   }
   if ("rulesFor" in preset && !isSynchronous(preset.rulesFor))
@@ -49,6 +62,7 @@ export function definePreset(preset: Preset): Preset {
     throw new Error('Use "forbid" for preset publicTypeAliases.');
   return Object.freeze({
     ...preset,
+    ...(preset.extends && { extends: Object.freeze([...preset.extends]) }),
     ...("featuresIn" in preset && {
       featuresIn: parseDefinition(DirectoriesSchema, preset.featuresIn),
     }),
@@ -70,7 +84,17 @@ export function preparePresets(
   local: readonly Group[] | NonNullable<Preset["rulesFor"]>,
 ) {
   if (!Array.isArray(input)) throw new Error("Expected an array of presets.");
-  const presets = input.map(definePreset);
+  const presets: Preset[] = [];
+  const visiting = new Set<Preset>();
+  function include(preset: Preset) {
+    if (visiting.has(preset)) throw new Error("Circular preset inheritance in extends.");
+    const policy = definePreset(preset);
+    presets.push(policy);
+    visiting.add(preset);
+    for (const parent of policy.extends ?? []) include(parent);
+    visiting.delete(preset);
+  }
+  for (const preset of input) include(preset);
   if (typeof local === "function" && !isSynchronous(local))
     throw new Error("Provide a synchronous rule factory.");
 

@@ -44,6 +44,7 @@ testProject(defineProject({ presets: [headlessFeatures(), react()] }), {
           'import { shell } from "electron";',
           'import "react-dom/client";',
           'import "@xstate/react";',
+          'import "@xstate/store-react";',
         ].join("\n"),
         "src/renderer/list.tsx": 'import { useEffect } from "react";',
       },
@@ -54,6 +55,7 @@ testProject(defineProject({ presets: [headlessFeatures(), react()] }), {
         { file: operation, line: 4, code: "restricted_import", ruleId: "headless/dependencies" },
         { file: operation, line: 5, code: "restricted_import", ruleId: "headless/dependencies" },
         { file: operation, line: 6, code: "restricted_import", ruleId: "headless/dependencies" },
+        { file: operation, line: 7, code: "restricted_import", ruleId: "headless/dependencies" },
         {
           file: "src/renderer/list.tsx",
           line: 1,
@@ -63,6 +65,48 @@ testProject(defineProject({ presets: [headlessFeatures(), react()] }), {
       ],
     },
   ],
+});
+
+await test("workspace exports preserve private features and shared external contracts", () => {
+  const under = "packages/shop/src/features";
+  using fixture = createFixture({
+    files: {
+      "package.json": JSON.stringify({ workspaces: ["packages/shop", "packages/contracts"] }),
+      "packages/shop/package.json": JSON.stringify({
+        name: "@shop/features",
+        exports: {
+          ".": "./src/features/orders/list.public.ts",
+          "./types": "./src/features/orders/contract.ts",
+          "./store": "./src/features/orders/store.ts",
+        },
+      }),
+      "packages/contracts/package.json": JSON.stringify({
+        name: "@shop/contracts",
+        exports: { ".": "./contract.ts" },
+      }),
+      "packages/contracts/contract.ts": "export interface Product { id: string }",
+      [`${under}/orders/list.public.ts`]: 'import type { Product } from "@shop/contracts";',
+      [`${under}/orders/contract.ts`]: "export interface Order { id: string }",
+      [`${under}/orders/store.ts`]: "",
+      [cli]: [
+        'import "@shop/features";',
+        'import type { Order } from "@shop/features/types";',
+        'import "@shop/features/store";',
+      ].join("\n"),
+    },
+  });
+  const input = { root: fixture.root, scope: [cli, under] };
+  assert.deepEqual(defineProject({}).inspect(input).issues, []);
+  const project = defineProject({ presets: [headlessFeatures({ under })] });
+  assert.deepEqual(
+    project
+      .inspect(input)
+      .issues.map((issue) => [issue.file, issue.line, "ruleId" in issue && issue.ruleId]),
+    [
+      [cli, 2, "headless/private-exports"],
+      [cli, 3, "headless/private-exports"],
+    ],
+  );
 });
 
 testLayout(
@@ -217,11 +261,16 @@ testProject(
   }),
   {
     name: "a layered feature wires private adapters only at composition",
-    valid: [server, { ...workspace, [store]: 'import "@shop/data";' }],
+    valid: [
+      server,
+      { ...workspace, [store]: 'import "@shop/data";', [start]: 'import "@shop/data";' },
+    ],
     invalid: [
       {
         files: {
           ...server,
+          [start]: 'import "../orders/adapters/spare.js";',
+          "server/orders/adapters/spare.ts": "",
           [domain]: 'import "node:fs";\nimport "../application/price.js";',
           [service]: 'import type { Client } from "pg";\nimport "../adapters/store.js";',
           [store]: "",
@@ -229,6 +278,7 @@ testProject(
           "server/orders/help.ts": 'import "../data/infrastructure/connect.public.js";',
         },
         at: [
+          { file: start, line: 1, code: "private_import" },
           {
             file: "server/orders/adapters/client.public.ts",
             line: 1,
@@ -248,8 +298,13 @@ testProject(
         ],
       },
       {
-        files: { ...workspace, [store]: 'import "@shop/data/raw";\nimport "@shop/data/driver";' },
+        files: {
+          ...workspace,
+          [store]: 'import "@shop/data/raw";\nimport "@shop/data/driver";',
+          [start]: 'import "@shop/data/driver";',
+        },
         at: [
+          { file: start, line: 1, code: "restricted_import", ruleId: "layers/adapters" },
           {
             file: store,
             line: 1,
@@ -289,7 +344,7 @@ testProject(marked, {
       [workflow]: 'import "./machine.js";',
       [machine]:
         'import "xstate"; import "@shop/contracts/orders"; function load(fetch) { return fetch(url); }',
-      [api]: 'import "./observe.js";',
+      [api]: 'import "./observe.js"; import { useSelector } from "@xstate/store-react";',
       "src/renderer/observe.ts": 'import "@xstate/react";',
       "src/features/orders/history/list.public.ts": "fetch(url);",
     },
@@ -328,6 +383,29 @@ testProject(marked, {
       at: [
         { file: machine, line: 1, code: "restricted_import", ruleId: "workflow/portable" },
         { file: machine, line: 2, code: "restricted_import", ruleId: "workflow/portable" },
+      ],
+    },
+  ],
+});
+
+testProject(defineProject({ presets: [workflows({ under: "src/features" })] }), {
+  name: "open workflow dependencies still keep timing inside the machine",
+  valid: [
+    {
+      [workflow]: 'import "./machine.js";',
+      [machine]: 'import { setup } from "xstate"; import type { TimerOptions } from "node:timers";',
+    },
+  ],
+  invalid: [
+    {
+      files: {
+        [workflow]: 'import type { ActorRef } from "xstate";',
+        [machine]: 'import { setTimeout as delay } from "node:timers/promises";\nimport "timers";',
+      },
+      at: [
+        { file: machine, line: 1, code: "restricted_import", ruleId: "workflow/timers" },
+        { file: machine, line: 2, code: "restricted_import", ruleId: "workflow/timers" },
+        { file: workflow, line: 1, code: "restricted_import", ruleId: "workflow/api" },
       ],
     },
   ],

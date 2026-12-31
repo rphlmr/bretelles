@@ -38,6 +38,8 @@ const effects = [
   "clearTimeout",
   "setInterval",
   "clearInterval",
+  "setImmediate",
+  "clearImmediate",
   "navigator.sendBeacon",
 ];
 
@@ -68,9 +70,18 @@ export function workflows(options: WorkflowsOptions) {
           message: (name) => `Inject the effect through a port instead of using global ${name}.`,
         },
       });
-      if (!dependencies) return [globals];
+      const timers = defineRules("forbid-import", {
+        "workflow/timers": {
+          from: workflow.files,
+          phase: "runtime",
+          target: imports({ packages: ["node:timers", "timers"] }),
+          message: "Let the machine own delays and retries. Inject the clock for tests.",
+        },
+      });
+      if (!dependencies) return [globals, timers];
       return [
         globals,
+        timers,
         defineRules("forbid-import", {
           "workflow/portable": {
             from: workflow.files,

@@ -37,7 +37,8 @@ const composition = (source: Source) => source.composition !== null;
 /**
  * Require matching by: "layer" roots in layout.ownership. The domain cannot import
  * application code or Node builtins. Neither layer may import adapters, composition,
- * selected infrastructure or listed packages. Wire private adapters with allowWiring.
+ * selected infrastructure or listed packages. Wire private adapters with allowWiring
+ * in their own workspace. Other workspaces must call a public operation.
  */
 export function layers(options: LayersOptions = {}) {
   const names = parseDefinition(LayersSchema, options);
@@ -74,9 +75,15 @@ export function layers(options: LayersOptions = {}) {
         },
         "layers/adapters": {
           kind: "forbid-import",
-          from: files({ except: [composition] }),
-          target: imports({ to: adapter, owner: "different" }),
-          message: "Use the feature's public operation or wire the adapter at composition.",
+          target: imports({
+            to: adapter,
+            anyOf: [
+              { resolution: "package_export" },
+              { owner: "different", from: files({ except: [composition] }) },
+            ],
+          }),
+          message:
+            "Wire the adapter at composition in its own workspace. Call the feature's public operation elsewhere.",
         },
       });
 

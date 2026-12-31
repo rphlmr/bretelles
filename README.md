@@ -23,6 +23,24 @@ command above. Init creates only the config and refuses to overwrite it.
 If you already have a check script, add `bretelles check` to it. Commit the
 config, manifest and lockfile. In CI, run `npm ci` and the same check as locally.
 
+## Find and extend presets
+
+List the installed policies, inspect a complete example or build a local
+extension. These commands use the [packaged guide](PRESETS.md) and work
+offline without evaluating the project's config.
+
+```sh
+npx --no-install bretelles presets
+npx --no-install bretelles presets hosts
+npx --no-install bretelles presets extend
+npx --no-install bretelles presets workflows --json
+```
+
+Use `presets` for shared decisions and `rules` for a specific local check.
+`definePreset({ extends: [headlessFeatures()], rules: [...] })` keeps the
+inherited conventions and adds your rules. Use `bretelles check --discover`
+to see which files and checks your project actually uses.
+
 ## Share business operations across a UI and a CLI
 
 Use `npx --no-install bretelles init --headless` for features whose business
@@ -77,8 +95,8 @@ Try importing `../features/orders/contract.ts` from the CLI. Expect
 `private_import`. Move the calculation back into `quote.public.ts` and
 call it from the CLI. Keep React and JSX in the renderer.
 
-Change `under` to match your feature roots. Use `hosts()` to isolate local
-host directories. See [Presets and rules](PRESETS.md) for what each preset
+Change `under` to match your feature roots. Use `hosts()` to isolate Desktop,
+CLI and MCP, and `electronIpc()` for desktop transports. See [Presets and rules](PRESETS.md) for what each preset
 checks, an equivalent hand-written policy, and how to migrate an existing project.
 
 ## See a boundary fail
