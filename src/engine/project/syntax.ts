@@ -1,70 +1,125 @@
-import * as ts from "typescript/ast";
 import type { Checker } from "typescript/sync";
+import * as ts from "typescript/ast";
 
-import type { Location, ObjectField, ObjectLiteral, Signature } from "../model/contract.public.ts";
-import { readComments } from "./comments.public.ts";
-import { createLocalUseReader } from "./local-uses.ts";
+import type { Location } from "../model/contract.ts";
+import type { Signature, SyntaxFacts, SyntaxRequest } from "../rules/contract.ts";
 import { createGlobalReader } from "./globals.ts";
 import { readSignature } from "./signatures.ts";
 
-type Locate = (node: ts.Node) => Location;
+export function readDirectives(source: ts.SourceFile, file: string) {
+  const comments: Location[] = [];
+  const { text } = source;
+  const starts = new Set<number>();
 
-function readObject(node: ts.ObjectLiteralExpression, locate: Locate): ObjectLiteral {
-  const fields = node.properties.map((field): ObjectField => {
-    const fieldName = "name" in field ? field.name : undefined;
-    const computed = Boolean(fieldName && ts.isComputedPropertyName(fieldName));
-    const key =
-      fieldName && ts.isComputedPropertyName(fieldName) ? fieldName.expression : fieldName;
-    const identifier = !!key && ts.isIdentifier(key);
-    const name =
-      key && (identifier || ts.isStringLiteralLikeNode(key) || ts.isNumericLiteral(key))
-        ? key.text
-        : null;
-    const kind = ts.isSpreadAssignment(field)
-      ? "spread"
-      : ts.isShorthandPropertyAssignment(field)
-        ? "shorthand"
-        : ts.isPropertyAssignment(field)
-          ? "property"
-          : ts.isMethodDeclaration(field)
-            ? "method"
-            : "accessor";
+  // A text match is only a candidate. Check the actual comment range against the parser's token.
+  for (const match of text.matchAll(/\/[/*]\s*(?:oxlint|eslint)-disable\b/g)) {
+    // Consecutive comments can all precede the same token. Read that block just once.
+    if (!starts.has(match.index)) {
+      const token = ts.getTokenAtPosition(source, match.index);
 
-    return { ...locate(field), name, identifier, kind, computed };
-  });
-  return { ...locate(node), fields };
+      if (ts.isJsxText(token)) {
+        continue;
+      }
+
+      const { pos } = token;
+      starts.clear();
+
+      for (const range of ts.getLeadingCommentRanges(text, pos) ?? []) {
+        starts.add(range.pos);
+      }
+
+      for (const range of ts.getTrailingCommentRanges(text, pos) ?? []) {
+        starts.add(range.pos);
+      }
+    }
+
+    if (starts.has(match.index)) {
+      const { line, character } = source.getLineAndCharacterOfPosition(match.index);
+      comments.push({ file, line: line + 1, column: character + 1 });
+    }
+  }
+
+  return comments;
 }
 
+function readFields({
+  node,
+  markers,
+  locate,
+}: {
+  readonly node: ts.ObjectLiteralExpression;
+  readonly markers: readonly string[];
+  readonly locate: (node: ts.Node) => Location;
+}) {
+  function isMarker(property: ts.ObjectLiteralElementLike) {
+    return (
+      ts.isPropertyAssignment(property) &&
+      ts.isComputedPropertyName(property.name) &&
+      ts.isIdentifier(property.name.expression) &&
+      markers.includes(property.name.expression.text)
+    );
+  }
+
+  if (!node.properties.some(isMarker)) {
+    return [];
+  }
+
+  return node.properties
+    .filter((property) => !isMarker(property))
+    .map((property) => {
+      const name =
+        (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+        ts.isIdentifier(property.name)
+          ? property.name.text
+          : null;
+
+      return { ...locate(property), name };
+    });
+}
+
+/** Add optional fact collection to the existing import traversal. */
 export function createSyntaxReader({
   file,
+  request,
   source,
   checker,
   locate,
 }: {
-  file: string;
-  source: ts.SourceFile;
-  checker: Checker;
-  locate: Locate;
+  readonly file: string;
+  readonly request: SyntaxRequest;
+  readonly source: ts.SourceFile;
+  readonly checker: Checker;
+  readonly locate: (node: ts.Node) => Location;
 }) {
-  const localUses = createLocalUseReader({ source, checker, locate });
-  const globals = createGlobalReader({ checker, locate });
   const signatures: Signature[] = [];
-  const objects: ObjectLiteral[] = [];
+  const fields: (Location & { name: string | null })[] = [];
+  const { markers, maxParameters } = request;
+  const globals = request.globalKey
+    ? createGlobalReader({ couldMatch: request.globalKey, checker, locate })
+    : undefined;
+
   function visit(node: ts.Node) {
-    if (ts.isSignatureDeclaration(node)) signatures.push(readSignature({ node, checker, locate }));
+    if (
+      maxParameters !== undefined &&
+      ts.isSignatureDeclaration(node) &&
+      node.parameters.length > maxParameters
+    ) {
+      signatures.push(readSignature({ node, checker, locate }));
+    }
 
-    if (ts.isObjectLiteralExpression(node)) objects.push(readObject(node, locate));
+    if (markers.length && ts.isObjectLiteralExpression(node)) {
+      fields.push(...readFields({ node, markers, locate }));
+    }
 
-    globals.visit(node);
-    localUses.visit(node);
+    globals?.visit(node);
   }
-  function finish() {
+
+  function finish(): SyntaxFacts {
     return {
-      directExports: localUses.finish(),
-      comments: readComments(source, file),
+      fields,
       signatures,
-      objects,
-      globals: globals.finish(),
+      globals: globals?.finish() ?? [],
+      comments: request.comments ? readDirectives(source, file) : [],
     };
   }
 

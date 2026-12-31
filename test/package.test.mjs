@@ -1,426 +1,83 @@
-import assert from "node:assert/strict";
-import { cpSync, existsSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 
-import { config, createConsumer, success } from "./helpers/consumer.mjs";
-
-await test("Installed Bretelles package", async (t) => {
-  using app = createConsumer();
-  const { cwd, pkg, cli, run, write, types } = app;
-  const baseline = "architecture.baseline.json";
-  cpSync(new URL("./consumer/src", import.meta.url), join(cwd, "src"), { recursive: true });
-
-  await t.test("ships only the public SDK, CLI and adapters without project policy", () => {
-    const packed = readdirSync(join(cwd, "node_modules/bretelles"), { recursive: true });
-    assert.deepEqual(
-      packed.filter((file) =>
-        /(?:bretelles|oxlint)\.config|\.test\.|(^|[\\/])(?:scripts|bretelles|test)[\\/]/.test(file),
-      ),
-      [],
-    );
-    assert.equal(pkg.name, "bretelles");
-    assert.deepEqual(Object.keys(pkg.bin), ["bretelles"]);
-    assert.notEqual(pkg.private, true);
-    assert.equal(pkg.license, "MIT");
-    assert.ok(packed.includes("LICENSE"));
-    assert.ok(packed.includes("README.md"));
-    assert.deepEqual(Object.keys(pkg.exports), [
-      ".",
-      "./testing",
-      "./oxlint",
-      "./eslint",
-      "./bun",
-      "./plugin",
-      "./files",
-      "./signatures",
-    ]);
-    assert.match(success(cli("--help")), /bretelles\.config\.ts.*oxlint\.config\.ts/);
-    const missing = cli("check");
-    assert.equal(missing.status, 2);
-    assert.match(missing.stderr, /bretelles\.config\.ts.*oxlint\.config\.ts/);
-    assert.equal(success(run(["src/composition/main.ts"])).trim(), "250");
-  });
-
-  await t.test(
-    "only the chosen config in the calling directory supplies Bretelles rules",
-    (context) => {
-      const native = "oxlint.config.ts";
-      context.after(() => unlinkSync(join(cwd, native)));
-      write(native, "export default { rules: [] };");
-      const missing = cli("rules");
-      assert.equal(missing.status, 2);
-      assert.match(missing.stderr, /"bretelles" export.*oxlint\.config\.ts/);
-
-      write(native, 'export const bretelles = { rules: "invalid" };');
-      assert.equal(cli("check").status, 2);
-      write(
-        native,
-        'import {oxlint} from "bretelles/oxlint"; export const bretelles = {linters:[oxlint({inline:{guideline:"Inline."}})]};',
-      );
-      write("src/oxlint.config.ts", 'throw new Error("Do not load the scan target.");');
-      context.after(() => unlinkSync(join(cwd, "src", native)));
-      success(cli("explain", "--root", "src"));
-      assert.match(success(cli("rules")), /oxlint\/inline/);
-
-      write(
-        config,
-        'import {oxlint} from "bretelles/oxlint"; export default { strict:false, linters:[oxlint({local:{guideline:"Local."}})] };',
-      );
-      context.after(() => unlinkSync(join(cwd, config)));
-      assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, [
-        { name: "oxlint/local", linter: "oxlint", guideline: "Local." },
-      ]);
-      write(native, 'throw new Error("Do not evaluate an unrelated linter config.");');
-      write(
-        config,
-        'import {eslint} from "bretelles/eslint"; export default {linters:[eslint({local:{guideline:"Local."}})]};',
-      );
-      assert.match(success(cli("rules")), /eslint\/local/);
-    },
+test("an installed project uses the public API and CLI without a linter", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "bretelles-app-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const [archive] = JSON.parse(
+    execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", cwd], {
+      encoding: "utf8",
+    }),
   );
-
-  await t.test("keeps agent-facing JSDoc in the installed declarations", () => {
-    const dist = join(cwd, "node_modules/bretelles/dist");
-
-    for (const [module, symbol] of [
-      ["plugin/define", "definePlugin"],
-      ["plugin/define", "defineRule"],
-      ["plugin/project.public", "onProject"],
-      ["plugin/imports", "onImport"],
-      ["plugin/graph.public", "findCycles"],
-      ["plugin/graph.public", "cycleFiles"],
-      ["plugin/scope.public", "importers"],
-      ["plugin/contract", "relatedFiles"],
-      ["plugin/references.public", "referenceFiles"],
-      ["checks/consumers", "consumerTargets"],
-      ["plugin/references.public", "findReferenceIssues"],
-      ...["crossesBoundary", "readModule", "resolveImport", "getExports", "getReferences"].map(
-        (name) => ["plugin/modules.public", name],
-      ),
-      ["plugin/define", "defineRules"],
-      ["plugin/local", "onEach"],
-      ["checks/site.public", "importsRuntime"],
-      ["plugin/dependencies", "firstMatchingImport"],
-      ["plugin/dependencies", "importsFrom"],
-      ["checks/signatures", "mayHaveExternalSignature"],
-      ["checks/missing", "missingImports"],
-      ["checks/references", "referencedOnce"],
-      ["plugin/dependencies", "noImports"],
-      ["plugin/dependencies", "noRuntimeImport"],
-      ["checks/consumers", "exportsUsedOnlyBy"],
-      ["engine/project/source-globs.public", "importsOnly"],
-      ["plugin/dependencies", "onlyImportedBy"],
-      ["plugin/dependencies", "onlyImports"],
-      ["checks/import-targets", "ModuleTarget"],
-      ["plugin/local", "noForwarding"],
-      ["plugin/local", "noGlobals"],
-      ["plugin/dependencies", "importsAcross"],
-      ["plugin/dependencies", "publicEntries"],
-      ["checks/files", "requireFiles"],
-      ["checks/cycles", "noCycles"],
-      ["engine/model/contract.public", "indirect"],
-      ["engine/project/source-globs.public", "pathsOnly"],
-      ["project", "selectedModules"],
-      ["config", "defineBretelles"],
-      ["engine/scan.public", "treatRootAsPackage"],
-      ["engine/project/source-globs.public", "analyze"],
-      ["project", "imports"],
-      ["engine/model/contract.public", "signatures"],
-      ["diagnostics", "guideline"],
-      ["linters/adapter.public", "denyWarnings"],
-      ["definitions/testing.public", "runLint"],
-      ...["oxlint", "eslint", "bun"].map((name) => [`adapters/${name}`, name]),
-    ]) {
-      const declarations = readFileSync(join(dist, `${module}.d.ts`), "utf8");
-      const documented = Array.from(
-        declarations.matchAll(/\/\*\*(?:(?!\*\/)[\s\S])+\*\/\s*([^\n]+)/g),
-      );
-      assert.ok(
-        documented.some((match) => new RegExp(`\\b${symbol}\\b`).test(match[1])),
-        `Missing documentation for ${module}.${symbol}`,
-      );
-    }
-  });
-
-  await t.test(
-    "exposes typed native helpers in the archive without requiring a linter for discovery",
-    () => {
-      write(
-        config,
-        `
-import { defineBretelles } from "bretelles";
-import { eslint } from "bretelles/eslint";
-import { definePlugin, defineRules, onEach, exportsUsedOnlyBy, firstMatchingImport, noRuntimeImport, noCycles, onlyImportedBy } from "bretelles/plugin";
-import { childFolder } from "bretelles/files";
-import { mayHaveExternalSignature } from "bretelles/signatures";
-
-const cart = defineRules({
-  "checkout": {
-    guideline: "Ask for prices through the catalog contract.",
-    create: noRuntimeImport({ from: "src/cart/**", to: "src/catalog/service.ts", member: "createCatalogService" }),
-  },
-  "view": {
-    guideline: "Build the catalog service in composition.",
-    create: onlyImportedBy("src/catalog/service.ts", "src/composition/**"),
-  },
-});
-const architecture = defineRules({
-  "consumers": {
-    guideline: "Keep helpers under tests.",
-    create: exportsUsedOnlyBy({ from: "src/**", by: "tests/**" }),
-  },
-  "cycles": {
-    guideline: "Extract a shared module.",
-    create: noCycles({ groupBy: file => childFolder("src", file), includeTypes: true }),
-  },
-  "signatures": {
-    guideline: "Use a named input.",
-    create: onEach("signatures", s => s.count >= 3 && !mayHaveExternalSignature(s) ? "Too many parameters." : undefined),
-  },
-});
-const sources = { importsOnly: ["tests/**"] };
-export const plugin = definePlugin({ name: "app", sources, rules: [...firstMatchingImport(cart), ...architecture] });
-export default defineBretelles({linters: [eslint()] });
-`,
-      );
-      write(
-        "eslint.config.mjs",
-        'import {plugin} from "./bretelles.config.ts"; export default [{plugins:{app:plugin}}];',
-      );
-      success(types());
-      assert.match(
-        success(cli("rules", "eslint/app/view")),
-        /Build the catalog service in composition/,
-      );
-      assert.equal(JSON.parse(success(cli("rules", "--json"))).rules.length, 6);
-      assert.match(
-        success(cli("rules", "eslint/app/checkout")),
-        /Ask for prices through the catalog contract/,
-      );
-      unlinkSync(join(cwd, "eslint.config.mjs"));
-    },
+  const write = (file, text) => writeFileSync(join(cwd, file), text);
+  write("package.json", '{"private":true,"type":"module"}');
+  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+  execFileSync(
+    "npm",
+    [
+      "install",
+      "--prefer-offline",
+      "--ignore-scripts",
+      "--no-fund",
+      "--no-audit",
+      `./${archive.filename}`,
+      `@types/node@${manifest.devDependencies["@types/node"]}`,
+    ],
+    { cwd },
   );
-
-  await t.test(
-    "only registered Bretelles plugins contribute advice, including across flat config entries",
-    (context) => {
-      const file = "eslint.config.mjs";
-      context.after(() => unlinkSync(join(cwd, file)));
-      write(
-        config,
-        'import {eslint} from "bretelles/eslint"; export default {strict:false, linters:[eslint()]};',
-      );
-      write(
-        file,
-        `
-      import {definePlugin,defineRules} from "bretelles/plugin";
-      const rules = defineRules({page: {guideline:"Use the router.",create(){throw new Error("No visitors during discovery.");}}});
-      const unused = definePlugin({name:"unused",rules});
-      const ordinary = {meta:{name:"ordinary"},rules:{},guidelines:unused.guidelines};
-      const active = definePlugin({name:"owned",sources:{from:"git"},rules});
-      export default await Promise.resolve([
-        {plugins:{ordinary}},
-        {plugins:{shop:active}},
-        {files:["**/*.js"],plugins:{shop:active}},
-      ]);
-    `,
-      );
-      assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, [
-        { name: "eslint/shop/page", linter: "eslint", guideline: "Use the router." },
-      ]);
-    },
+  const bin = join(cwd, "node_modules/.bin");
+  const check = (status, ...args) => {
+    const run = spawnSync(join(bin, "bretelles"), ["check", ...args], { cwd, encoding: "utf8" });
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    return run.stdout;
+  };
+  assert.match(check(0, "--help"), /bretelles.config.ts/);
+  check(2);
+  const init = () =>
+    spawnSync(join(bin, "bretelles"), ["init", "--react"], { cwd, encoding: "utf8" });
+  assert.equal(init().status, 0);
+  assert.equal(init().status, 2);
+  write("page.tsx", 'import { useEffect } from "react";');
+  assert.equal(JSON.parse(check(1, "--json")).issues[0].ruleId, "react/no-product-effects");
+  write(
+    "bretelles.config.ts",
+    [
+      ...Object.keys(manifest.exports).map((key) => `import "${key.replace(/^\./, "bretelles")}";`),
+      'import { defineProject } from "bretelles";',
+      'import { maxParameters } from "bretelles/signatures";',
+      'import { react } from "bretelles/presets";',
+      "export default defineProject({rules:[maxParameters({max:2})],presets:[react()]});",
+    ].join("\n"),
   );
-
-  await t.test("native plugin callbacks return typed, synchronous findings", () => {
-    const imports =
-      'import { onImport, onProject, findCycles, findReferenceIssues } from "bretelles/plugin";';
-    const valid = `
-      ${imports}
-      const options = { groupBy: (file: string) => file.split("/")[0], includeTypes: true, followReexports: true };
-      onImport(({ to, kind, phase }) =>
-        to.endsWith(".private.ts") ? [kind.toUpperCase(), phase.toUpperCase()].join(" ") : undefined);
-      onProject(({ project }) => findCycles(project, options));
-      onProject(function* ({ project }) {
-        yield* findReferenceIssues(project, {
-          from: "pages/**",
-          createdBy: { file: "api.ts", name: "definePage" },
-          in: { file: "app.ts", name: "routes" },
-          count: 1,
-        });
-      });
-    `;
-    write(config, valid);
-    success(types());
-    write(
-      config,
-      `${valid}
-      onProject(({ project }) => findCycles(project, options)
-        .filter(issue => issue.kind === "cycle")
-        .map(issue => ({ ...issue, message: issue.cycle.path.join(" -> ") })));
-    `,
-    );
-    success(
-      run([
-        "node_modules/typescript/bin/tsc",
-        "-p",
-        "tsconfig.json",
-        "--lib",
-        "ES2025,ESNext.Disposable",
-      ]),
-    );
-
-    const invalid = [
-      "onImport(() => true);",
-      "onImport(({ report }) => undefined);",
-      "onImport(async () => 'violation');",
-      "onProject(() => {});",
-      "onProject(async () => []);",
-      "onProject(() => [{ message: 'missing location' }]);",
-      "onProject(function* () { return ['lost']; });",
-      "onProject(({ report }) => []);",
-    ];
-    write(config, [imports, ...invalid].join("\n"));
-    const broken = types();
-    assert.notEqual(broken.status, 0);
-
-    for (const [index, call] of invalid.entries())
-      assert.ok(broken.stdout.includes(`${config}(${index + 2},`), `${call}\n${broken.stdout}`);
-  });
-
-  await t.test("requires a non-empty linter list and rejects the standalone API", () => {
-    const prefix =
-      'import { defineBretelles } from "bretelles"; import {oxlint} from "bretelles/oxlint";';
-
-    for (const options of ["{}", "{ linters: [] }", "{ linters: [oxlint({})], rules: [] }"]) {
-      write(config, `${prefix}export default defineBretelles(${options});`);
-      assert.notEqual(types().status, 0);
-      const invalid = cli("rules");
-      assert.equal(invalid.status, 2);
-      assert.match(invalid.stderr, /at least one linter|native plugin/);
-    }
-
-    write(config, `${prefix}export default defineBretelles({ linters: [oxlint({})] });`);
-
-    for (const args of [
-      ["--architecture"],
-      ["--ratchet"],
-      ["--base", "HEAD"],
-      ["--baseline", "init"],
-    ]) {
-      const result = cli("check", ...args);
-      assert.equal(result.status, 2);
-      assert.match(result.stderr, /Unknown option/);
-    }
-
-    assert.equal(existsSync(join(cwd, baseline)), false);
-    const removed = success(
-      run([
-        "--input-type=module",
-        "-e",
-        'import * as api from "bretelles"; import * as testing from "bretelles/testing"; console.log(JSON.stringify([...Object.keys(api),...Object.keys(testing)]));',
-      ]),
-    );
-
-    for (const name of [
-      "defineRule",
-      "defineRules",
-      "inspect",
-      "check",
-      "on",
-      "testProject",
-      "testRule",
-    ])
-      assert.ok(!JSON.parse(removed).includes(name));
-  });
-
-  await t.test("rules lists conventions without scanning files or running linters", () => {
-    write(
-      config,
-      'import {oxlint} from "bretelles/oxlint"; export default {strict:false, linters:[oxlint({})]};',
-    );
-    assert.deepEqual(JSON.parse(success(cli("rules", "--json"))), { rules: [] });
-    write(
-      config,
-      'import {oxlint} from "bretelles/oxlint"; export default {sources:{include:["no-matches/**"]},linters:[oxlint({"no-console":{guideline:"Use the logger."}})]};',
-    );
-    assert.deepEqual(JSON.parse(success(cli("rules", "--json"))).rules, [
-      { name: "oxlint/no-console", linter: "oxlint", guideline: "Use the logger." },
-      {
-        name: "bretelles/no-lint-disable",
-        guideline: "Fix the cause of the lint finding. Remove the suppression directive.",
-      },
-    ]);
-    assert.match(success(cli("rules", "oxlint/no-console")), /Use the logger/);
-    assert.equal(cli("rules", "shop/typo").status, 2);
-    assert.equal(cli("rules", "shop/view", "another").status, 2);
-  });
-
-  await t.test("reports missing linters and never runs them against an untrusted root", () => {
-    for (const [linter, label] of [
-      ["oxlint", "Oxlint"],
-      ["eslint", "ESLint"],
-    ]) {
-      write(
-        config,
-        `import { ${linter} } from "bretelles/${linter}";
-        export default {linters:[${linter}({})]};`,
-      );
-      const missing = cli("check", "src");
-      assert.equal(missing.status, 2);
-      assert.match(missing.stderr, new RegExp(`Install ${label}`));
-      assert.match(cli("check", "--root", "src").stderr, /trusted checkout/);
-    }
-  });
-
-  await t.test(
-    "combines linter results and identifies which instruction wins over native advice",
-    () => {
-      write(
-        config,
-        `
-      function linter(name, severity) {
-        const original = {message:"Promise returned. Add void to ignore.",help:"Ignore the result."};
-        const issue = {
-          linter:name,rule:"promises",severity,original,at:{file:"src/cart/contract.ts",line:1,column:1},
-          message:original.message,guideline:"Await the operation or return its promise.",
-        };
-        return {name,run:()=>({checked:1,failed:severity==="error",findings:[issue]})};
-      }
-      export default {linters:[linter("first","error"),linter("second","warning")]};
-    `,
-      );
-      const raw = cli("check", "--json");
-      assert.equal(raw.status, 1);
-      const data = JSON.parse(raw.stdout);
-      assert.deepEqual(
-        data.linters.map((linter) => linter.failed),
-        [true, false],
-      );
-      assert.equal(data.issues[0].original.help, "Ignore the result.");
-      assert.equal(data.issues[0].guideline, "Await the operation or return its promise.");
-      assert.equal(data.warnings[0].linter, "second");
-      const human = cli("check").stdout;
-      assert.match(
-        human,
-        /Native diagnostic \(context only\).*Add void.*\n  Project guideline \(takes precedence\).*Await the operation/,
-      );
-      assert.doesNotMatch(human, /Ignore the result/);
-    },
+  execFileSync(
+    join(bin, "tsc"),
+    ["--strict", "--module", "nodenext", "--noEmit", "--types", "node", "bretelles.config.ts"],
+    { cwd },
   );
-
-  await t.test(
-    "inspects import resolution without loading target config or running a linter",
-    () => {
-      write(
-        config,
-        'import {oxlint} from "bretelles/oxlint"; export default {linters:[oxlint({})]};',
-      );
-      write("src/bretelles.config.ts", 'throw new Error("Never execute the scan target.");');
-      success(cli("explain", "--root", "src"));
-      assert.equal(JSON.parse(success(cli("explain", "--json", "src/cart"))).sources.length, 2);
-      const trace = JSON.parse(success(cli("--trace-imports", "--json", "src/cart/contract.ts")));
-      assert.equal(trace.dependencies[0].target, "src/catalog/contract.ts");
-    },
+  mkdirSync(join(cwd, "app/src/orders"), { recursive: true });
+  mkdirSync(join(cwd, "app/src/basket"));
+  write("app/bretelles.config.ts", 'throw Error("untrusted policy");');
+  write("app/src/orders/service.ts", "export const save=()=>1;");
+  write(
+    "app/src/orders/api.public.ts",
+    'import {save} from "./service.ts"; export const submit=()=>save();',
   );
+  write("app/src/basket/page.ts", 'import {submit} from "../orders/api.public.ts"; submit();');
+  const scan = (status, ...args) => JSON.parse(check(status, "--root", "app", "--json", ...args));
+  assert.deepEqual(scan(0).issues, []);
+  write(
+    "app/src/basket/page.ts",
+    'import {save} from "../orders/service.ts";\n// oxlint-disable-next-line\nexport function submit(a,b,c){save()}\nimport {useEffect} from "react";',
+  );
+  assert.deepEqual(
+    scan(1)
+      .issues.map((i) => i.code)
+      .toSorted(),
+    ["lint_disable", "max_parameters", "private_import", "restricted_import"],
+  );
+  assert.ok(scan(1, "src/orders/service.ts").issues.some((i) => i.code === "private_import"));
 });

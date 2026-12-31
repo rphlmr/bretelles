@@ -1,130 +1,91 @@
 # Bretelles
 
-**Bretelles** (French for “suspenders”, pronounced [`/bʁə.tɛl/`](https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f5/Fr-bretelles.ogg/Fr-bretelles.ogg.mp3), like “bruh-TELL”) gives coding agents your team’s instructions for fixing lint errors.
+Check the architecture of a JavaScript or TypeScript project. Bretelles reads the whole
+dependency graph, even when reporting on one file. It runs independently of your linter.
 
-Your linter can tell an agent that a function takes too many parameters. Your team wants the
-agent to pass a single object with named properties and update every caller. Write that
-instruction once. The agent can read it before editing and sees it again when the rule fires.
+## Start with one feature
 
-```text
-src/cart.ts:1:24 [error] oxlint/max-params
-  Native diagnostic (context only)  Function 'addItem' has too many parameters (3). Maximum allowed is 2.
-  Project guideline (takes precedence)  Pass one object with named properties and update all callers.
-```
-
-Bretelles runs **Oxlint, ESLint or Bun** with the project's own configuration. Your
-linter controls which rules run, where they apply and how severe a finding is.
-
-## Install
+Use Node 24.24+ and install the standalone 0.2 release as a dev dependency.
+For a preview, install the supplied local tarball instead of the registry version.
 
 ```sh
-npm install -D bretelles
+npm install --save-dev --save-exact bretelles@0.2.0
+npx --no-install bretelles init --react
+npx --no-install bretelles check --discover
 ```
 
-Bretelles requires Node.js 24.24+ and uses the linter installed in your project.
+Omit `--react` outside React. Init writes only `bretelles.config.ts` in the current
+directory and refuses to overwrite it. Commit the policy and lockfile. Add
+`bretelles check` to your normal check alongside native lint, type checks and tests.
 
-## Give a rule a guideline
+The starter groups folders under src by feature. Import a neighbor's
+`catalog/api.public.ts` or `catalog/contract.ts` from `basket/page.ts`. Importing
+`catalog/service.ts` directly should fail with `private_import`. Verify both calls
+using your actual resolver and file extensions. Use `--explain` and `--trace-imports`
+to check ownership, packages and resolution before enforcing the policy.
 
-With Oxlint, write the instruction next to the setting in `oxlint.config.ts`.
+## Project policy
 
 ```ts
-// oxlint.config.ts
-import { defineConfig } from "oxlint";
-import { defineBretelles } from "bretelles";
-import { defineRules, oxlint } from "bretelles/oxlint";
+import { defineProject, defineRules, files } from "bretelles";
+import { maxParameters } from "bretelles/signatures";
+import { react } from "bretelles/presets";
 
-const { rules, guidelines } = defineRules({
-  "max-params": {
-    rule: ["error", { max: 2 }],
-    guideline: "Pass one object with named properties and update all callers.",
-  },
-  "no-debugger": "error",
-});
-
-export default defineConfig({ rules });
-export const bretelles = defineBretelles({ linters: [oxlint(guidelines)] });
-```
-
-Oxlint and your editor read the default export. Bretelles reads the named `bretelles` export
-from the same file.
-
-You can also [annotate existing rules](./LINTERS.md#annotate-an-existing-config) in any
-supported linter, including a project using JSON. Bretelles retains native findings even when they have no guideline.
-By default, [strict mode](./LINTERS.md#strict-mode) also rejects inline lint suppressions
-in checked JavaScript and TypeScript files.
-
-## Give agents a starting point
-
-Add these two sentences to your project's `AGENTS.md` or equivalent.
-
-> Before editing, run `npx --no-install bretelles rules` to read our conventions.
-> After editing, run `npx --no-install bretelles check <path>` on the affected files.
-
-`bretelles rules` works before the agent knows which files to change. It loads the
-project's instructions without scanning the codebase or running the linter.
-
-```sh
-npx --no-install bretelles rules oxlint/max-params
-npx --no-install bretelles check src/cart.ts
-npx --no-install bretelles check --json
-```
-
-In CI, run `bretelles check` from a package script to check the whole project. A violation
-exits with code 1. An invalid configuration or incomplete check exits with code 2.
-JSON keeps the original diagnostic, the guideline and the source location together.
-
-## Check a convention specific to your project
-
-Suppose a view imports the database directly. Your team wants data to come from a route
-loader. If a built-in rule already detects the import, attach a guideline to it. Otherwise,
-write the rule in a native plugin.
-
-```ts
-// lint/shop.ts
-import { definePlugin, defineRules, noImports } from "bretelles/plugin";
-
-const rules = defineRules({
-  "view-database": {
-    guideline: "Load data in the route loader and pass the result to the view.",
-    create: noImports({ from: "src/views/**", to: "src/server/db.ts" }),
-  },
-});
-
-export default definePlugin({
-  name: "shop",
-  sources: {},
-  rules,
+export default defineProject({
+  rules: [
+    maxParameters({ max: 2 }),
+    defineRules({
+      "orders/no-http": {
+        kind: "forbid-global",
+        from: files({ under: "src/orders/domain" }),
+        names: ["fetch"],
+        message: "Pass an order repository to the domain.",
+      },
+    }),
+  ],
+  presets: [react()],
 });
 ```
 
-Register the plugin in `oxlint.config.ts` and enable the rule. Keep the existing
-`export const bretelles = defineBretelles({ linters: [oxlint(guidelines)] })`.
+- Core checks include private imports, workspace exports, unresolved imports, cycles,
+  production dependencies on tests and inline lint suppressions. Explicitly approve
+  startup wiring with `defineWiring`. Use `layout` for ownership and `inventory:
+  { source: "git" }` for tracked and unignored new files.
+- Plugins provide `maxParameters`, `kebabCasePaths` and `explicitMembers` from
+  `bretelles/signatures`, `bretelles/paths` and `bretelles/contracts`. Choose one
+  owner for each check. Signature reviews are advisory for externally imposed calls.
+- `definePreset({ rules })` bundles rules. Project rules precede presets. Duplicate
+  source checks are errors. The React preset uses `noProductEffects` from
+  `bretelles/react` and requires named runtime imports. Narrow its scope with
+  `react({ from: files({ except: ["src/clock/binding.ts"] }) })` only for an
+  isolated external binding with tested cleanup.
+- Use `bretelles/testing` for fixture, layout, rule, adoption and consumer tests,
+  `bretelles/portability` for portable module contracts and `bretelles/adoption`
+  for comparing findings. `project.inspect({ root })` exposes sources, dependencies,
+  issues and reviews. Keep product-specific checks in the consumer.
 
-```ts
-export default defineConfig({
-  jsPlugins: ["./lint/shop.ts"],
-  rules: { ...rules, "shop/view-database": "error" },
-});
-```
+## Adoption
 
-Bretelles finds the guideline through `jsPlugins`. With only plugin rules, use `oxlint()`.
-The same plugin works with [`eslint()` and `bun()`](./LINTERS.md#register-a-plugin-once).
-`sources: {}` lets Bretelles follow imports across files. Checking `src/server/db.ts`
-also checks the views that import it. Each view keeps its native overrides. [See how Bretelles selects files](./PROJECT.md#check-a-path)
-and when it needs a full lint pass.
-For a rule with options, hooks or autofixes, [keep the complete native rule](./PLUGINS.md#use-a-native-rule).
+Run the CLI from a trusted directory. It executes that directory's config, including
+when inspecting another checkout with `--root`. Use `check --json` for automation.
+Exit 0 means success, 1 means violations or stale debt, 2 means invalid input or an
+incomplete scan. Run `check --help` for all modes.
 
-## Test your guidelines
+Compare the existing and proposed checks on real consumers and deliberate violations.
+For reviewed legacy debt, use `check --baseline init` once, commit the baseline,
+then run `check --ratchet --base <protected-sha>` in CI. Use `check --baseline prune`
+to remove resolved entries. The default check remains strict.
 
-[Run your plugin against sample files](./PLUGINS.md#test-a-native-rule) with `runLint` from
-`bretelles/testing`. Check that a forbidden import triggers the right instruction and an allowed
-import stays clean. Use your existing test runner and assertions.
+See [migration](MIGRATION.md) for the break from 0.1.
 
-## Guides
+Use `readImportSpecifiers([{ file, text }])` from `bretelles` for literal imports in a supplied batch of source files, including tests and declarations. It returns file, line, column and specifier, skips computed loads and reports syntax errors. Use the project graph for resolution and ownership.
 
-- [Configure your linter, warnings and human review](./LINTERS.md)
-- [Write native rules for imports, registrations and dependency cycles](./PLUGINS.md)
-- [Use the TypeScript SDK for project snapshots and source selection](./PROJECT.md)
-- [Build and test Bretelles](./CONTRIBUTING.md)
-
-<sub>[Pronunciation by Nicolas Vion](https://commons.wikimedia.org/wiki/File:Fr-bretelles.ogg), [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/deed.en), via Wikimedia Commons.</sub>
+A custom layout can supply `testFiles(file)` to replace the default test convention.
+The result applies to graph targets, implementation discovery and ownership markers.
+With `by: "layer"`, the directory named by `under` is a container by default.
+Adding `src/domain/` keeps `src/shop/` and `src/cart/` independent. For a single
+feature such as `under: "src/orders"`, set `root: "owner"` to group adjacent
+folders like `tasks/` and `log/` when a direct layer such as `domain/` contains
+an implementation. Without a direct layer those folders stay independent.
+For signatures, `reviewInterface(name, kind)` receives `function-type`, `method`,
+`call` or `construct`. Return true only for externally imposed signatures.

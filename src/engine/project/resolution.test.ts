@@ -39,14 +39,17 @@ await describe("workspace conditions", async () => {
 
     const initial = project.scan();
     assert.deepEqual(
-      initial.imports().map(({ target }) => target),
+      initial.dependencies.map(({ target }) => target),
       ["packages/labels/src/labels/api.ts", "packages/labels/src/labels/draft.test.ts"],
     );
-
+    assert.deepEqual(
+      initial.issues.map(({ code, file }) => [code, file]),
+      [["test_import", "apps/preview/src/font/use.ts"]],
+    );
     project.write(preview, conditionsConfig([]));
-    assert.equal(project.scan().imports()[1]?.target, "packages/labels/src/labels/api.ts");
+    assert.deepEqual(project.scan().issues, []);
     project.write(preview, conditionsConfig(["preview"]));
-    assert.deepEqual(project.scan().imports(), initial.imports());
+    assert.deepEqual(project.scan(), initial);
   });
 
   await it("should preserve the importer's Bundler conditions with and without a workspace link", () => {
@@ -71,8 +74,8 @@ await describe("workspace conditions", async () => {
     const linked = project.scan();
 
     for (const result of [unlinked, linked]) {
-      assert.equal(result.imports()[0]?.resolution, "package_export");
-      assert.equal(result.imports()[0]?.target, "packages/labels/src/labels/api.ts");
+      assert.deepEqual(result.issues, []);
+      assert.equal(result.dependencies[0]?.target, "packages/labels/src/labels/api.ts");
     }
   });
 
@@ -109,12 +112,11 @@ await describe("workspace conditions", async () => {
 
     for (const result of [unlinked, linked]) {
       assert.deepEqual(
-        result.imports().map((edge) => edge.kind),
-        ["import", "import", "require"],
+        result.issues.map(({ line, code }) => [line, code]),
+        [[2, "test_import"]],
       );
-
       assert.deepEqual(
-        result.imports().map(({ target }) => target),
+        result.dependencies.map(({ target }) => target),
         [
           "packages/labels/src/labels/contract.ts",
           "packages/labels/src/labels/fake.test.ts",
@@ -165,7 +167,11 @@ await describe("workspace conditions", async () => {
 
       for (const result of [unlinked, linked]) {
         assert.deepEqual(
-          result.imports().map(({ phase, resolution }) => [phase, resolution]),
+          result.issues.map(({ line, code }) => [line, code]),
+          [2, 3, 5, 6].map((line) => [line, "package_boundary"]),
+        );
+        assert.deepEqual(
+          result.dependencies.map(({ phase, resolution }) => [phase, resolution]),
           [
             ["type", "package_export"],
             ["runtime", "undeclared"],
@@ -176,13 +182,12 @@ await describe("workspace conditions", async () => {
             ["runtime", "package_export"],
           ],
         );
-        assert.equal(result.imports()[0]?.target, "packages/labels/src/labels/api.ts");
-        assert.equal(result.imports()[3]?.target, "packages/labels/src/labels/keys.ts");
-        assert.equal(result.imports()[6]?.target, "packages/labels/src/labels/keys.ts");
+        assert.equal(result.dependencies[0]?.target, "packages/labels/src/labels/api.ts");
+        assert.equal(result.dependencies[3]?.target, "packages/labels/src/labels/keys.ts");
+        assert.equal(result.dependencies[6]?.target, "packages/labels/src/labels/keys.ts");
       }
-
-      assert.equal(unlinked.imports()[1]?.target, null);
-      assert.equal(linked.imports()[1]?.target, "packages/labels/src/labels/api.ts");
+      assert.equal(unlinked.dependencies[1]?.target, null);
+      assert.equal(linked.dependencies[1]?.target, "packages/labels/src/labels/api.ts");
     });
   }
 
@@ -202,86 +207,34 @@ await describe("workspace conditions", async () => {
       "src/box/open.ts": 'import type { Key } from "#keys";\nimport "#keys";\nimport "#types";',
     });
 
-    const dependencies = project.scan().imports();
+    const { dependencies, issues } = project.scan();
 
     assert.equal(dependencies[0]?.target, "src/vault/contract.ts");
-    assert.equal(dependencies[1]?.target, "src/vault/key.ts");
-    assert.equal(dependencies[2]?.resolution, "missing");
-  });
-
-  await it("treats a dependency linked from another checkout like an installed package", () => {
-    using dependency = makeProject({
-      "package.json": JSON.stringify({
-        name: "kit",
-        exports: { "./plugin": { types: "./plugin.d.ts", import: "./plugin.js" } },
-      }),
-      "plugin.d.ts": "export interface Rule {} export declare const name: string;",
-      "plugin.js": "export const name = 'kit';",
-    });
-    using project = makeProject({
-      "package.json": '{"type":"module"}',
-      "node_modules/.keep": "",
-      "src/use.ts": 'import { name, type Rule } from "kit/plugin";',
-    });
-    symlinkSync(dependency.root, join(project.root, "node_modules/kit"), "junction");
-
-    const edges = project.scan().imports();
     assert.deepEqual(
-      edges.map(({ phase, resolution, target }) => [phase, resolution, target]),
-      [["runtime", "external", null]],
+      issues.map(({ line, code }) => [line, code]),
+      [
+        [2, "private_import"],
+        [3, "unresolved_import"],
+      ],
     );
   });
 
-  await it("keeps local package sources and relative links across the root visible", () => {
-    using sibling = makeProject({ "outside.ts": "export const key = 1;" });
-    using project = makeProject({
-      "node_modules/.keep": "",
-      "src/use.ts": 'import "local";\nimport "../sibling/outside.js";',
-      "src/local/package.json": '{"name":"local","main":"index.ts"}',
-      "src/local/index.ts": "export const title = 'local';",
-    });
-    symlinkSync(
-      join(project.root, "src/local"),
-      join(project.root, "node_modules/local"),
-      "junction",
-    );
-    symlinkSync(sibling.root, join(project.root, "sibling"), "junction");
-
-    const edges = project.scan().imports();
-    assert.equal(edges[0]?.resolution, "source");
-    assert.equal(edges[0]?.target, "src/local/index.ts");
-    assert.equal(edges[1]?.resolution, "outside");
-
-    const limited = project.scan({ files: ["src/use.ts"] });
-    assert.equal(limited.imports()[0]?.resolution, "outside");
-  });
-
-  await it("exposes the root package identity according to the project configuration", () => {
+  await it("should require an export when importing across the root package boundary", () => {
     using project = makeProject({
       ...makeWorkspace(),
-      "package.json": JSON.stringify({
-        name: "@studio/root",
-        workspaces: ["apps/*", "packages/*"],
-      }),
-      "apps/editor/src/use-root.ts": 'import "@studio/root";',
       "packages/labels/src/labels/title.public.ts": "export const title = 'test';",
       "src/title.public.ts": "export const fallback = '';",
       "src/home/load.ts": 'import "../../packages/labels/src/labels/title.public.js";',
       "apps/editor/src/font/other.ts": 'import "../../../../src/title.public.js";',
     });
 
-    const file = "src/home/load.ts";
-    const snapshot = project.scan();
-    assert.equal(snapshot.sources.get(file)?.workspace, "");
-    assert.equal(snapshot.sources.get("apps/editor/src/font/other.ts")?.workspace, "apps/editor");
-    const monorepo = project.scan({ treatRootAsPackage: false });
-    assert.equal(monorepo.sources.get(file)?.workspace, null);
-    assert.ok(monorepo.selected.has(file));
-    assert.equal(monorepo.sources.get("apps/editor/src/font/other.ts")?.workspace, "apps/editor");
-    assert.deepEqual(monorepo.selected, snapshot.selected);
-    const query = { from: "apps/editor/src/use-root.ts" };
-    assert.equal(snapshot.imports(query)[0]?.resolution, "undeclared");
-    assert.equal(monorepo.imports(query)[0]?.resolution, "external");
+    const { issues } = project.scan();
+
+    assert.deepEqual(
+      issues.map(({ code }) => code),
+      ["package_boundary", "package_boundary"],
+    );
+    assert.deepEqual(project.scan({ rootWorkspace: "container" }).issues, []);
   });
 });
 
@@ -304,7 +257,7 @@ await describe("mixed imports", async () => {
       ].join("\n"),
     });
 
-    const dependencies = project.scan().imports();
+    const { dependencies, issues } = project.scan();
     assert.deepEqual(
       dependencies.slice(0, repeats.length).map(({ line, target }) => [line, target]),
       repeats.map((_, index) => [index + 1, "apps/editor/src/font/palette.ts"]),
@@ -322,18 +275,18 @@ await describe("mixed imports", async () => {
     assert.deepEqual(dependencies[255]?.selections, [{ name: "title", phase: "runtime" }]);
     assert.deepEqual(dependencies[256]?.selections, [{ name: "Title", phase: "type" }]);
     assert.deepEqual(
-      dependencies.slice(-2).map((edge) => edge.resolution),
-      ["undeclared", "undeclared"],
+      issues.map(({ line, code }) => [line, code]),
+      [
+        [256, "test_import"],
+        [258, "package_boundary"],
+        [259, "package_boundary"],
+      ],
     );
-
     project.write(path, labelsManifest(true));
     const updated = project.scan();
-
+    assert.deepEqual(updated.issues, issues.slice(0, 1));
     assert.deepEqual(
-      updated
-        .imports()
-        .slice(-2)
-        .map(({ target }) => target),
+      updated.dependencies.slice(-2).map(({ target }) => target),
       ["packages/labels/src/labels/api.ts", "packages/labels/src/labels/api.ts"],
     );
   });
@@ -354,8 +307,16 @@ await describe("mixed imports", async () => {
       ].join("\n"),
     });
 
-    const dependencies = project.scan().imports();
+    const { dependencies, issues } = project.scan();
 
+    assert.deepEqual(
+      issues.map(({ line, code }) => [line, code]),
+      [
+        [1, "private_import"],
+        [2, "private_import"],
+        [3, "private_import"],
+      ],
+    );
     assert.deepEqual(
       dependencies.filter((edge) => edge.phase === "runtime").map((edge) => edge.selections),
       [
@@ -372,7 +333,7 @@ await describe("mixed imports", async () => {
     );
   });
 
-  await it("keeps both targets and the identity of non-analyzed files", () => {
+  await it("should keep test imports forbidden in both conditional targets of a workspace", () => {
     using project = makeProject({
       ...makeWorkspace(),
       "apps/editor/src/font/use.ts": 'import { type Title, title } from "@studio/labels";',
@@ -383,15 +344,12 @@ await describe("mixed imports", async () => {
       "packages/labels/src/labels/fixture.test.ts": "export type Title = string;",
     });
 
-    const snapshot = project.scan({ analyze: ["!**/*.test.ts"] });
-    const fixture = "packages/labels/src/labels/fixture.test.ts";
-    assert.equal(snapshot.imports({ phase: "type", member: "Title" })[0]?.target, fixture);
-    assert.equal(
-      snapshot.imports({ phase: "runtime", member: "title" })[0]?.target,
-      "packages/labels/src/labels/api.ts",
+    const { issues } = project.scan();
+
+    assert.deepEqual(
+      issues.map(({ code, target }) => [code, target]),
+      [["test_import", "packages/labels/src/labels/fixture.test.ts"]],
     );
-    assert.ok(!snapshot.files.has(fixture));
-    assert.equal(snapshot.sources.get(fixture)?.analyzed, false);
   });
 });
 
@@ -413,10 +371,12 @@ await describe("nested package scopes", async () => {
     using project = makeProject(files);
 
     for (const result of [project.scan(), project.scan({ files: Object.keys(files) })]) {
-      assert.equal(result.imports()[0]?.target, "src/billing/contract.ts");
-
-      assert.equal(result.imports()[1]?.target, "src/billing/calculate.ts");
-      assert.ok([...result.sources.values()].every(({ workspace }) => workspace === ""));
+      assert.deepEqual(
+        result.issues.map(({ line, code }) => [line, code]),
+        [[2, "private_import"]],
+      );
+      assert.equal(result.dependencies[1]?.target, "src/billing/calculate.ts");
+      assert.ok(result.sources.every(({ workspace }) => workspace === ""));
     }
   });
 });
@@ -439,11 +399,12 @@ await describe("workspace aliases", async () => {
         'import type { Title } from "@studio/labels";\nimport "@studio/labels";',
     });
 
-    const dependencies = project.scan().imports();
+    const { issues } = project.scan();
+
     assert.deepEqual(
-      dependencies.map((edge) => edge.resolution),
-      ["package_export", "undeclared"],
+      issues.map(({ line, code }) => [line, code]),
+      [[2, "package_boundary"]],
     );
-    assert.equal(dependencies[1]?.target, "packages/labels/src/labels/local.ts");
+    assert.equal(issues[0]?.target, "packages/labels/src/labels/local.ts");
   });
 });

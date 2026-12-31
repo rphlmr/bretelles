@@ -1,5 +1,11 @@
 # bretelles
 
+## 0.2.0
+
+### Minor Changes
+
+- Replace native linter adapters with a standalone TypeScript architecture checker. Migrate to project policies, opt-in rules and independent lint commands using MIGRATION.md.
+
 ## 0.1.1
 
 ### Patch Changes

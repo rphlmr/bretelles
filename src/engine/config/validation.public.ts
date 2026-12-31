@@ -1,6 +1,5 @@
-import { handleInvalidPromise } from "./sync.public.ts";
 import { types } from "node:util";
-import * as z from "zod";
+import { z } from "zod";
 
 /** Only data objects can stand for a policy with optional fields. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -13,14 +12,20 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-export { isSynchronous, handleInvalidPromise } from "./sync.public.ts";
+/** Do not run async functions, iterators or generators as synchronous policies. */
+export function isSynchronous(value: unknown): value is (...args: unknown[]) => unknown {
+  return (
+    typeof value === "function" &&
+    !types.isAsyncFunction(value) &&
+    !types.isGeneratorFunction(value)
+  );
+}
 
-/** Reject non-boolean predicate results before they can silently whitelist a dependency. */
-export function booleanResult(value: unknown, source: string): boolean {
-  if (typeof value === "boolean") return value;
-
-  handleInvalidPromise(value);
-  throw new TypeError(`Return a boolean from ${source}.`);
+/** A rejected configuration value must not overwrite the CLI's synchronous failure exit code. */
+export function handleInvalidPromise(value: unknown) {
+  if (types.isPromise(value)) {
+    void value.catch(() => undefined);
+  }
 }
 
 /** Inspect invalid data without invoking application getters a second time. */

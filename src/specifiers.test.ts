@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readImportSpecifiers } from "./index.ts";
+await test("inspect literal sites including tests and declarations without resolving imports", () => {
+  const files = [
+    {
+      file: "view.test.tsx",
+      text: 'import type { A } from "a";\nexport { b } from "b";\nconst c = import("c"); require("d");\n// require("comment")\nconst label = "import(x)"; import(computed);',
+    },
+    { file: "model.d.ts", text: 'type T = import("e").T;' },
+    { file: "local.js", text: 'function run(require){require("local");}' },
+  ];
+  assert.deepEqual(
+    readImportSpecifiers(files).map(({ file, line, specifier }) => [file, line, specifier]),
+    [
+      ["view.test.tsx", 1, "a"],
+      ["view.test.tsx", 2, "b"],
+      ["view.test.tsx", 3, "c"],
+      ["view.test.tsx", 3, "d"],
+      ["model.d.ts", 1, "e"],
+    ],
+  );
+  assert.throws(() => readImportSpecifiers([{ file: "broken.ts", text: "const =" }]), /broken.ts/);
+  assert.throws(() => readImportSpecifiers([...files, ...files]), /unique/);
+  assert.deepEqual(readImportSpecifiers([]), []);
+});

@@ -1,16 +1,15 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import * as z from "zod";
+import { z } from "zod";
 
 import {
   DirectoriesSchema,
   FileListSchema,
   PackageNameSchema,
-  ProjectPathSchema,
   SegmentSchema,
   SourceFileSchema,
-} from "../definitions/contract.public.ts";
+} from "../definitions/contract.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { readDeclarations } from "../engine/project/declarations.public.ts";
 import { localFile, RootSchema } from "./fixtures.ts";
@@ -21,23 +20,11 @@ const EntrySchema = z.strictObject({
 });
 const OptionsSchema = z.strictObject({
   root: RootSchema,
-  tsconfig: ProjectPathSchema.exactOptional(),
   entries: z.union([FileListSchema, EntrySchema]),
   allowPackages: z.array(PackageNameSchema).readonly().default([]),
 });
 
-interface Options {
-  /** Project that owns the public declarations. Defaults to the current directory. */
-  readonly root?: string;
-  /** Resolve compiler settings from the project's tsconfig or build config. Omit for the strict portability test. */
-  readonly tsconfig?: string;
-  /** Public entry paths, or directories and the exact filename to discover below them. */
-  readonly entries:
-    | readonly string[]
-    | { readonly under: string | readonly string[]; readonly marker: string };
-  /** External packages allowed to appear in the public types. Defaults to none. */
-  readonly allowPackages?: readonly string[];
-}
+type Options = z.input<typeof OptionsSchema>;
 
 function discover(root: string, group: z.output<typeof EntrySchema>) {
   const entries: string[] = [];
@@ -66,12 +53,9 @@ function discover(root: string, group: z.output<typeof EntrySchema>) {
   return [...new Set(entries)].toSorted();
 }
 
-/** A dependency outside the allowlist that a public type exposes to consumers. */
 export interface DeclarationLeak {
   readonly entry: string;
-  /** Declaration files leading from the selected entry to the dependency. */
   readonly route: readonly string[];
-  /** External module specifier that escaped the public API. */
   readonly specifier: string;
 }
 
@@ -85,13 +69,10 @@ export function inspectDeclarations(input: Options): DeclarationLeak[] {
     localFile(root, file);
   }
 
-  const tsconfig = options.tsconfig && localFile(root, options.tsconfig);
-  const graph = readDeclarations({ root, entries, tsconfig });
-
+  const graph = readDeclarations(root, entries);
   for (const file of graph.keys()) {
     localFile(root, file);
   }
-
   const leaks: DeclarationLeak[] = [];
 
   for (const entry of entries) {

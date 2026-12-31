@@ -1,7 +1,8 @@
-import { join, matchesGlob, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 
+import type { Dependency } from "../model/contract.ts";
 import type { Project, ProjectInput, ProjectServiceDependencies, Workspace } from "./adapter.ts";
-import { isOutsideRoot, isSource, parent } from "../ownership/contract.public.ts";
+import { contains, isSource, parent } from "../ownership/contract.ts";
 import { ManifestSchema } from "./adapter.ts";
 
 const generated = new Set([".cache", "coverage", "dist", "build", "out", ".next"]);
@@ -62,7 +63,7 @@ function readPackages({
   files,
   manifests,
   rootManifest,
-  treatRootAsPackage,
+  rootWorkspace,
   readManifest,
   signal,
 }: {
@@ -70,7 +71,7 @@ function readPackages({
   files: ReadonlySet<string>;
   manifests: ReadonlySet<string>;
   rootManifest: ReturnType<typeof parseManifest> | null;
-  treatRootAsPackage: boolean;
+  rootWorkspace: ProjectInput["rootWorkspace"];
   readManifest: (path: string) => ReturnType<typeof parseManifest> | null;
   signal: ProjectInput["signal"];
 }) {
@@ -101,7 +102,7 @@ function readPackages({
       runtimeManifests.push([path, runtime]);
     }
 
-    const isPackage = directory ? manifests.has(directory) : treatRootAsPackage;
+    const isPackage = directory ? manifests.has(directory) : rootWorkspace !== "container";
 
     if (!manifest.name || !isPackage) {
       continue;
@@ -118,7 +119,7 @@ function readPackages({
 }
 
 /** Keep filesystem access at the project boundary. Each scan owns its caches and cancellation signal. */
-export function createProjectService({ fileSystem }: ProjectServiceDependencies) {
+export function createProjectService({ fileSystem, checkerDirectory }: ProjectServiceDependencies) {
   function readManifest(path: string) {
     if (!fileSystem.existsSync(path)) {
       return null;
@@ -128,16 +129,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
   }
 
   /** Collect sources and workspaces without running project scripts or following directory symlinks. */
-  function readProject({
-    root,
-    files,
-    scope = [],
-    signal,
-    treatRootAsPackage = true,
-    include,
-    pathsOnly,
-    importsOnly,
-  }: ProjectInput): Project {
+  function readProject({ root, files, scope = [], signal, rootWorkspace }: ProjectInput): Project {
     signal?.throwIfAborted();
 
     const base = fileSystem.realpathSync(root);
@@ -155,7 +147,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
     function normalize(file: string) {
       const path = getLocalPath(resolve(base, file));
 
-      if (isOutsideRoot(path)) {
+      if (isAbsolute(path) || path === ".." || path.startsWith("../")) {
         throw new Error(`Path "${file}" is outside the project root.`);
       }
 
@@ -163,7 +155,11 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
     }
 
     function isIgnoredDirectory(folder: string, name: string) {
-      if (name === ".git" || name === "node_modules") {
+      if (
+        name === ".git" ||
+        name === "node_modules" ||
+        (!files && join(base, folder, name) === checkerDirectory)
+      ) {
         return true;
       }
 
@@ -179,6 +175,36 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
       );
     }
 
+    // A literal JS output can be absent before the build and outside the inventory afterwards.
+    function getOutput({ file, specifier, target, resolution }: Dependency) {
+      if (
+        (resolution !== "missing" && resolution !== "outside") ||
+        !/^\.\.?\//.test(specifier) ||
+        !/\.(?:[cm]?js|jsx)$/.test(specifier)
+      ) {
+        return null;
+      }
+
+      const path = getLocalPath(resolve(base, parent(file), specifier));
+
+      if (path.startsWith("../") || isAbsolute(path) || (target !== null && target !== path)) {
+        return null;
+      }
+
+      let workspace = parent(file);
+      while (workspace && !manifests.has(workspace)) {
+        workspace = parent(workspace);
+      }
+
+      if (!contains(workspace, path)) {
+        return null;
+      }
+
+      const [name] = path.slice(workspace ? workspace.length + 1 : 0).split("/", 1);
+
+      return name && generated.has(name) && isIgnoredDirectory(workspace, name) ? path : null;
+    }
+
     function visit(folder: string) {
       signal?.throwIfAborted();
 
@@ -192,12 +218,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
             manifests.add(folder);
           }
 
-          if (
-            !files &&
-            (file !== "bretelles.config.ts" || importsOnly?.(file)) &&
-            (isSource(file) || pathsOnly?.(file)) &&
-            (!include || include(file))
-          ) {
+          if (!files && isSource(file)) {
             discovered.add(file);
           }
         }
@@ -210,7 +231,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
 
         const path = normalize(file);
 
-        if ((!isSource(path) && !pathsOnly?.(path)) || (include && !include(path))) {
+        if (!isSource(path)) {
           continue;
         }
 
@@ -234,7 +255,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
       files: discovered,
       manifests,
       rootManifest,
-      treatRootAsPackage,
+      rootWorkspace,
       readManifest,
       signal,
     });
@@ -283,6 +304,7 @@ export function createProjectService({ fileSystem }: ProjectServiceDependencies)
       getConfig: (file) => findConfig(parent(file)),
       getCanonicalPath,
       isFile,
+      getOutput,
     };
   }
 

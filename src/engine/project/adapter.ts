@@ -1,9 +1,11 @@
 import type * as fileSystem from "node:fs";
 import type * as ts from "typescript/ast";
 import type { Checker } from "typescript/sync";
-import * as z from "zod";
+import { z } from "zod";
 
-import type { Dependency, Location, Phase, Selection } from "../model/contract.public.ts";
+import type { Dependency, Evidence, Location, Phase, Selection } from "../model/contract.ts";
+import type { SyntaxRequest } from "../rules/contract.ts";
+import type { ProjectOptions, SourceEdit } from "./contract.ts";
 
 const PatternsSchema = z.array(z.string());
 
@@ -17,6 +19,8 @@ export const ManifestSchema = z.looseObject({
 
 /** Only the composition entry chooses the filesystem and working directory. */
 export interface ProjectServiceDependencies {
+  /** Canonical folder of the running checker. An explicit inventory remains authoritative. */
+  readonly checkerDirectory?: string;
   readonly fileSystem: Pick<
     typeof fileSystem,
     "existsSync" | "readFileSync" | "readdirSync" | "realpathSync" | "statSync"
@@ -24,15 +28,10 @@ export interface ProjectServiceDependencies {
 }
 
 /** Discovery accepts a complete source inventory or scans the root. */
-export type ProjectInput = {
+export type ProjectInput = Pick<ProjectOptions, "files" | "scope" | "signal" | "rootWorkspace"> & {
   readonly root: string;
-  readonly files?: readonly string[];
-  readonly include?: (file: string) => boolean;
-  readonly pathsOnly?: (file: string) => boolean;
-  readonly importsOnly?: (file: string) => boolean;
-  readonly scope?: readonly string[];
-  readonly signal?: AbortSignal;
-  readonly treatRootAsPackage?: boolean;
+  readonly evidence?: Evidence;
+  readonly edit?: SourceEdit;
 };
 
 /** A named package in the project, even when it has no public exports. */
@@ -52,6 +51,7 @@ export interface Project {
   readonly getConfig: (file: string) => string | null;
   readonly getCanonicalPath: (file: string) => string;
   readonly isFile: (file: string) => boolean;
+  readonly getOutput: (dependency: Dependency) => string | null;
 }
 
 /** The import and selected member behind a local name. */
@@ -75,7 +75,7 @@ export interface ModuleInput {
   readonly file: string;
   readonly source: ts.SourceFile;
   readonly checker: Checker;
-
+  readonly syntax: SyntaxRequest | undefined;
   readonly resolve: (requests: readonly ImportRequest[]) => readonly ResolvePhase[];
 }
 

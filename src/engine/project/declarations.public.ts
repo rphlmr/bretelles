@@ -1,9 +1,9 @@
 import { dirname, join, relative, sep } from "node:path";
 import * as ts from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
-import { JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript/sync";
+import { API, JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript/sync";
 
-import { openCompiler, assertValid } from "./compiler.ts";
+import { assertValid } from "./compiler.ts";
 
 function references(source: ts.SourceFile) {
   const names = new Set(source.typeReferenceDirectives.map((ref) => ref.fileName));
@@ -22,51 +22,29 @@ function references(source: ts.SourceFile) {
 }
 
 /** Emit without writing to the checkout. Resolve local edges against the emitted files alone. */
-export function readDeclarations({
-  root,
-  entries,
-  tsconfig,
-}: {
-  root: string;
-  entries: readonly string[];
-  tsconfig: string | undefined;
-}) {
-  using api = openCompiler({ cwd: root, runExternalCode: false });
-  const settings = tsconfig ? api.parseConfigFile(tsconfig) : undefined;
-
-  if (settings) assertValid(settings.errors.filter((error) => error.code !== 18003));
-
+export function readDeclarations(root: string, entries: readonly string[]) {
+  using api = new API({ cwd: root, runExternalCode: false });
   const options = {
-    ...(settings?.options ?? {
-      target: ScriptTarget.ES2024,
-      strict: true,
-      noUncheckedIndexedAccess: true,
-      exactOptionalPropertyTypes: true,
-      noUncheckedSideEffectImports: true,
-      allowImportingTsExtensions: true,
-      allowJs: true,
-      checkJs: true,
-      skipLibCheck: true,
-      moduleResolution: ModuleResolutionKind.Bundler,
-      module: ModuleKind.Preserve,
-      jsx: JsxEmit.Preserve,
-      types: [],
-    }),
     rootDir: root,
     outDir: join(root, ".declarations"),
-    declarationDir: join(root, ".declarations"),
     declaration: true,
-    noEmit: false,
     emitDeclarationOnly: true,
-    incremental: false,
-    composite: false,
-    declarationMap: false,
-    sourceMap: false,
-    inlineSourceMap: false,
-    tsBuildInfoFile: undefined,
+    target: ScriptTarget.ES2024,
+    strict: true,
+    noUncheckedIndexedAccess: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedSideEffectImports: true,
+    allowImportingTsExtensions: true,
+    allowJs: true,
+    checkJs: true,
+    skipLibCheck: true,
+    moduleResolution: ModuleResolutionKind.Bundler,
+    module: ModuleKind.Preserve,
+    jsx: JsxEmit.Preserve,
+    types: [],
   };
   using program = api.createProgram(
-    [...new Set([...(settings?.fileNames ?? []), ...entries.map((file) => join(root, file))])],
+    entries.map((file) => join(root, file)),
     options,
   );
   assertValid(program.getProgramDiagnostics());
@@ -90,7 +68,6 @@ export function readDeclarations({
 
     const file = relative(root, sourceFileName).split(sep).join("/");
     paths.set(path, file);
-
     return { path, file, text };
   });
 
@@ -104,7 +81,6 @@ export function readDeclarations({
   for (const { path, file, text } of files) {
     using source = api.createSourceFile(path, text);
     const edges = new Map<string, string | undefined>();
-
     for (const name of references(source.sourceFile)) {
       const result = name.startsWith(".")
         ? resolver.resolveModuleName(name, dirname(path), ModuleKind.ESNext, { snapshot })

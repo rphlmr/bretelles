@@ -1,11 +1,13 @@
-import type { Dependency, Forward, Location, Phase, GraphInput } from "../model/contract.public.ts";
+import type {
+  Dependency,
+  Evidence,
+  Forward,
+  Issue,
+  Phase,
+  ProjectGraph,
+} from "../model/contract.ts";
 import type { Arc } from "./contract.ts";
 
-interface Projection extends GraphInput {
-  readonly sources: ReadonlyMap<string, { readonly owner: string | null }>;
-  readonly followReexports: boolean;
-  readonly grouped: boolean;
-}
 interface Request {
   readonly file: string;
   readonly name: string | null;
@@ -13,7 +15,7 @@ interface Request {
 }
 
 /** Only ambiguous selections need to consider every export reachable through unowned modules. */
-function hasForeignOwner(input: Projection, { start, file }: { start: string; file: string }) {
+function hasForeignOwner(input: ProjectGraph, { start, file }: { start: string; file: string }) {
   const reachable = new Set([file]);
 
   for (const current of reachable) {
@@ -52,10 +54,10 @@ function follow(request: Request, forward: Forward): Request | null {
 }
 
 /** Resolve just the requested name. Unrelated exports of a shared module must not create dependencies. */
-export function projectOwners(input: Projection) {
+export function projectOwners(input: ProjectGraph & { readonly evidence?: Evidence }) {
   const { sources, selected, modules } = input;
   const arcs: Arc[] = [];
-  const unknown: (Location & { via: string; relatedFile: string })[] = [];
+  const issues: Issue[] = [];
 
   function project(start: string, dependency: Dependency) {
     const { file, line, column, target, phase } = dependency;
@@ -67,22 +69,20 @@ export function projectOwners(input: Projection) {
     const direct = sources.get(target)?.owner;
 
     if (direct) {
-      if (!input.grouped || direct !== start) {
+      if (direct !== start) {
         arcs.push({ start, end: direct, dependency, phase, origin: target });
       }
 
       return;
     }
 
-    if (!input.followReexports) return;
-
-    const ambiguous = new Map<string, string>();
+    const ambiguous = new Set<string>();
 
     for (const selection of dependency.selections) {
       const seen = new Set<string>();
       const relays: string[] = [];
       let request: Request | null = { file: target, ...selection };
-      let relatedFile = selected.has(file) ? file : undefined;
+      let affected = selected.has(file);
 
       while (request) {
         const via: string = request.file;
@@ -111,9 +111,7 @@ export function projectOwners(input: Projection) {
         }
 
         relays.push(via);
-
-        if (selected.has(via)) relatedFile = via;
-
+        affected ||= selected.has(via);
         const facts = modules.get(via);
 
         if (!facts || !facts.forwards.length) {
@@ -123,8 +121,8 @@ export function projectOwners(input: Projection) {
         const name = request.name;
 
         if (name === null) {
-          if (relatedFile && hasForeignOwner(input, { start, file: via })) {
-            ambiguous.set(via, relatedFile);
+          if (affected && hasForeignOwner(input, { start, file: via })) {
+            ambiguous.add(via);
           }
 
           break;
@@ -136,12 +134,8 @@ export function projectOwners(input: Projection) {
           if (explicit.member.name === null) {
             const destination = explicit.dependency.target;
 
-            if (
-              destination &&
-              relatedFile &&
-              hasForeignOwner(input, { start, file: destination })
-            ) {
-              ambiguous.set(via, relatedFile);
+            if (destination && affected && hasForeignOwner(input, { start, file: destination })) {
+              ambiguous.add(via);
             }
 
             break;
@@ -158,8 +152,8 @@ export function projectOwners(input: Projection) {
         const stars = facts.forwards.filter((forward) => forward.exported === null);
 
         if (stars.length > 1) {
-          if (relatedFile && hasForeignOwner(input, { start, file: via })) {
-            ambiguous.set(via, relatedFile);
+          if (affected && hasForeignOwner(input, { start, file: via })) {
+            ambiguous.add(via);
           }
 
           break;
@@ -169,8 +163,17 @@ export function projectOwners(input: Projection) {
       }
     }
 
-    for (const [via, relatedFile] of ambiguous) {
-      unknown.push({ file, line, column, via, relatedFile });
+    for (const relay of ambiguous) {
+      const issue: Issue = {
+        file,
+        line,
+        column,
+        code: "ambiguous_owner",
+        target: relay,
+        message: `Cannot identify the feature behind ${relay}. Import a named binding directly from its contract.`,
+      };
+      issues.push(issue);
+      input.evidence?.imports.set(issue, dependency);
     }
   }
 
@@ -184,5 +187,5 @@ export function projectOwners(input: Projection) {
     }
   }
 
-  return { arcs, ambiguous: unknown };
+  return { arcs, issues };
 }
