@@ -9,7 +9,7 @@ For repository lint and formatting run
 ## Releasing Bretelles
 
 For user-facing changes, run `npm run changeset` and commit the generated note with
-the change. Describe what a user can do and any migration they need to make.
+the change. Describe the change from the user’s perspective.
 
 The release workflow requires `rphlmr/bretelles` and `release.yml` to be registered
 as a [trusted publisher](https://docs.npmjs.com/trusted-publishers/) for `bretelles` on npm.

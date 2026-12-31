@@ -4,7 +4,8 @@
 
 ### Minor Changes
 
-- Replace native linter adapters with a standalone TypeScript architecture checker. Migrate to project policies, opt-in rules and independent lint commands using MIGRATION.md.
+- Replace native linter adapters with a standalone TypeScript architecture checker.
+- Add project policies, opt-in rules and React presets. Layered roots keep adjacent features independent by default.
 
 ## 0.1.1
 

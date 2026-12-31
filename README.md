@@ -6,7 +6,6 @@ dependency graph, even when reporting on one file. It runs independently of your
 ## Start with one feature
 
 Use Node 24.24+ and install the standalone 0.2 release as a dev dependency.
-For a preview, install the supplied local tarball instead of the registry version.
 
 ```sh
 npm install --save-dev --save-exact bretelles@0.2.0
@@ -75,8 +74,6 @@ Compare the existing and proposed checks on real consumers and deliberate violat
 For reviewed legacy debt, use `check --baseline init` once, commit the baseline,
 then run `check --ratchet --base <protected-sha>` in CI. Use `check --baseline prune`
 to remove resolved entries. The default check remains strict.
-
-See [migration](MIGRATION.md) for the break from 0.1.
 
 Use `readImportSpecifiers([{ file, text }])` from `bretelles` for literal imports in a supplied batch of source files, including tests and declarations. It returns file, line, column and specifier, skips computed loads and reports syntax errors. Use the project graph for resolution and ownership.
 
