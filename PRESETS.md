@@ -142,6 +142,29 @@ Use [`forwards`](#keep-a-capability-in-an-adapter) to stop the adapter
 from handing `useEffect` directly to another caller.
 The `--react` flag includes this preset.
 
+### Test a decision at the caller
+
+The renderer can copy the pricing formula and still pass all import checks.
+If the orders feature discounts ten or more items, exercise the real presenter
+on both sides of the threshold. In `src/renderer/total.test.ts`, compare what
+it displays with the feature's public result. Test the rate in the feature.
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { quote } from "../features/orders/quote.public.ts";
+import { displayedTotal } from "./total.ts";
+
+test("the screen shows the orders price", () => {
+  for (const quantity of [9, 10, 11]) {
+    assert.equal(displayedTotal(quantity), quote({ quantity }).totalInCents);
+  }
+});
+```
+
+Try a copied discount with `quantity > 10`. Only the case at ten fails.
+Delegate to `quote` to keep one owner for the decision.
+
 ## hosts()
 
 Separate Desktop, CLI, MCP and server code while sharing application operations.
@@ -467,6 +490,25 @@ Custom predicates appear as `{ "custom": true }`. Only actual calls count.
 A dynamic message appears as `null` until a real diagnostic supplies advice.
 `--discover` summarizes all named rules, including scopes with zero matches,
 without changing the verdict or adding constraints to a baseline.
+
+### Review a refactor
+
+After moving or splitting a caller, check the new path with `--explain` and
+rerun the full project check. Keep an example of a forbidden change at the
+new location. A clean file can sit outside the intended policy.
+
+| Change | What to verify |
+| --- | --- |
+| Rename to `*.public.ts` or add a workspace export | Both can publish a file. Limit entries in the layout or use `keep-private`. Check the role and workspace with `testLayout`. |
+| Extract a shared helper | Owner cycles follow the imported symbol through re-exports. A local wrapper in an unowned file can hide a relationship. Give shared code an owner and an explicit entry. |
+| Move a host, workflow or standalone tool | Check host roots, the marker at the owner root and exact portable file lists. A `testing` directory is a test scope by default. A custom `testFiles` replaces the full convention. |
+| Rename a contract marker or compute a global key | `contractGroups` uses local names, including import aliases. Prefer literal keys for global access. An injected local named `fetch` is a different binding. |
+| Change a computed loader | `reviewDynamicImports` covers one call of that kind in a file. The target can change while the review stays green. Read `reviews`, prefer a table of literal imports and test the allowed keys. |
+| Combine value and type imports | `import type` creates a type edge. `import { type Row, normalize }` can have a runtime edge with a type selection. In `forbid-import`, use `members: ["Row"], phase: "type"` for that selection. Omit `phase` to block both. |
+
+For any type selection from one particular module, check the resolved target
+and `dependency.selections.some(s => s.phase === "type")` in a custom
+`target`. Inspect the trace for separate type and implementation destinations.
 
 ### Verify how an import resolves
 

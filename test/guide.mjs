@@ -3,8 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-function snippets(text) {
-  return Array.from(text.matchAll(/```tsx?\n([\s\S]+?)```/gu), (match) => match[1]);
+function snippets(text, heading) {
+  const section = heading ? text.split(`### ${heading}\n`)[1]?.split("\n### ")[0] : text;
+  assert.ok(section, `Missing guide section: ${heading}`);
+  return Array.from(section.matchAll(/```tsx?\n([\s\S]+?)```/gu), (match) => match[1]);
 }
 
 function application(cwd, name) {
@@ -156,6 +158,35 @@ export async function checkGuide(t, cwd) {
     },
   );
 
+  await t.test("the caller test catches a copied price at the discount threshold", () => {
+    const { put, run, issues, test, typecheck } = application(cwd, "pricing");
+    const [proof] = snippets(guides.react.markdown, "Test a decision at the caller");
+    const file = "src/renderer/total.test.ts";
+    run(0, "init", "--headless", "--react");
+    put(file, proof);
+    put(
+      "src/features/orders/quote.public.ts",
+      `export function quote({quantity}:{quantity:number}){
+        return {totalInCents: quantity * (quantity >= 10 ? 90 : 100)};
+      }`,
+    );
+    put(
+      "src/renderer/total.ts",
+      "export const displayedTotal = (quantity:number) => quantity * (quantity > 10 ? 90 : 100);",
+    );
+    typecheck(file);
+    assert.deepEqual(issues(0), []);
+    assert.match(test(file, 1), /1000 !== 900/u);
+    put(
+      "src/renderer/total.ts",
+      `import { quote } from "../features/orders/quote.public.ts";
+       export const displayedTotal = (quantity:number) => quote({quantity}).totalInCents;`,
+    );
+    typecheck(file);
+    assert.deepEqual(issues(0), []);
+    test(file);
+  });
+
   await t.test("the documented hosts and the local extension keep the same public caller", () => {
     const { put, issues } = application(cwd, "hosts");
     put("bretelles.config.ts", guides.hosts.example);
@@ -188,7 +219,7 @@ export async function checkGuide(t, cwd) {
 
   await t.test("a team can test its installed rule and the real file it protects", () => {
     const { root, config, put, issues, test, typecheck } = application(cwd, "team");
-    const [, policy, proof] = snippets(guides.extend.markdown);
+    const [policy, proof] = snippets(guides.extend.markdown, "Turn a team decision into a check");
     assert.ok(policy && proof, "Ship a config and its executable policy test.");
     put("bretelles.config.ts", policy);
     put("policy.test.ts", proof);
@@ -320,7 +351,7 @@ export default defineProject({rules:[defineRules({
 
   await t.test("the path example guides an edit and ratchets by origin and destination", () => {
     const { test, typecheck, put, run, issues } = application(cwd, "paths");
-    const [, , , policy, proof] = snippets(guides.extend.markdown);
+    const [policy, proof] = snippets(guides.extend.markdown, "Restrict a dependency path");
     put("bretelles.config.ts", policy);
     put("policy.test.ts", proof);
     const ui = "src/ui/orders.ts";
@@ -366,7 +397,7 @@ export default defineProject({rules:[defineRules({
     "the declaration and caller tests catch different leaks in the public result",
     () => {
       const { test, typecheck, put, issues } = application(cwd, "facade");
-      const [contract] = snippets(guides.extend.markdown.split("### Test a public result")[1]);
+      const [contract] = snippets(guides.extend.markdown, "Test a public result");
       put("policy.test.ts", contract);
       put(
         "bretelles.config.ts",
@@ -398,9 +429,7 @@ export default defineProject({rules:[defineRules({
 
   await t.test("the transport policy keeps a renamed capability in its owner", () => {
     const { put, issues, run, typecheck } = application(cwd, "transport");
-    const [policy] = snippets(
-      guides.extend.markdown.split("### Keep a capability in an adapter")[1],
-    );
+    const [policy] = snippets(guides.extend.markdown, "Keep a capability in an adapter");
     put("bretelles.config.ts", policy);
     typecheck("bretelles.config.ts");
     const transport = "src/desktop/transport.ts";
@@ -419,7 +448,8 @@ export default defineProject({rules:[defineRules({
 
   await t.test("the built startup test catches deferred and erased registrations", () => {
     const { put, issues, compile, test } = application(cwd, "startup");
-    const [policy, , proof] = snippets(guides.operationRegistry.markdown);
+    const policy = guides.operationRegistry.example;
+    const [proof] = snippets(guides.operationRegistry.markdown, "Check the built startup module");
     put(
       "bretelles.config.ts",
       policy.replace('"@shop/operations"', '"src/runtime/bind.public.ts"'),
@@ -473,7 +503,10 @@ export default defineProject({rules:[defineRules({
     "a fixture detects member-level baseline regressions without writing a baseline",
     () => {
       const { put, test, root, typecheck, run } = application(cwd, "priority");
-      const [config, proof] = snippets(guides.extend.markdown.split("### Test import priority")[1]);
+      const [config, proof] = snippets(
+        guides.extend.markdown,
+        "Test import priority without writing a baseline",
+      );
       put("bretelles.config.ts", config);
       put("policy.test.ts", proof);
       put("src/renderer.ts", 'import {shell, ipcRenderer} from "electron";');
