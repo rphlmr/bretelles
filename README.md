@@ -12,7 +12,7 @@ existing package explicitly uses CommonJS, the generated imports will fail.
 Keep your application's module format intact.
 
 ```sh
-npm install --save-dev --save-exact bretelles@0.5.0
+npm install --save-dev --save-exact bretelles@0.6.0
 npx --no-install bretelles init
 npm pkg set scripts.check:architecture="bretelles check"
 npm run check:architecture
