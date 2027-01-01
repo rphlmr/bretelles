@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Source } from "../engine/model/contract.ts";
 import type { FileSelector } from "./contract.ts";
+import { describeFile } from "./selector-info.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
 import { getRole, isEntry, isSource, isTestFile } from "../engine/ownership/contract.ts";
 import {
@@ -38,9 +39,13 @@ export function markedOwners(
     return owner !== null && inside(file) && implementations.has(`${owner}/${marker}`);
   }
 
+  const criteria = { markedOwners: { under, marker } };
   return {
-    files,
-    marker: (source: Source) => files(source) && source.file === `${source.owner}/${marker}`,
+    files: describeFile(files, { criteria, marked: true }),
+    marker: describeFile(
+      (source: Source) => files(source) && source.file === `${source.owner}/${marker}`,
+      { criteria: { ...criteria, markerOnly: true }, marked: true },
+    ),
   };
 }
 
@@ -266,7 +271,9 @@ export function prepareOwnership(input: RootDefinitions) {
         }
       }
 
-      return (source) => selected.has(layerOf(source) ?? "");
+      return describeFile((source: Source) => selected.has(layerOf(source) ?? ""), {
+        criteria: { inLayer: names },
+      });
     }
 
     return {

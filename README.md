@@ -149,6 +149,19 @@ Discovery lists candidate boundaries without writing files. Check the owner
 and visibility with `--explain`, then confirm where imports resolve with
 `--trace-imports`. A path filters the report. The graph still covers the project.
 
+On clean code, `--explain` also lists each named rule in order, where it
+came from, its criteria and the team's written advice. Check `eligible`
+for your file. `excluded` means a file exception matched. `outside` means
+the rule targets other files. `unknown` means the scanner cannot decide
+without running more project code. A public entry is a candidate to inspect.
+Use the team's message to choose the intended entry.
+
+With `--json`, read `coverage` in either command. `--discover` and
+`project.discover().coverage` give project-wide counts, missing exact paths
+and marked owners. `--explain` adds the status of each selected file. A rule
+with zero eligible files may have a typo or describe future code. Use
+[a policy test](PRESETS.md#turn-a-team-decision-into-a-check) to require a real caller.
+
 ### Map your folders
 
 For a project without `headlessFeatures()`, suppose features live in

@@ -1,6 +1,8 @@
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
+import type { RuleCoverage } from "../adoption/contract.ts";
+import type { CoverageRequest } from "./coverage.ts";
 import type { Architecture } from "../engine/config/contract.ts";
 import type { Issue, Review, Source } from "../engine/model/contract.ts";
 import type { Project } from "./project.public.ts";
@@ -43,7 +45,32 @@ function formatIssue(issue: Issue | Review, message: string) {
   return `${description}\n  If intentional, add to allowWiring in your project policy\n  ${pair}`;
 }
 
-function formatSource({ file, owner, role, composition, workspace, usage }: Source) {
+function ownerKey({ workspace, owner }: Source) {
+  return JSON.stringify([workspace, owner]);
+}
+
+function explainSources(sources: readonly Source[], scope: ReadonlySet<string>) {
+  const entries = Map.groupBy(
+    sources.filter((source) => source.owner && source.role === "entry"),
+    ownerKey,
+  );
+  return sources
+    .filter(({ file }) => scope.has(file))
+    .map((source) => ({
+      ...source,
+      entries: entries.get(ownerKey(source))?.map((entry) => entry.file) ?? [],
+    }));
+}
+
+function formatSource({
+  file,
+  owner,
+  role,
+  composition,
+  workspace,
+  usage,
+  entries,
+}: Source & { entries: readonly string[] }) {
   const feature = owner ? `feature ${owner}` : "no feature";
   const visibility = role === "internal" && owner ? "private" : role;
   const label = {
@@ -57,7 +84,49 @@ function formatSource({ file, owner, role, composition, workspace, usage }: Sour
   const location =
     workspace === null ? "outside packages" : workspace ? `package ${workspace}` : "root package";
 
-  return `${file} | ${feature} | ${label[visibility]}${wiring} | ${usage} | ${location}`;
+  const api = entries.length ? ` | entries ${entries.join(", ")}` : "";
+  return `${file} | ${feature} | ${label[visibility]}${wiring} | ${usage} | ${location}${api}`;
+}
+
+function formatCoverage(row: RuleCoverage) {
+  const {
+    ruleId,
+    kind,
+    origin,
+    eligible,
+    unknown,
+    excluded,
+    findings,
+    exceptedImports,
+    selected,
+    missing,
+    markedOwners,
+  } = row;
+  const fields = [`${eligible} eligible`, formatCount(findings, "finding")];
+  if (unknown) fields.push(`${unknown} unknown`);
+  if (excluded) fields.push(`${excluded} excluded`);
+  if (exceptedImports) fields.push(formatCount(exceptedImports, "excepted import"));
+  if (missing) fields.push(`missing ${missing.join(", ")}`);
+  if (markedOwners) fields.push(`marked owners ${markedOwners.join(", ") || "none"}`);
+  const status = selected?.length === 1 ? ` ${selected[0]?.status}` : "";
+  const lines = [`[${ruleId}]${status} | ${origin} ${kind} | ${fields.join(", ")}`];
+  if (selected || (!eligible && !unknown)) lines.push(`  ${JSON.stringify(row.criteria)}`);
+  if (selected) {
+    if (selected.length > 1) {
+      for (const [state, items] of Map.groupBy(selected, (item) => item.status)) {
+        const names = items
+          .slice(0, 3)
+          .map((item) => item.file)
+          .join(", ");
+        lines.push(
+          `  ${state} ${names}${items.length > 3 ? ` (+${items.length - 3} in --json)` : ""}`,
+        );
+      }
+    }
+    if (selected.some((item) => item.status === "eligible"))
+      lines.push(`  ${row.message ?? "Advice depends on a matching violation."}`);
+  }
+  return lines.join("\n");
 }
 
 function formatCount(amount: number, name: string) {
@@ -133,9 +202,9 @@ Paths limit the report while keeping the full graph.
 A path violation is shown when a selected file lies on its reported shortest path.
 
   --root DIRECTORY  Inspect this directory instead of the current one.
-  --explain         Show each selected file's owner, visibility, wiring, usage and workspace.
+  --explain         Show each selected file's owner, entries, visibility, wiring and rule scopes.
   --trace-imports   Show how each import from a selected file resolves, including external names.
-  --discover        Show decisions to test, owners and recurring problems without writing files.
+  --discover        Show decisions to test, rule coverage, owners and recurring problems without writing files.
   --baseline init   Record the reviewed inventory once in architecture.baseline.json.
   --ratchet         Check for regressions and resolved debt against that file.
   --baseline prune  Remove resolved entries only when there are no regressions.
@@ -167,6 +236,8 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
     throw new Error("Choose displayMessage or originalMessage for the additional message field.");
   }
   const project = await readPolicy(options.project, options.configName);
+  const coverage: CoverageRequest | undefined =
+    values.explain || values.discover ? { rules: [], includeFiles: !!values.explain } : undefined;
   const adoption =
     values.discover || values.ratchet || values.baseline || values.base
       ? (await import("../adoption/cli.public.ts")).prepareAdoption({
@@ -174,17 +245,25 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
           scope: positionals,
           values,
           inspect: (mode) =>
-            inspectInventory({ project: project.default, options: { root: values.root }, mode }),
+            inspectInventory({
+              project: project.default,
+              options: { root: values.root },
+              mode,
+              coverage,
+            }),
         })
       : null;
   const report =
     adoption?.report ??
-    inspectPolicy({ project: project.default, options: { root: values.root, scope: positionals } });
+    inspectPolicy({
+      project: project.default,
+      options: { root: values.root, scope: positionals },
+      coverage,
+    });
   const { sources, selected, dependencies, issues, reviews } = report;
   const files = sources.filter((source) => source.role !== "test").length;
   const scope = values.explain || values["trace-imports"] ? new Set(selected) : null;
-  const explained =
-    scope && values.explain ? sources.filter(({ file }) => scope.has(file)) : undefined;
+  const explained = scope && values.explain ? explainSources(sources, scope) : undefined;
   const traced =
     scope && values["trace-imports"]
       ? dependencies.filter(({ file }) => scope.has(file))
@@ -248,12 +327,17 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
         ...(details && { adoption: details }),
         ...(reviews.length || compact ? { reviews: reviewItems } : {}),
         ...(explained ? { sources: explained } : {}),
+        ...(coverage && { coverage: coverage.rules }),
         ...(traced ? { dependencies: traced } : {}),
       }),
     );
   } else {
     for (const source of explained ?? []) {
       console.log(formatSource(source));
+    }
+    if (coverage?.rules.length) {
+      console.log("Named rules in order. Counts cover origin selectors across the project.");
+      for (const row of coverage.rules) console.log(formatCoverage(row));
     }
 
     for (const { file, line, column, phase, resolution, specifier, target } of traced ?? []) {

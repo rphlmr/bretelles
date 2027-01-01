@@ -417,6 +417,27 @@ Test the caller's use of the injected client separately if the call itself matte
 | Test one rule in its real order | Pass `project` to `testRule`. An isolated rule can still pass after removal from the config |
 | Check public types or portability | Run `testDeclarations` or `testConsumer` in the normal check |
 
+### Read rule coverage
+
+Run `bretelles check --explain --json src/ui/orders.ts`. Look up your rule ID
+in `coverage`. Entries follow declaration order, with project rules first.
+`eligible` counts matching origin files across the project, even without imports.
+For `keep-private` only entries can violate the rule. A registration guarded by
+`when: "registry-exists"` is inactive when its registry is absent. Test files
+participate only as targets. Selecting only tests returns an explanation and exit 2.
+
+`selected` gives each requested file's status. `excluded` counts file exceptions.
+`exceptedImports` counts observed top-level `imports({ except })` exclusions,
+and `findings` counts strict diagnostics in this report. For a direct import the
+first matching rule wins. Check the issue's `ruleId` before changing an exception.
+Subsequent rules can still protect other bindings in a baseline.
+
+Custom predicates appear as `{ "custom": true }`. Only actual calls count.
+`unknown` includes files for which a custom selector has no reliable result.
+A dynamic message appears as `null` until a real diagnostic supplies advice.
+`--discover` summarizes all named rules, including scopes with zero matches,
+without changing the verdict or adding constraints to a baseline.
+
 ### Restrict a dependency path
 
 The direct rule above allows `UI → service → database`. If a browser bundle

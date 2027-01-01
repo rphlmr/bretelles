@@ -162,9 +162,31 @@ export type Decision = {
     }
 );
 
+export type ScopeStatus = "eligible" | "outside" | "excluded" | "unknown" | "test" | "inactive";
+
+/** Counts describe origin selectors, including files with no imports. A custom predicate
+ * can only speak for the files on which it actually ran. */
+export interface RuleCoverage {
+  readonly ruleId: string;
+  readonly kind: string;
+  readonly origin: "project" | "preset";
+  readonly criteria: Readonly<Record<string, unknown>>;
+  readonly message: string | null;
+  readonly eligible: number;
+  readonly excluded: number;
+  readonly unknown: number;
+  readonly exceptedImports: number;
+  readonly findings: number;
+  readonly selected?: readonly { readonly file: string; readonly status: ScopeStatus }[];
+  readonly missing?: readonly string[];
+  readonly markedOwners?: readonly string[];
+}
+
 /** Complete scan and proposed debt. Grouping and comparison leave the strict report intact. */
 export interface Discovery {
   readonly report: Report;
+  /** Named rules in project order. No coverage metadata is saved in a baseline. */
+  readonly coverage?: readonly RuleCoverage[];
   /** Number of files checked by each optional source policy. Zero means no coverage. */
   readonly coding?: Readonly<NonNullable<Evidence["coding"]>>;
   /** Context for choosing a policy. Never included in findings or baseline comparisons. */

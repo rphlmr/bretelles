@@ -100,13 +100,13 @@ export function preparePresets(
 
   const combined =
     typeof local === "function" || presets.some((preset) => preset.rulesFor)
-      ? (context: RuleContext) => [
-          ...groups(typeof local === "function" ? local(context) : local),
-          ...presets.flatMap(({ rules, rulesFor }) =>
+      ? (context: RuleContext) => ({
+          local: groups(typeof local === "function" ? local(context) : local),
+          inherited: presets.flatMap(({ rules, rulesFor }) =>
             rulesFor ? [...rules, ...groups(rulesFor(context))] : rules,
           ),
-        ]
-      : [...groups(local), ...presets.flatMap(({ rules }) => rules)];
+        })
+      : { local: [...groups(local)], inherited: presets.flatMap(({ rules }) => rules) };
 
   return {
     rules: combined,
@@ -116,10 +116,17 @@ export function preparePresets(
   };
 }
 
-export function collect(input: readonly Group[]) {
+export function collect({
+  local,
+  inherited,
+}: {
+  local: readonly Group[];
+  inherited: readonly Group[];
+}) {
   const options: Options = {};
   const rules: RuleSet[] = [];
-  for (const group of groups(input)) {
+  let localCount = 0;
+  for (const [index, group] of [...local, ...inherited].entries()) {
     if (!group || typeof group !== "object") throw new Error("Expected a rule group.");
     if (settings in group) {
       for (const key of Object.keys(group[settings])) {
@@ -129,7 +136,8 @@ export function collect(input: readonly Group[]) {
     } else {
       assertRecord(group, "rule group");
       rules.push(group);
+      if (index < local.length) localCount++;
     }
   }
-  return { options, rules };
+  return { options, rules, localCount };
 }

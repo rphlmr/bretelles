@@ -230,6 +230,66 @@ export async function checkGuide(t, cwd) {
     assert.equal(readFileSync(config, "utf8"), policy);
   });
 
+  await t.test(
+    "explains a clean caller, empty scopes, observed exceptions and import priority",
+    () => {
+      const { put, run, issues } = application(cwd, "coverage");
+      const root = "src/features";
+      const caller = `${root}/orders/screen.ts`;
+      const entry = `${root}/orders/api.public.ts`;
+      const moved = "src/view/screen.ts";
+      const config = `import { defineProject, defineRules, files, imports } from "bretelles";
+import { headlessFeatures } from "bretelles/presets";
+export default defineProject({
+  presets:[headlessFeatures()],
+  rules:[defineRules({
+    "team/react":{kind:"forbid-import",from:files({under:"src/features/orders"}),
+      target:imports({specifier:"react"}), message:"Call the orders operation from the adapter."},
+    "team/typo":{kind:"forbid-global",from:files({under:"src/uis"}),names:["fetch"],message:"Use a port."},
+    "team/excluded":{kind:"forbid-import",from:files({under:"src/features",except:[{basename:"screen.ts"}]}),
+      target:"react",message:"Move React to the adapter."},
+  })],
+});`;
+      put("bretelles.config.ts", config);
+      put(caller, "");
+      put(entry, "export const order=1;");
+      put(moved, "");
+      assert.deepEqual(issues(0), []);
+      const inspect = (file, status = 0) =>
+        JSON.parse(run(status, "check", "--explain", file, "--json"));
+      const { sources, coverage } = inspect(caller);
+      assert.deepEqual(sources[0].entries, [entry]);
+      assert.equal(coverage[0].origin, "project");
+      assert.deepEqual(coverage[0].selected, [{ file: caller, status: "eligible" }]);
+      assert.equal(coverage[0].findings, 0);
+      assert.equal(coverage[1].eligible, 0);
+      assert.equal(coverage[2].selected[0].status, "excluded");
+      assert.equal(coverage[3].origin, "preset");
+      assert.equal(inspect(moved).coverage[0].selected[0].status, "outside");
+      assert.match(
+        run(0, "check", "--explain", caller),
+        /\[team\/react\] eligible[\s\S]+Call the orders operation/u,
+      );
+      assert.match(run(0, "check", "--discover"), /\[team\/typo\].*0 eligible/u);
+      const discovered = JSON.parse(run(0, "check", "--discover", "--json"));
+      assert.equal(discovered.coverage[0].selected, undefined);
+      assert.equal(discovered.coverage[0].eligible, 2);
+      put(caller, 'import "react";');
+      const first = inspect(caller, 1);
+      assert.equal(first.issues[0].ruleId, "team/react");
+      assert.equal(first.coverage[0].findings, 1);
+      put(
+        "bretelles.config.ts",
+        config.replace('specifier:"react"', `specifier:"react",except:[{from:"${caller}"}]`),
+      );
+      const next = inspect(caller, 1);
+      assert.equal(next.coverage[0].exceptedImports, 1);
+      assert.equal(next.coverage[0].findings, 0);
+      assert.equal(next.issues[0].ruleId, "headless/dependencies");
+      assert.deepEqual(next.issues, issues(1));
+    },
+  );
+
   await t.test("the path example guides an edit and ratchets by origin and destination", () => {
     const { root, put, run, issues } = application(cwd, "paths");
     const [, , , policy, proof] = snippets(guides.extend.markdown);

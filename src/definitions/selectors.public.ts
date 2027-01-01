@@ -15,6 +15,7 @@ import {
   underDirectory,
 } from "./contract.ts";
 import { ImportFilterSchema, compileImportFilter } from "./import-filter.ts";
+import { describeFile, describeSelector, previewFile } from "./selector-info.ts";
 
 const NamesSchema = z
   .union([SegmentSchema, z.array(SegmentSchema).min(1).readonly()])
@@ -63,6 +64,7 @@ const ScopeSchema = z
 export function anyFile(_source: Source) {
   return true;
 }
+describeFile(anyFile, { criteria: { anyFile: true } });
 
 /** Match names or file paths with a stable regular expression across repeated scans. */
 export function matches(pattern: RegExp) {
@@ -78,11 +80,8 @@ export function matches(pattern: RegExp) {
 }
 
 function exception(item: z.output<typeof ExceptionSchema>): FileSelector {
-  if (typeof item === "string" || typeof item === "function") {
-    return (source) => matchesFile(item, source);
-  }
-
-  return files(item);
+  if (typeof item === "string") return files({ only: [item] });
+  return typeof item === "function" ? item : files(item);
 }
 
 /** Join exact relative filenames to one directory. Extensions stay explicit. */
@@ -121,21 +120,13 @@ export function definePaths(directory: string, paths: Readonly<Record<string, st
  * @example files({ under: "src/cart", except: ["src/cart/storage.ts"] })
  */
 export function files(input: z.input<typeof ScopeSchema>): FileSelector {
-  const {
-    under,
-    only,
-    role,
-    except = [],
-    composition,
-    segment,
-    basename,
-    endsWith,
-  } = parseDefinition(ScopeSchema, input);
+  const criteria = parseDefinition(ScopeSchema, input);
+  const { under, only, role, except = [], composition, segment, basename, endsWith } = criteria;
   const inside = under && underDirectory(under);
   const exact = only && new Set(only);
   const exclusions = except.map(exception);
 
-  return function matchesScope(source: Source) {
+  function inScope(source: Source) {
     const { file } = source;
 
     return (
@@ -145,10 +136,28 @@ export function files(input: z.input<typeof ScopeSchema>): FileSelector {
       (!composition || source.composition === composition) &&
       (!segment || file.split("/").includes(segment)) &&
       (!basename || basename.includes(file.slice(file.lastIndexOf("/") + 1))) &&
-      (!endsWith || endsWith.some((suffix) => file.endsWith(suffix))) &&
-      !exclusions.some((exclude) => exclude(source))
+      (!endsWith || endsWith.some((suffix) => file.endsWith(suffix)))
     );
-  };
+  }
+
+  function matchesScope(source: Source) {
+    return inScope(source) && !exclusions.some((exclude) => matchesFile(exclude, source));
+  }
+
+  return describeFile(matchesScope, {
+    criteria,
+    ...(only && { only }),
+    preview(source) {
+      if (!inScope(source)) return "outside";
+      let unknown = false;
+      for (const exclude of exclusions) {
+        const status = previewFile(exclude, source);
+        if (status === "eligible") return "excluded";
+        if (status === "unknown") unknown = true;
+      }
+      return unknown ? "unknown" : "eligible";
+    },
+  });
 }
 
 /**
@@ -168,8 +177,11 @@ export function moduleRef(resolvedFile: string, publicName: string) {
   parseDefinition(SourceFileSchema, resolvedFile);
   parseDefinition(ProjectPathSchema, publicName);
 
-  return ({ dependency }: ImportContext) =>
-    dependency.target === resolvedFile || dependency.specifier === publicName;
+  return describeSelector(
+    ({ dependency }: ImportContext) =>
+      dependency.target === resolvedFile || dependency.specifier === publicName,
+    { criteria: { moduleRef: [resolvedFile, publicName] } },
+  );
 }
 
 /** Use the resolved target when available, falling back to the original specifier. */

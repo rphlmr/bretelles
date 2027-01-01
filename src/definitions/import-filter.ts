@@ -3,6 +3,8 @@ import { posix as path } from "node:path";
 import { z } from "zod";
 
 import type { ImportSelector } from "./contract.ts";
+import type { ImportContext } from "../engine/model/contract.ts";
+import { describeSelector } from "./selector-info.ts";
 import { isSynchronous } from "../engine/config/validation.public.ts";
 import {
   DirectoriesSchema,
@@ -160,8 +162,15 @@ export function compileImportFilter(input: z.output<typeof ImportFilterSchema>):
   const alternatives = input.anyOf?.map(term);
   const exceptions = input.except?.map(term);
 
-  return (context) =>
-    matches(context) &&
-    (!alternatives || alternatives.some((match) => match(context))) &&
-    !exceptions?.some((match) => match(context));
+  function check(context: ImportContext, excepted?: () => void) {
+    if (!matches(context) || (alternatives && !alternatives.some((match) => match(context))))
+      return false;
+    if (!exceptions?.some((match) => match(context))) return true;
+    excepted?.();
+    return false;
+  }
+  return describeSelector((context: ImportContext) => check(context), {
+    criteria: input,
+    ...(exceptions && { observe: check }),
+  });
 }

@@ -20,10 +20,16 @@ await it("requests extra evidence only for discovery and keeps comparison inputs
     },
   };
   const options = { root: app.root };
-  const { decisions, ...current } = inspectInventory({ project, options, mode: "discover" });
+  const { decisions, coverage, ...current } = inspectInventory({
+    project,
+    options,
+    mode: "discover",
+  });
   const baseline = inspectInventory({ project, options, mode: "baseline" });
 
   assert.deepEqual(calls, [true, false]);
+  assert.deepEqual(coverage, []);
+  assert.equal("coverage" in baseline, false);
   assert.equal(decisions.find((d) => d.topic === "lint")?.unchecked, 1);
   assert.deepEqual(baseline, { ...current, decisions: [] });
   assert.equal(current.baseline.entries.length, 1);
