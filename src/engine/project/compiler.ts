@@ -79,7 +79,12 @@ export function readModules({
     signal?.throwIfAborted();
     const options = readOptions(api, config);
     const roots = files.map((file) => join(project.root, file));
-    using program = api.createProgram(roots, options);
+    // Reuse the program's filesystem cache when checking an implementation behind a declaration.
+    using disk = api.createSnapshot({
+      createPrograms: [{ rootFiles: roots, compilerOptions: options }],
+    });
+    const [program] = disk.operation.createdPrograms;
+    if (!program) throw new Error("Cannot create the TypeScript program for the project.");
     using resolver = api.createModuleResolver(options);
     // The pinned TS resolver supports a declaration-free view of the same compiler options.
     // Always check the returned extension before trusting it as an implementation.
@@ -104,7 +109,7 @@ export function readModules({
       resolver,
       packageResolver,
       lookupExport: createModuleLookup(packageResolver),
-      lookupImplementation: createModuleLookup(implementationResolver),
+      lookupImplementation: createModuleLookup(implementationResolver, disk),
       options,
       runtime,
     };

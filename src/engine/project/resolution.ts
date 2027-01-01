@@ -65,10 +65,10 @@ interface Lookup extends ModuleLookup {
 }
 
 /** Cache each compiler view, importer directory and condition independently for this scan. */
-export function createModuleLookup(resolver: ModuleResolver) {
+export function createModuleLookup(resolver: ModuleResolver, defaults?: Snapshot) {
   const views = new Map<Snapshot | undefined, Map<string, ResolvedModule | undefined>>();
 
-  return function lookupExport({ name, directory, condition, snapshot }: ModuleLookup) {
+  return function lookup({ name, directory, condition, snapshot = defaults }: ModuleLookup) {
     let cache = views.get(snapshot);
     if (!cache) {
       cache = new Map<string, ResolvedModule | undefined>();

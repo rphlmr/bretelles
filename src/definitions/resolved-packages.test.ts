@@ -170,6 +170,51 @@ await describe("resolved package identity", async () => {
     assert.deepEqual(read().baseline, baseline);
   });
 
+  await it("separates nested installs sharing declarations and refreshes missing packages on the next scan", () => {
+    const root = "src/ui";
+    const first = `${root}/one/read.ts`;
+    const second = `${root}/two/read.ts`;
+    const third = `${root}/three/read.ts`;
+    using fixture = makeProject({
+      "package.json": manifest,
+      ...types("sql"),
+      [first]: 'import "sql";',
+      [second]: 'import "sql";',
+      [third]: 'import "sql";',
+    });
+    const install = (folder: string, name: string) => {
+      for (const [file, contents] of Object.entries(installed("sql", name)))
+        fixture.write(`${root}/${folder}/${file}`, contents);
+    };
+    install("one", "pg");
+    install("two", "state");
+    const project = forbid(imports({ resolvedPackages: ["pg"] }));
+    const read = () => project.inspect({ root: fixture.root });
+    const before = read();
+    assert.deepEqual(
+      before.issues.map((issue) => issue.file),
+      [first],
+    );
+    assert.deepEqual(
+      before.dependencies.map((edge) => [
+        edge.file,
+        edge.external?.package,
+        edge.external?.declarationPackage,
+      ]),
+      [
+        [first, "pg", "@types/sql"],
+        [third, undefined, "@types/sql"],
+        [second, "state", "@types/sql"],
+      ],
+    );
+    install("one", "state");
+    install("three", "pg");
+    assert.deepEqual(
+      read().issues.map((issue) => issue.file),
+      [third],
+    );
+  });
+
   await it("uses the importer's own runtime condition and keeps type-only targets distinct", () => {
     using fixture = makeProject({
       ...packages,
