@@ -20,6 +20,8 @@ export interface OperationRegistryOptions {
   readonly members: readonly string[];
   /** Exact registry source file including its extension. */
   readonly registry: string;
+  /** Require a standalone top-level load of each declaration in the registry. */
+  readonly registryImport?: "side-effect";
   /** Required declaration filename suffix, defaulting to operations.public.ts. */
   readonly declaration?: string;
   /** Skip only the registration check while this optional registry does not exist. */
@@ -31,6 +33,7 @@ const RegistrySchema = z.strictObject({
   target: z.union([z.string().min(1), z.custom<ImportSelector>(isSynchronous)]),
   members: z.array(z.string().min(1)).min(1).readonly(),
   registry: SourceFileSchema,
+  registryImport: z.literal("side-effect").exactOptional(),
   declaration: SegmentSchema.pipe(SourceFileSchema).default("operations.public.ts"),
   when: z.literal("registry-exists").exactOptional(),
 });
@@ -40,7 +43,7 @@ const RegistrySchema = z.strictObject({
  * binding at runtime. Check the declaration's location independently of registration.
  */
 export function operationRegistry(options: OperationRegistryOptions) {
-  const { under, declaration, target, members, registry, when } = parseDefinition(
+  const { under, declaration, target, members, registry, registryImport, when } = parseDefinition(
     RegistrySchema,
     options,
   );
@@ -61,8 +64,12 @@ export function operationRegistry(options: OperationRegistryOptions) {
           target,
           members,
           registry,
+          ...(registryImport && { registryImport }),
           ...(when && { when }),
-          message: `Load the operation declaration with a runtime import in ${registry}.`,
+          message:
+            registryImport === "side-effect"
+              ? `Load the operation declaration with a top-level side-effect import in ${registry}.`
+              : `Load the operation declaration with a runtime import in ${registry}.`,
         },
       }),
     ],

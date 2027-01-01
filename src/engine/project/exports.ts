@@ -1,8 +1,10 @@
 import * as ts from "typescript/ast";
 
 import type { ExportBinding, Forward, ModuleFacts } from "../model/contract.ts";
-import type { ExportsInput } from "./adapter.ts";
-import { createOriginResolver, getNames, getPropertyKey } from "./origins.ts";
+import type { ExportsInput, Origin } from "./adapter.ts";
+import { createOriginResolver, getNames, getPropertyKey, unwrap } from "./origins.ts";
+
+type Resolver = ReturnType<typeof createOriginResolver>;
 
 function getReexports({
   statement,
@@ -11,7 +13,7 @@ function getReexports({
 }: {
   statement: ts.ExportDeclaration;
   edges: ExportsInput["edges"];
-  resolveOrigin: ReturnType<typeof createOriginResolver>;
+  resolveOrigin: Resolver["resolveOrigin"];
 }): { forwards: Forward[]; locals: ExportBinding[]; direct: boolean } {
   const { exportClause, isTypeOnly } = statement;
   const dependency = edges.get(statement);
@@ -47,6 +49,7 @@ function getReexports({
       forwards.push({
         exported: specifier.name.text,
         dependency: binding.dependency,
+        ...(binding.derived && { derived: true }),
         member: {
           name: binding.member.name,
           phase: isTypeOnly || specifier.isTypeOnly ? "type" : binding.member.phase,
@@ -97,24 +100,87 @@ function getCommonJsName(node: ts.Expression): string | null {
   return (ts.isIdentifier(base) && base.text === "exports") || isModuleExports(base) ? key : null;
 }
 
-function getObjectLiteral(expression: ts.Expression) {
-  let value = expression;
-
-  while (
-    ts.isParenthesizedExpression(value) ||
-    ts.isAsExpression(value) ||
-    ts.isTypeAssertion(value) ||
-    ts.isSatisfiesExpression(value) ||
-    ts.isNonNullExpression(value)
-  ) {
-    value = value.expression;
-  }
-
-  return ts.isObjectLiteralExpression(value) ? value : null;
+function isModuleConstant(declaration: ts.VariableDeclaration) {
+  const list = declaration.parent;
+  return (
+    ts.isIdentifier(declaration.name) &&
+    !!(list.flags & ts.NodeFlags.Const) &&
+    ts.isVariableStatement(list.parent) &&
+    ts.isSourceFile(list.parent.parent)
+  );
 }
 
-/** A CommonJS object literal defines named exports, including shorthand properties. */
-function getCommonJsMembers(value: ts.ObjectLiteralExpression) {
+function isAliasOrExport(name: ts.Identifier) {
+  let node: ts.Expression = name;
+  while (ts.isExpression(node.parent) && unwrap(node.parent) === name) node = node.parent;
+  const { parent } = node;
+  if (ts.isVariableDeclaration(parent)) {
+    return parent.name === name || (parent.initializer === node && isModuleConstant(parent));
+  }
+  return (
+    ts.isExportSpecifier(parent) ||
+    ts.isExportAssignment(parent) ||
+    ts.isTypeQueryNode(parent) ||
+    (ts.isPropertyAccessExpression(parent) && parent.name === name) ||
+    (ts.isPropertyAssignment(parent) && parent.name === name)
+  );
+}
+
+/** Once an object escapes or is written through any alias, its initial members aren't proof. */
+function createObjectReader(
+  { source, checker }: ExportsInput,
+  constant: Resolver["resolveConstant"],
+) {
+  let escaped: Set<ts.Expression> | undefined;
+  function findEscapes() {
+    const uses: ts.Identifier[] = [];
+    function visit(node: ts.Node) {
+      if (
+        ts.isIdentifier(node) &&
+        !isAliasOrExport(node) &&
+        ts.isObjectLiteralExpression(constant(node))
+      ) {
+        uses.push(node);
+      }
+      node.forEachChild(visit);
+    }
+    source.forEachChild(visit);
+
+    // Ignore parameters, properties and nested bindings that share the object's name.
+    const objects = new Set<ts.Expression>();
+    const symbols = checker.getSymbolAtLocation(uses);
+    for (const [index, use] of uses.entries()) {
+      const symbol = ts.isShorthandPropertyAssignment(use.parent)
+        ? checker.getShorthandAssignmentValueSymbol(use.parent)
+        : symbols[index];
+      if (
+        !symbol ||
+        symbol.declarations.some((item) => {
+          const declaration = item.resolve();
+          return (
+            declaration && ts.isVariableDeclaration(declaration) && isModuleConstant(declaration)
+          );
+        })
+      )
+        objects.add(constant(use));
+    }
+    return objects;
+  }
+
+  return function objectLiteral(expression: ts.Expression) {
+    const value = constant(expression);
+    if (!ts.isObjectLiteralExpression(value)) return null;
+    if (value === unwrap(expression)) return value;
+    escaped ??= findEscapes();
+    return escaped.has(value) ? null : value;
+  };
+}
+
+/** Only explicit assignments and shorthand properties pass through a value unchanged. */
+function getObjectMembers(
+  value: ts.ObjectLiteralExpression,
+  constant: Resolver["resolveConstant"],
+) {
   const members = new Map<string, ts.Expression | null>();
   const spreads: ts.Expression[] = [];
 
@@ -124,7 +190,7 @@ function getCommonJsMembers(value: ts.ObjectLiteralExpression) {
       continue;
     }
 
-    const key = property.name ? getPropertyKey(property.name) : null;
+    const key = property.name ? getPropertyKey(property.name, constant) : null;
 
     if (key === null) {
       continue;
@@ -145,10 +211,21 @@ function getCommonJsMembers(value: ts.ObjectLiteralExpression) {
 /** Keep forwarding chains separate from locally defined symbols, which mask wildcard exports. */
 export function readExports(input: ExportsInput) {
   const { source, locate, edges } = input;
-  const resolveOrigin = createOriginResolver(input);
+  const { resolveOrigin, resolveConstant } = createOriginResolver(input);
+  const getObjectLiteral = createObjectReader(input, resolveConstant);
   const declarations = new Set<string>();
   const forwards: Forward[] = [];
   const aliases: ModuleFacts["aliases"][number][] = [];
+  // An ESM object property isn't a named module export. Don't add it to the owner-cycle graph.
+  const properties: Origin[] = [];
+
+  function recordProperties(value: ts.ObjectLiteralExpression) {
+    const { members } = getObjectMembers(value, resolveConstant);
+    for (const expression of members.values()) {
+      const origin = expression && resolveOrigin(expression, "runtime");
+      if (origin) properties.push(origin);
+    }
+  }
 
   function recordAssignment(
     statement: ts.Statement,
@@ -165,7 +242,7 @@ export function readExports(input: ExportsInput) {
   }
 
   function recordCommonJsObject(statement: ts.Statement, value: ts.ObjectLiteralExpression) {
-    const { members, spreads } = getCommonJsMembers(value);
+    const { members, spreads } = getObjectMembers(value, resolveConstant);
     const before = forwards.length;
     declarations.add("default");
 
@@ -216,6 +293,10 @@ export function readExports(input: ExportsInput) {
       if (clause && ts.isNamedExports(clause)) {
         for (const specifier of clause.elements) {
           declarations.add(specifier.name.text);
+          if (statement.moduleSpecifier || statement.isTypeOnly || specifier.isTypeOnly) continue;
+          const local = specifier.propertyName ?? specifier.name;
+          const object = ts.isIdentifier(local) && getObjectLiteral(local);
+          if (object) recordProperties(object);
         }
       }
 
@@ -224,11 +305,12 @@ export function readExports(input: ExportsInput) {
     }
 
     if (ts.isExportAssignment(statement)) {
-      const object = statement.isExportEquals && getObjectLiteral(statement.expression);
+      const object = getObjectLiteral(statement.expression);
 
-      if (object) {
+      if (object && statement.isExportEquals) {
         recordCommonJsObject(statement, object);
       } else {
+        if (object) recordProperties(object);
         recordAssignment(statement, { name: "default", expression: statement.expression });
       }
 
@@ -263,13 +345,18 @@ export function readExports(input: ExportsInput) {
       const before = forwards.length;
 
       for (const item of statement.declarationList.declarations) {
-        const origin = item.initializer && resolveOrigin(item.initializer, "runtime");
+        const object =
+          item.initializer && ts.isIdentifier(item.name) && getObjectLiteral(item.initializer);
+        if (object) recordProperties(object);
 
-        for (const exported of getNames(item.name)) {
-          declarations.add(exported);
+        for (const name of getNames(item.name)) {
+          declarations.add(name.text);
+          const origin =
+            item.initializer &&
+            resolveOrigin(ts.isIdentifier(item.name) ? item.initializer : name, "runtime");
 
           if (origin) {
-            forwards.push({ exported, ...origin });
+            forwards.push({ exported: name.text, ...origin });
           }
         }
       }
@@ -291,6 +378,14 @@ export function readExports(input: ExportsInput) {
       }
 
       if (ts.isImportEqualsDeclaration(statement)) {
+        const dependency = edges.get(statement);
+        if (dependency) {
+          forwards.push({
+            exported: statement.name.text,
+            dependency,
+            member: { name: null, phase: dependency.phase },
+          });
+        }
         aliases.push({ ...locate(statement), kind: "value" });
       }
 
@@ -312,5 +407,5 @@ export function readExports(input: ExportsInput) {
     }
   }
 
-  return { declarations, forwards, aliases };
+  return { declarations, forwards, aliases, properties };
 }

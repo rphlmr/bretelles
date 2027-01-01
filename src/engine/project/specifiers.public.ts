@@ -3,7 +3,7 @@ import { API } from "typescript/sync";
 import * as ts from "typescript/ast";
 import type { Location } from "../model/contract.ts";
 import { assertValid } from "./compiler.ts";
-import { getImportSite } from "./imports.ts";
+import { createImportReader } from "./imports.ts";
 
 /** Inspect literal import sites in supplied text, including tests and declarations.
  * The virtual program never resolves dependencies or reads the caller's project. */
@@ -42,8 +42,9 @@ export function readImportSpecifiers(
   for (const path of files.keys()) {
     const source = program.getSourceFile(path);
     if (!source) throw new Error(`Missing source: ${path}`);
+    const readImport = createImportReader(source, checker);
     const visit = (node: ts.Node) => {
-      const site = getImportSite(node, checker);
+      const site = readImport(node);
       if (site?.argument && ts.isStringLiteralLikeNode(site.argument)) {
         const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
         result.push({

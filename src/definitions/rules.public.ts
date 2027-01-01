@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import type {
+  FileRule,
   GlobalRule,
   ImportRule,
-  PrivateEntryRule,
+  ReachableImportRule,
   RegistryRule,
 } from "../engine/rules/contract.ts";
 import { handleInvalidPromise, parseDefinition } from "../engine/config/validation.public.ts";
@@ -21,8 +22,10 @@ type Named<Kind extends string, Check extends { readonly message?: unknown }> = 
 /** Use a selector for file conventions or a synchronous predicate for a domain decision. */
 export type Rule =
   | Named<"forbid-import", ImportRule>
+  | Named<"forbid-reachable-import", ReachableImportRule>
   | Named<"forbid-global", GlobalRule>
-  | Named<"keep-private", PrivateEntryRule>
+  | Named<"forbid-file", FileRule>
+  | Named<"keep-private", FileRule>
   | Named<"require-registration", RegistryRule>;
 
 /** Keys identify rules in diagnostics, tests and errors. Keep groups in declaration order. */
@@ -44,7 +47,9 @@ type Fields<Kind extends Rule["kind"]> = {
 
 const kinds: readonly Rule["kind"][] = [
   "forbid-import",
+  "forbid-reachable-import",
   "forbid-global",
+  "forbid-file",
   "keep-private",
   "require-registration",
 ];

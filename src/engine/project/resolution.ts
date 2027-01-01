@@ -7,11 +7,12 @@ import type {
   Snapshot,
 } from "typescript/sync";
 import { isBuiltin } from "node:module";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createFileSystemLayer } from "typescript/fs";
 import { ModuleKind } from "typescript/sync";
 
-import type { Dependency, Phase, Source } from "../model/contract.ts";
+import type { Phase, Source } from "../model/contract.ts";
 import type { ImportRequest, Project, ResolvePhase, Workspace } from "./adapter.ts";
 import { isDeclaration, isSource } from "../ownership/contract.ts";
 
@@ -34,21 +35,26 @@ function isLocal(specifier: string, options: RawCompilerOptions): boolean {
   });
 }
 
-interface Compiler {
+interface ResolutionContext {
+  readonly options: RawCompilerOptions;
+  readonly resolver: ModuleResolver;
+  readonly lookupImplementation: ReturnType<typeof createModuleLookup>;
+}
+
+interface Compiler extends ResolutionContext {
   readonly api: API;
   readonly runtime: Snapshot | undefined;
   readonly project: Project;
   readonly program: Program;
   readonly signal: AbortSignal | undefined;
-  readonly options: RawCompilerOptions;
   readonly sources: ReadonlyMap<string, Source>;
-  readonly resolver: ModuleResolver;
+  readonly node: ResolutionContext;
   readonly packageResolver: ModuleResolver;
-  readonly lookupExport: ReturnType<typeof createExportLookup>;
+  readonly lookupExport: ReturnType<typeof createModuleLookup>;
 }
 
 type Condition = ModuleKind.CommonJS | ModuleKind.ESNext;
-type Destination = Pick<Dependency, "target" | "resolution">;
+type Destination = ReturnType<ResolvePhase>;
 
 interface ModuleLookup {
   readonly directory: string;
@@ -62,11 +68,11 @@ interface Lookup extends ModuleLookup {
   readonly resolver: ModuleResolver;
 }
 
-/** All importers in one program share a package's self-resolution, never their actual target. */
-export function createExportLookup(resolver: ModuleResolver) {
+/** Cache each compiler view, importer directory and condition independently for this scan. */
+export function createModuleLookup(resolver: ModuleResolver, defaults?: Snapshot) {
   const views = new Map<Snapshot | undefined, Map<string, ResolvedModule | undefined>>();
 
-  return function lookupExport({ name, directory, condition, snapshot }: ModuleLookup) {
+  return function lookup({ name, directory, condition, snapshot = defaults }: ModuleLookup) {
     let cache = views.get(snapshot);
     if (!cache) {
       cache = new Map<string, ResolvedModule | undefined>();
@@ -126,15 +132,56 @@ function createSourceLookup({ api, project }: Compiler) {
   };
 }
 
+function externalDestination(
+  compiler: ResolutionContext,
+  lookup: ModuleLookup & {
+    readonly resolved: ResolvedModule | undefined;
+    readonly phase: Phase;
+  },
+): Destination {
+  const { name, resolved, phase } = lookup;
+  const base = { resolution: "external", target: null } as const;
+  if (isBuiltin(name)) return { ...base, external: { status: "builtin" } };
+  if (!resolved) return { ...base, external: { status: "unresolved" } };
+
+  const declaration = isDeclaration(resolved.resolvedFileName);
+  const types = declaration && resolved.packageId?.name;
+  const evidence = types ? { declarationPackage: types } : {};
+  const active =
+    phase === "runtime" && declaration ? compiler.lookupImplementation(lookup) : resolved;
+  if (!active || (phase === "runtime" && isDeclaration(active.resolvedFileName))) {
+    return { ...base, external: { status: "declaration", ...evidence } };
+  }
+  const id = active.isExternalLibraryImport && active.packageId;
+  return {
+    ...base,
+    external: {
+      status: "resolved",
+      ...evidence,
+      ...(id && id.name && { package: id.name, subpath: id.subModuleName }),
+    },
+  };
+}
+
+function requireDirectory(from: string, anchor: string | null) {
+  if (anchor === null) return null;
+  try {
+    const path = fileURLToPath(new URL(anchor, pathToFileURL(from)));
+    return path.endsWith(sep) ? resolve(path) : dirname(path);
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve local workspaces through their own exports, independently of aliases and installed symlinks. */
 export function createResolver(compiler: Compiler, file: string) {
-  const { project, sources, program, resolver, packageResolver, options } = compiler;
+  const { project, sources, program, packageResolver } = compiler;
   const from = join(project.root, file);
-  const directory = dirname(from);
+  const importerDirectory = dirname(from);
   const workspace = sources.get(file)?.workspace;
   const getImplementation = createSourceLookup(compiler);
 
-  function resolveAsset(name: string): Destination | null {
+  function resolveAsset(name: string, directory: string): Destination | null {
     if (!name.startsWith(".") || !extname(name) || isSource(name)) {
       return null;
     }
@@ -143,13 +190,17 @@ export function createResolver(compiler: Compiler, file: string) {
   }
 
   function resolveExport({
+    resolver,
     localPackage,
+    directory,
     name,
     condition,
     snapshot,
     actual,
   }: {
+    resolver: ModuleResolver;
     localPackage: Workspace;
+    directory: string;
     name: string;
     condition: Condition;
     snapshot: Snapshot | undefined;
@@ -216,8 +267,17 @@ export function createResolver(compiler: Compiler, file: string) {
   }
 
   // Ask TypeScript about each literal in its own file, including its import or require mode.
-  function* readSite({ literal, mode, phase }: ImportRequest) {
+  function* readSite({ literal, mode, phase, anchor }: ImportRequest) {
     const name = literal.text;
+    const context = anchor === undefined ? compiler : compiler.node;
+    const { resolver, options } = context;
+    const directory =
+      anchor === undefined || anchor === "" || isBuiltin(name)
+        ? importerDirectory
+        : requireDirectory(from, anchor);
+    if (directory === null) {
+      return () => ({ resolution: "missing", target: null, unknownRequireBase: true }) as const;
+    }
     const actual =
       mode === "require"
         ? (yield* resolver.resolveModuleName.gen(name, directory, ModuleKind.CommonJS))
@@ -238,7 +298,15 @@ export function createResolver(compiler: Compiler, file: string) {
     return function destination(requested: Phase): Destination {
       const view = requested === "runtime" ? snapshot : undefined;
       if (localPackage) {
-        return resolveExport({ localPackage, name, condition, snapshot: view, actual });
+        return resolveExport({
+          resolver,
+          localPackage,
+          directory,
+          name,
+          condition,
+          snapshot: view,
+          actual,
+        });
       }
 
       const resolved = view
@@ -257,27 +325,34 @@ export function createResolver(compiler: Compiler, file: string) {
         return { resolution: "source", target };
       }
 
+      const external = () =>
+        externalDestination(context, {
+          resolved,
+          name,
+          directory,
+          condition,
+          snapshot: view,
+          phase: requested,
+        });
       if (target) {
         if (target.split("/").includes("node_modules")) {
-          return { resolution: "external", target: null };
+          return external();
         }
 
         if (requested === "runtime" && isDeclaration(target)) {
-          return resolveAsset(name) ?? { resolution: "missing", target: null };
+          return resolveAsset(name, directory) ?? { resolution: "missing", target: null };
         }
 
         if (!isSource(target)) {
-          return { resolution: "external", target: null };
+          return external();
         }
 
         return { resolution: "outside", target };
       }
 
       return (
-        resolveAsset(name) ?? {
-          resolution: isLocal(name, options) ? "missing" : "external",
-          target: null,
-        }
+        resolveAsset(name, directory) ??
+        (isLocal(name, options) ? { resolution: "missing", target: null } : external())
       );
     };
   }

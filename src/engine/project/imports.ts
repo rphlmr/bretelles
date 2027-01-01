@@ -4,159 +4,85 @@ import * as ts from "typescript/ast";
 import type { Dependency, Location, Phase, Selection } from "../model/contract.ts";
 import type { CheckedModule } from "../rules/contract.ts";
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
-import { getCalleeOrigin } from "./origins.ts";
+import { createLoaderReader } from "./loaders.ts";
+import { unwrap } from "./origins.ts";
 import { readExports } from "./exports.ts";
 import { createSyntaxReader } from "./syntax.ts";
 
-interface ImportSite {
+interface ImportSite extends Pick<ImportRequest, "mode" | "phase" | "anchor"> {
   readonly node: ts.Node;
   readonly argument: ts.Node | undefined;
-  readonly mode: ImportRequest["mode"];
-  readonly phase: Phase;
 }
 
 interface LiteralSite extends ImportRequest {
   readonly node: ts.Node;
 }
 
-function unwrap(expression: ts.Expression): ts.Expression {
-  let node = expression;
-  while (
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isTypeAssertion(node) ||
-    ts.isSatisfiesExpression(node)
-  ) {
-    node = node.expression;
-  }
-  return node;
+function parentOutsideParens(expression: ts.Node) {
+  let parent = expression.parent;
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  return parent;
 }
 
-function isNodeModule(name: string | null) {
-  return name === "module" || name === "node:module";
+/** Only explicit, standalone loads count. A binding can disappear during emit. */
+function isSideEffectImport({ node, mode }: LiteralSite) {
+  if (ts.isImportDeclaration(node)) {
+    return !node.importClause && ts.isSourceFile(node.parent);
+  }
+  if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
+
+  let parent = parentOutsideParens(node);
+  if (mode === "module") {
+    if (!ts.isAwaitExpression(parent)) return false;
+    parent = parentOutsideParens(parent);
+  }
+  return ts.isExpressionStatement(parent) && ts.isSourceFile(parent.parent);
 }
 
-function isFactory(expression: ts.Expression, checker: Checker) {
-  const factory = unwrap(expression);
-  if (ts.isIdentifier(factory)) {
-    const origin = getCalleeOrigin(factory, checker);
-    return origin?.name === "createRequire" && isNodeModule(origin.module);
-  }
-  if (!ts.isPropertyAccessExpression(factory) || factory.name.text !== "createRequire") {
-    return false;
-  }
-  const base = unwrap(factory.expression);
-  if (!ts.isIdentifier(base)) {
-    return false;
-  }
-  return (
-    checker.getSymbolAtLocation(base)?.declarations.some((item) => {
-      const binding = item.resolve();
-      if (!binding) {
-        return false;
+export function createImportReader(source: ts.SourceFile, checker: Checker) {
+  const readLoader = createLoaderReader(source, checker);
+  return function getImportSite(node: ts.Node): ImportSite | null {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const erased = ts.isImportDeclaration(node)
+        ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+        : node.isTypeOnly;
+
+      return node.moduleSpecifier
+        ? {
+            node,
+            argument: node.moduleSpecifier,
+            mode: "module",
+            phase: erased ? "type" : "runtime",
+          }
+        : null;
+    }
+
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      return { node, argument: node.argument.literal, mode: "module", phase: "type" };
+    }
+
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      return {
+        node,
+        argument: node.moduleReference.expression,
+        mode: "require",
+        phase: node.isTypeOnly ? "type" : "runtime",
+      };
+    }
+
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      if (callee.kind === ts.SyntaxKind.ImportKeyword) {
+        return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
       }
-      if (ts.isImportSpecifier(binding)) {
-        const name = (binding.propertyName ?? binding.name).text;
-        if (binding.isTypeOnly || (name !== "Module" && name !== "default")) {
-          return false;
-        }
-      }
-      const clause = ts.isImportSpecifier(binding)
-        ? binding.parent.parent
-        : ts.isNamespaceImport(binding)
-          ? binding.parent
-          : binding;
-      if (!ts.isImportClause(clause) || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
-        return false;
-      }
-      const statement = clause.parent;
-      return (
-        ts.isImportDeclaration(statement) &&
-        ts.isStringLiteralLikeNode(statement.moduleSpecifier) &&
-        isNodeModule(statement.moduleSpecifier.text)
-      );
-    }) ?? false
-  );
-}
 
-function isAmbientVariable(variable: ts.VariableDeclaration) {
-  for (let node: ts.Node = variable.parent; !ts.isSourceFile(node); node = node.parent) {
-    if (
-      (ts.isVariableStatement(node) || ts.isModuleDeclaration(node)) &&
-      node.modifiers?.some(ts.isDeclareKeyword)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isLoader(callee: ts.Identifier, checker: Checker) {
-  for (const item of checker.getSymbolAtLocation(callee)?.declarations ?? []) {
-    if (/\.d\.[cm]?ts$/.test(item.path)) {
-      continue;
-    }
-    const local = item.resolve();
-    if (
-      !local ||
-      ts.isTypeOnlyImportDeclaration(local) ||
-      ts.isTypeAliasDeclaration(local) ||
-      ts.isInterfaceDeclaration(local)
-    ) {
-      continue;
-    }
-    if (ts.isFunctionDeclaration(local) && !local.body) {
-      continue;
-    }
-    if (!ts.isVariableDeclaration(local)) {
-      return false;
-    }
-    if (isAmbientVariable(local)) {
-      continue;
-    }
-    const factory = local.initializer && unwrap(local.initializer);
-    return !!factory && ts.isCallExpression(factory) && isFactory(factory.expression, checker);
-  }
-  return true;
-}
-
-export function getImportSite(node: ts.Node, checker: Checker): ImportSite | null {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-    const erased = ts.isImportDeclaration(node)
-      ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
-      : node.isTypeOnly;
-
-    return node.moduleSpecifier
-      ? { node, argument: node.moduleSpecifier, mode: "module", phase: erased ? "type" : "runtime" }
-      : null;
-  }
-
-  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
-    return { node, argument: node.argument.literal, mode: "module", phase: "type" };
-  }
-
-  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-    return {
-      node,
-      argument: node.moduleReference.expression,
-      mode: "require",
-      phase: node.isTypeOnly ? "type" : "runtime",
-    };
-  }
-
-  if (ts.isCallExpression(node)) {
-    const callee = unwrap(node.expression);
-    if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-      return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
+      const loader = readLoader(callee);
+      if (loader)
+        return { node, argument: node.arguments[0], mode: "require", phase: "runtime", ...loader };
     }
 
-    if (ts.isIdentifier(callee) && callee.text === "require" && isLoader(callee, checker)) {
-      return { node, argument: node.arguments[0], mode: "require", phase: "runtime" };
-    }
-  }
-
-  return null;
+    return null;
+  };
 }
 
 function getMember(node: ts.Identifier): string | null {
@@ -238,6 +164,7 @@ type Bindings = Map<string, Origin>;
 
 interface CollectedEdge extends Dependency {
   readonly selections: Selection[];
+  forwarded?: readonly (string | null)[];
 }
 
 function getNamedClause(node: ts.Node) {
@@ -328,8 +255,17 @@ function readSelections({
 }
 
 /** Collect syntax and resolve in the importing file's compiler context without evaluating the module. */
-export function readModule({ file, source, checker, resolve, syntax }: ModuleInput): CheckedModule {
-  const edges = new Map<ts.Node, Dependency>();
+export function readModule({
+  file,
+  source,
+  checker,
+  resolve,
+  syntax,
+  tsconfig,
+  collectSideEffects,
+}: ModuleInput): CheckedModule {
+  const edges = new Map<ts.Node, CollectedEdge>();
+  const sideEffectImports = collectSideEffects ? new Set<string>() : undefined;
   const namespaces = new Map<string, Namespace>();
   const bindings: Bindings = new Map();
   const computed: CheckedModule["computed"][number][] = [];
@@ -342,25 +278,33 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     return { file, line: line + 1, column: character + 1 };
   }
 
-  function collect({ node, argument, phase, mode }: ImportSite) {
+  function collect({ node, argument, ...site }: ImportSite) {
     if (!argument || !ts.isStringLiteralLikeNode(argument)) {
       const call = ts.isCallExpression(node) && argument && !ts.isSpreadElement(argument);
-      const kind = call ? (mode === "require" ? "require" : "import") : null;
+      const kind = call ? (site.mode === "require" ? "require" : "import") : null;
       computed.push({ ...locate(node), kind });
       return;
     }
-    sites.push({ node, literal: argument, mode, phase });
+    sites.push({ node, literal: argument, ...site });
   }
 
-  function record({ node, literal, phase }: LiteralSite, destination: ResolvePhase) {
-    const dependency: CollectedEdge = {
+  function record(request: LiteralSite, destination: ResolvePhase) {
+    const { node, literal, phase } = request;
+    const site = {
       ...locate(node),
-      ...destination(phase),
+      ...(tsconfig && { tsconfig }),
       specifier: literal.text,
-      phase,
-      selections: [],
     };
+    const dependency: CollectedEdge = { ...site, ...destination(phase), phase, selections: [] };
     edges.set(node, dependency);
+    if (
+      sideEffectImports &&
+      dependency.target &&
+      phase === "runtime" &&
+      isSideEffectImport(request)
+    ) {
+      sideEffectImports.add(dependency.target);
+    }
 
     // Inline types can use a separate package entry while the statement still runs for side effects.
     const clause = getNamedClause(node);
@@ -369,8 +313,15 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     if (phase === "runtime" && clause?.elements.some((item) => item.isTypeOnly)) {
       const typed = destination("type");
 
-      if (typed.target !== dependency.target || typed.resolution !== dependency.resolution) {
-        typeDependency = { ...dependency, ...typed, phase: "type", selections: [] };
+      // External leaves have null targets. A separately installed declaration provider is
+      // still a type destination, just as it is for a standalone import type.
+      const owner = typed.external?.package;
+      if (
+        typed.target !== dependency.target ||
+        typed.resolution !== dependency.resolution ||
+        (owner && owner !== dependency.external?.package)
+      ) {
+        typeDependency = { ...site, ...typed, phase: "type", selections: [] };
         edges.set(clause, typeDependency);
       }
     }
@@ -378,9 +329,10 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     readSelections({ node, dependency, typeDependency, bindings, namespaces });
   }
 
+  const readImport = createImportReader(source, checker);
   function visit(node: ts.Node) {
     reader?.visit(node);
-    const site = getImportSite(node, checker);
+    const site = readImport(node);
 
     if (site) {
       collect(site);
@@ -403,7 +355,7 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
 
   readNamespaceUses(source, { namespaces, checker });
 
-  const exports = readExports({ source, locate, bindings, edges });
+  const { properties, ...exports } = readExports({ source, checker, locate, bindings, edges });
 
   for (const { dependency, member } of exports.forwards) {
     if (member.name === null) {
@@ -416,12 +368,22 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
 
   // Namespace reads and public forwards can still add selections until this point.
   const dependencies = [...edges.values()];
+  const forwarded = new Map<Dependency, Set<string | null>>();
+  for (const { dependency, member, derived } of [...exports.forwards, ...properties]) {
+    if (derived || member.phase === "type") continue;
+    const names = forwarded.get(dependency) ?? new Set<string | null>();
+    names.add(member.name);
+    forwarded.set(dependency, names);
+  }
 
   for (const dependency of dependencies) {
+    const names = forwarded.get(dependency);
+    if (names) dependency.forwarded = Object.freeze([...names]);
     for (const selection of dependency.selections) {
       Object.freeze(selection);
     }
 
+    if (dependency.external) Object.freeze(dependency.external);
     Object.freeze(dependency.selections);
     Object.freeze(dependency);
   }
@@ -429,6 +391,7 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
   return {
     file,
     dependencies,
+    ...(sideEffectImports && { sideEffectImports }),
     computed,
     ...exports,
     ...(reader ? { syntax: reader.finish() } : {}),

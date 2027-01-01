@@ -215,6 +215,15 @@ export function selectSources(sources: ReadonlyMap<string, Source>, scope: reado
     const matches = available.filter((file) => contains(prefix, file));
 
     if (!matches.length) {
+      if (
+        [...sources.values()].some(
+          (source) => source.role === "test" && contains(prefix, source.file),
+        )
+      ) {
+        throw new Error(
+          `No implementation file matched "${prefix}". Only test files matched. Tests are indexed as targets and their imports are not checked.`,
+        );
+      }
       throw new Error(`No implementation file matched "${prefix}".`);
     }
 

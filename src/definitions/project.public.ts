@@ -13,6 +13,7 @@ import type { Ownership, RootDefinitions, RuleContext } from "./ownership.public
 import { isSynchronous, parseDefinition } from "../engine/config/validation.public.ts";
 import { inspectConfigured } from "../engine/inspect.public.ts";
 import { compileRules } from "./compile.ts";
+import { createCoverage } from "./coverage.ts";
 import { ProjectPathSchema, assertRecord, implementationFiles } from "./contract.ts";
 import { listGitFiles } from "./git.public.ts";
 import {
@@ -117,9 +118,20 @@ function sourceChecks(coding: Coding = {}) {
   return kebabCasePaths === undefined ? rest : { ...rest, kebabCase: kebabCasePaths };
 }
 
-function registeredRules(groups: readonly Group[], binding: Binding | undefined) {
-  const { rules, options } = collect(groups);
-  const checks = compileRules(rules);
+function registeredRules(
+  groups: Parameters<typeof collect>[0],
+  {
+    binding,
+    coverage,
+    packageRules,
+  }: {
+    binding: Binding | undefined;
+    coverage: ReturnType<typeof createCoverage> | undefined;
+    packageRules: Set<string> | undefined;
+  },
+) {
+  const { rules, options, localCount } = collect(groups);
+  const checks = compileRules(rules, { coverage, localCount, packageRules });
 
   if (binding && !rules.some((group) => group[binding.id] === binding.rule)) {
     throw new Error(
@@ -166,8 +178,16 @@ function prepareProject(project: ProjectDefinition) {
   const { conventions, bind } = prepareLayout(layout, { publicOnly, featuresIn });
   const checks = sourceChecks(coding);
 
-  function inspect(context: Context & Pick<Scan, "scope">, { binding, evidence, edit }: Request) {
-    const fixed = typeof rules === "function" ? {} : registeredRules(rules, binding);
+  function inspect(
+    context: Context & Pick<Scan, "scope">,
+    { binding, evidence, edit, coverage }: Request,
+  ) {
+    const inspection = {
+      binding,
+      coverage: coverage && createCoverage(coverage),
+      packageRules: evidence?.packages?.rules,
+    };
+    const fixed = typeof rules === "function" ? {} : registeredRules(rules, inspection);
     const sources = git
       ? listGitFiles({
           root: context.root,
@@ -205,11 +225,13 @@ function prepareProject(project: ProjectDefinition) {
 
       return {
         ...(ownership && { owner: ownership.owner }),
-        ...(typeof rules === "function" && { rules: registeredRules(rules(selectors), binding) }),
+        ...(typeof rules === "function" && {
+          rules: registeredRules(rules(selectors), inspection),
+        }),
       };
     }
 
-    return inspectConfigured({
+    const report = inspectConfigured({
       options: {
         ...context,
         ...(sources !== undefined && { files: sources }),
@@ -227,6 +249,8 @@ function prepareProject(project: ProjectDefinition) {
       evidence,
       edit,
     });
+    inspection.coverage?.finish(report);
+    return report;
   }
 
   return { inspect, git: git !== undefined };

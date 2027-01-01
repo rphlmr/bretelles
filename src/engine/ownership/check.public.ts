@@ -125,7 +125,9 @@ export function checkImport(
     return {
       ...site,
       code: "unresolved_import",
-      message: `Cannot resolve ${specifier}. Check its path or tsconfig.`,
+      message: dependency.unknownRequireBase
+        ? `Cannot resolve ${specifier} from an unknown createRequire base. Use a const loader with import.meta.url or new URL("...", import.meta.url).`
+        : `Cannot resolve ${specifier}. Check its path or tsconfig.`,
     };
   }
 

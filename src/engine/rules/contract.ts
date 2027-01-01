@@ -6,6 +6,7 @@ import type {
   ModuleFacts,
   Phase,
   Source,
+  Traversal,
 } from "../model/contract.ts";
 
 type SourceFilter = (source: Source) => boolean;
@@ -23,6 +24,14 @@ interface ImportMatch extends Identified {
   readonly members?: readonly string[];
 }
 
+/** Match both the written module and the resolved path, including the final hop of a route. */
+export function matchesTarget(target: ImportMatch["target"], context: ImportContext) {
+  const { dependency } = context;
+  return typeof target === "string"
+    ? target === dependency.target || target === dependency.specifier
+    : target(context);
+}
+
 /** The first matching import rule explains why this dependency is forbidden. */
 export interface ImportRule extends ImportMatch {
   /** With members, match the phase of each member. Otherwise match the whole import. */
@@ -30,9 +39,22 @@ export interface ImportRule extends ImportMatch {
   readonly message: string | ((context: ImportContext) => string);
 }
 
+/** Match the origin once and the terminal import in its own context. Never infer value flow. */
+export interface ReachableImportRule {
+  readonly ruleId: string;
+  readonly from: SourceFilter;
+  readonly target: ImportMatch["target"];
+  readonly traversal: Traversal;
+  readonly message: string;
+  readonly members?: never;
+  readonly phase?: never;
+}
+
 /** Require a runtime import of each matching declaration file in a central registry. */
 export interface RegistryRule extends ImportMatch {
   readonly registry: string;
+  /** Require a standalone top-level load, including an awaited dynamic import. */
+  readonly registryImport?: "side-effect";
   /** Skip a deliberately optional registry only when its implementation is absent from the complete graph. */
   readonly when?: "registry-exists";
   readonly message?: string;
@@ -46,8 +68,8 @@ export interface GlobalRule extends Identified {
   readonly message?: string | ((name: string) => string);
 }
 
-/** Restrict which folders can declare public entries. */
-export interface PrivateEntryRule extends Identified {
+/** Reject the selected implementation files or just their public entries. */
+export interface FileRule extends Identified {
   readonly from: SourceFilter;
   readonly message: string;
 }
@@ -66,9 +88,11 @@ export interface Rules {
   readonly reviewInterface?: (name: string, kind: Signature["kind"]) => boolean;
   /** Computed marker names that identify objects requiring explicit, lower camel case members. */
   readonly explicitMembers?: readonly string[];
-  readonly privateEntries?: readonly PrivateEntryRule[];
+  readonly forbiddenFiles?: readonly FileRule[];
+  readonly privateEntries?: readonly FileRule[];
   readonly globals?: readonly GlobalRule[];
   readonly imports?: readonly ImportRule[];
+  readonly reachableImports?: readonly ReachableImportRule[];
   readonly registries?: readonly RegistryRule[];
 }
 
@@ -77,6 +101,7 @@ export interface Policy extends Omit<Conventions, "restrict"> {
   readonly moduleChecks: ModuleConventions;
   readonly rulesFor: (file: string) => Rules | undefined;
   readonly registries: Rules["registries"];
+  readonly reachableImports: Rules["reachableImports"];
   readonly restrictions: readonly NonNullable<Conventions["restrict"]>[];
 }
 

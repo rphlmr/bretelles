@@ -72,7 +72,7 @@ export function scanProject(
     api,
     sources,
     selected,
-    rulesFor: conventions.rulesFor,
+    policy: conventions,
     signal: options.signal,
     evidence: options.evidence,
   });

@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readImportSpecifiers } from "./index.ts";
+await test("literal inventories recognize renamed Node loaders without inferring local functions", () => {
+  const text = [
+    'import {createRequire} from "module";',
+    "const load = createRequire(import.meta.url);",
+    'load("driver"); createRequire(import.meta.url)("tools");',
+    'const read = load; read("also-driver");',
+    'function run(load: (name:string) => void) {load("ignored");}',
+  ].join("\n");
+  assert.deepEqual(
+    readImportSpecifiers([{ file: "entry.mts", text }]).map((site) => site.specifier),
+    ["module", "driver", "tools", "also-driver"],
+  );
+});
+
+await test("records require on the CommonJS module that owns the exports", () => {
+  const text = 'module.exports = () => module.require("driver")();';
+  assert.deepEqual(
+    readImportSpecifiers([{ file: "entry.cjs", text }]).map((site) => site.specifier),
+    ["driver"],
+  );
+});
+
 await test("inspect literal sites including tests and declarations without resolving imports", () => {
   const files = [
     {

@@ -14,8 +14,11 @@ export interface RuleOverride {
   readonly files: readonly string[];
   /** A match here skips only this override. It never removes files from the graph. */
   readonly excludeFiles?: readonly string[];
-  /** Registry checks need the whole graph. Declare them on the config itself. */
-  readonly rules: Omit<Rules, "registries"> & { readonly registries?: never };
+  /** Whole-graph checks belong on the config itself. */
+  readonly rules: Omit<Rules, "registries" | "reachableImports"> & {
+    readonly registries?: never;
+    readonly reachableImports?: never;
+  };
 }
 
 /** One approved dependency between exact, resolved project-relative source files. */

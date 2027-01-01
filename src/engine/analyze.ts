@@ -3,6 +3,7 @@ import type { CheckedModule, Policy } from "./rules/contract.ts";
 import { checkCycles } from "./cycles/check.public.ts";
 import { checkImport, checkModule } from "./ownership/check.public.ts";
 import { checkRegistries, checkRestriction, checkSource } from "./rules/check.public.ts";
+import { checkReachableImports } from "./rules/reachability.public.ts";
 
 interface Analysis extends ProjectGraph {
   readonly modules: ReadonlyMap<string, CheckedModule>;
@@ -67,6 +68,7 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
       }
     }
 
+    let previousExternal: Issue | null = null;
     for (const dependency of facts.dependencies) {
       const to = dependency.target ? (sources.get(dependency.target) ?? null) : null;
 
@@ -76,9 +78,10 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
 
       const context = Object.freeze({ from, to, dependency });
       const boundary = checkImport(context, conventions.allowWiring);
-      const issue = rules?.imports
-        ? checkRestriction({ context, rules: rules.imports, boundary, evidence })
+      const issue: Issue | null = rules?.imports
+        ? checkRestriction({ context, rules: rules.imports, boundary, evidence, previousExternal })
         : boundary;
+      previousExternal = dependency.resolution === "external" ? issue : null;
 
       if (issue) {
         issues.push(issue);
@@ -104,6 +107,10 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
   }
 
   const graph = { sources, modules, selected, ...capture };
+  if (conventions.reachableImports?.length) {
+    for (const issue of checkReachableImports(graph, conventions.reachableImports))
+      issues.push(issue);
+  }
 
   if (conventions.registries) {
     issues.push(...checkRegistries(graph, conventions.registries));

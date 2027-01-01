@@ -2,12 +2,17 @@ import type { Issue } from "../engine/model/contract.ts";
 import type { Comparison, Decision, Discovery, Entry, Observation } from "./contract.ts";
 import { baselineFile } from "./service.ts";
 
+function packageLabel(entry: Entry) {
+  const dependency = "dependency" in entry && entry.dependency;
+  return dependency && dependency.package ? ` (${dependency.phase} ${dependency.package})` : "";
+}
+
 function describeEntry(entry: Entry) {
   const label = "ruleId" in entry && entry.ruleId ? entry.ruleId : entry.code;
   const target =
     "dependency" in entry ? (entry.dependency?.specifier ?? entry.target) : entry.target;
 
-  return `[${label}] ${entry.file}${target ? ` → ${target}` : ""}`;
+  return `[${label}] ${entry.file}${target ? ` → ${target}` : ""}${packageLabel(entry)}`;
 }
 
 function describeNew(
@@ -23,7 +28,7 @@ function describeNew(
       "dependency" in entry && entry.dependency ? ` → ${entry.dependency.specifier}` : "";
     const origin = binding ? `${binding}${source}  ` : "";
 
-    return `${location} [new ${issue.code}${rule}] ${origin}${messages.get(issue) ?? issue.message}`;
+    return `${location} [new ${issue.code}${rule}]${packageLabel(entry)} ${origin}${messages.get(issue) ?? issue.message}`;
   }
 
   const owners = entry.code === "owner_cycle" ? ` (${entry.from} → ${entry.to})` : "";

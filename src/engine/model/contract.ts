@@ -8,6 +8,10 @@ export interface Location {
 /** Runtime edges include empty imports and inline type specifiers that can leave a side effect. */
 export type Phase = "runtime" | "type";
 
+export const traversalModes = ["runtime", "all"] as const;
+export type Traversal = (typeof traversalModes)[number];
+export const externalStatuses = ["resolved", "declaration", "unresolved", "builtin"] as const;
+
 /** A member requested from a module. A null name means the whole namespace escapes. */
 export interface Selection {
   readonly name: string | null;
@@ -17,6 +21,17 @@ export interface Selection {
 /** Facts about an import before applying the project's boundary rules. */
 export interface Dependency extends Location {
   readonly specifier: string;
+  /** Nearest project-relative tsconfig.json or jsconfig.json, when one supplies the options. */
+  readonly tsconfig?: string;
+  /** Provenance for an external leaf. A declaration alone cannot identify a runtime package. */
+  readonly external?: {
+    readonly status: (typeof externalStatuses)[number];
+    readonly package?: string;
+    readonly subpath?: string;
+    readonly declarationPackage?: string;
+  };
+  /** A known Node loader has a base that cannot be established statically. */
+  readonly unknownRequireBase?: true;
   readonly target: string | null;
   readonly resolution:
     | "source"
@@ -28,6 +43,8 @@ export interface Dependency extends Location {
     | "asset";
   readonly phase: Phase;
   readonly selections: readonly Selection[];
+  /** Original value names directly forwarded by this importer. Null represents a namespace. */
+  readonly forwarded?: readonly (string | null)[];
 }
 
 /** A named or wildcard export that refers to a binding in another module. */
@@ -35,6 +52,8 @@ export interface Forward {
   readonly dependency: Dependency;
   readonly exported: string | null;
   readonly member: Selection;
+  /** Ownership can follow a projection without assuming it preserves value identity. */
+  readonly derived?: true;
 }
 
 /** Local names count in a public list without adding edges to the dependency graph. */
@@ -56,6 +75,8 @@ export type DynamicImportKind = (typeof dynamicImportKinds)[number];
 export interface ModuleFacts {
   readonly file: string;
   readonly dependencies: readonly Dependency[];
+  /** Resolved standalone loads, recorded only for registries that require them. */
+  readonly sideEffectImports?: ReadonlySet<string>;
   readonly forwards: readonly Forward[];
   readonly declarations: ReadonlySet<string>;
   readonly aliases: readonly PublicAlias[];
@@ -109,9 +130,24 @@ export type BoundaryIssue = Location & { readonly message: string } & (
 export type Issue =
   | BoundaryIssue
   | (Location & {
+      readonly code: "restricted_path";
+      readonly ruleId: string;
+      readonly target: string;
+      readonly traversal: Traversal;
+      readonly phase?: never;
+      readonly route: readonly string[];
+      /** steps[i] describes the import from route[i] to route[i + 1]. */
+      readonly steps: readonly Pick<
+        Dependency,
+        "line" | "column" | "specifier" | "phase" | "resolution" | "external"
+      >[];
+      readonly message: string;
+    })
+  | (Location & {
       readonly code:
         | "restricted_import"
         | "restricted_global"
+        | "restricted_file"
         | "private_entry"
         | "missing_registration"
         | "source_path"
@@ -155,7 +191,9 @@ export const issueCodes = {
   file_cycle: "file_cycle",
   owner_cycle: "owner_cycle",
   restricted_import: "restricted_import",
+  restricted_path: "restricted_path",
   restricted_global: "restricted_global",
+  restricted_file: "restricted_file",
   private_entry: "private_entry",
   missing_registration: "missing_registration",
   source_path: "source_path",
@@ -260,13 +298,18 @@ export interface Evidence {
   readonly discovery?: { uncheckedLint: number; firstUnchecked: Location | null };
   readonly cycles: CyclicImport[];
   readonly imports: Map<Issue, Dependency>;
+  /** Resolved-package rules keep separate baseline identities behind a shared diagnostic. */
+  readonly packages?: {
+    readonly rules: Set<string>;
+    readonly inlineTypes: Map<Issue, Dependency>;
+  };
   readonly aliases: Map<Issue, readonly ExportBinding[]>;
   readonly outputs: Map<Dependency, string>;
   readonly restricted: Map<
     Dependency,
     readonly {
       readonly selection: Selection;
-      readonly issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" }>;
+      readonly issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" | "restricted_path" }>;
     }[]
   >;
   readonly subjects: Map<string, string>;

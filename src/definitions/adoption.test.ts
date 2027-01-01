@@ -9,6 +9,7 @@ import { checkChange, sourceEdit } from "./adoption.ts";
 import { inspectInventory } from "./inspection.ts";
 import { defineProject, type Project } from "./project.public.ts";
 import { defineRules } from "./rules.public.ts";
+import { files as selectFiles } from "./selectors.public.ts";
 import { createFixture, testAdoption } from "./testing.public.ts";
 
 type Change = Parameters<typeof sourceEdit>[0];
@@ -93,6 +94,53 @@ await describe("checking a policy against the checkout", async () => {
       () => probe({ ...banned, append: 'import "alias";', expect: { allow: runtimeEdge } }),
       /external/,
     );
+  });
+
+  await it("requires a fresh path with the right origin, mode, rule and destination", () => {
+    using app = makeProject({ ...files, [client]: 'import "./view.js";' });
+    const ruleId = "browser/no-server";
+    const path = {
+      code: "restricted_path",
+      ruleId,
+      origin: client,
+      target: server,
+      traversal: "runtime",
+      external: false,
+    } as const;
+    const project = defineProject({
+      rules: [
+        defineRules({
+          [ruleId]: {
+            kind: "forbid-reachable-import",
+            from: selectFiles({ only: [client] }),
+            target: server,
+            traversal: "runtime",
+            message: "Use the injected client.",
+          },
+        }),
+      ],
+    });
+    const probe = checkout(app.root, project);
+    const change = { file: shared, append: serverImport, expect: { reject: path } };
+    probe(change);
+    assert.throws(() => probe({ ...change, append: "export {};" }), /Added none/);
+    for (const mismatch of [
+      { origin: shared },
+      { target: shared },
+      { traversal: "all" as const },
+      { external: true },
+      { ruleId: "other" },
+    ]) {
+      assert.throws(
+        () => probe({ ...change, expect: { reject: { ...path, ...mismatch } } }),
+        /Expected a new/,
+      );
+    }
+
+    app.write(shared, serverImport);
+    const repair = checkout(app.root, project);
+    assert.throws(() => repair(change), /Added none/);
+    repair({ file: shared, replace: [serverImport, ""], expect: { repair: path } });
   });
 
   await it("fails when a rule is absent or masks a private import", () => {

@@ -8,7 +8,7 @@ import type {
   Report,
   Source,
 } from "../engine/model/contract.ts";
-import { issueCodes } from "../engine/model/contract.ts";
+import { issueCodes, traversalModes } from "../engine/model/contract.ts";
 
 const PathSchema = z.string().min(1);
 const PhaseSchema = z.enum(["runtime", "type"]);
@@ -18,6 +18,7 @@ const ImportSchema = z
     specifier: z.string(),
     phase: PhaseSchema,
     target: PathSchema.exactOptional(),
+    package: z.string().min(1).exactOptional(),
     members: z
       .array(z.tuple([z.string().nullable(), PhaseSchema]).readonly())
       .readonly()
@@ -28,7 +29,7 @@ const ImportSchema = z
 const FindingSchema = z
   .strictObject({
     code: z.union([
-      CodeSchema.exclude(["file_cycle", "owner_cycle"]),
+      CodeSchema.exclude(["file_cycle", "owner_cycle", "restricted_path"]),
       z.literal("generated_import"),
     ]),
     file: PathSchema,
@@ -58,7 +59,18 @@ const OwnerCycleSchema = FileCycleSchema.extend({
   via: z.array(PathSchema).readonly().exactOptional(),
 });
 
+// A change of witness alone neither grants nor retires a path allowance.
+const ReachablePathSchema = z.strictObject({
+  code: z.literal("restricted_path"),
+  file: PathSchema,
+  ruleId: z.string().regex(/\S/),
+  target: PathSchema,
+  traversal: z.enum(traversalModes),
+  external: z.boolean(),
+});
+
 const EntrySchema = z.union([
+  ReachablePathSchema.readonly(),
   FileCycleSchema.readonly(),
   OwnerCycleSchema.readonly(),
   FindingSchema,
@@ -151,9 +163,35 @@ export type Decision = {
     }
 );
 
+export type ScopeStatus = "eligible" | "outside" | "excluded" | "unknown" | "test" | "inactive";
+
+/** Counts describe origin selectors, including files with no imports. A custom predicate
+ * can only speak for the files on which it actually ran. */
+export interface RuleCoverage {
+  readonly ruleId: string;
+  readonly kind: string;
+  readonly origin: "project" | "preset";
+  readonly criteria: Readonly<Record<string, unknown>>;
+  readonly message: string | null;
+  /** Unit tracked by a winning import restriction. Order matters for member-level debt. */
+  readonly baselineUnit?: "import" | "member" | "path";
+  readonly eligible: number;
+  readonly excluded: number;
+  readonly unknown: number;
+  readonly exceptedImports: number;
+  readonly findings: number;
+  readonly selected?: readonly { readonly file: string; readonly status: ScopeStatus }[];
+  readonly missing?: readonly string[];
+  /** Exact local destinations named by positive imports({ to }) clauses and absent from the inventory. */
+  readonly missingTargets?: readonly string[];
+  readonly markedOwners?: readonly string[];
+}
+
 /** Complete scan and proposed debt. Grouping and comparison leave the strict report intact. */
 export interface Discovery {
   readonly report: Report;
+  /** Named rules in project order. No coverage metadata is saved in a baseline. */
+  readonly coverage?: readonly RuleCoverage[];
   /** Number of files checked by each optional source policy. Zero means no coverage. */
   readonly coding?: Readonly<NonNullable<Evidence["coding"]>>;
   /** Context for choosing a policy. Never included in findings or baseline comparisons. */

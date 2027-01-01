@@ -1,6 +1,6 @@
 import { dirname, join, relative, sep } from "node:path";
 import * as ts from "typescript/ast";
-import { createFileSystem } from "typescript/fs";
+import { createFileSystem, createFileSystemLayer, createFileSystemWithLib } from "typescript/fs";
 import { API, JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript/sync";
 
 import { assertValid } from "./compiler.ts";
@@ -72,9 +72,8 @@ export function readDeclarations(root: string, entries: readonly string[]) {
   });
 
   // A full virtual filesystem prevents an unshipped source or installed package from completing a path.
-  using snapshot = api.createSnapshot({
-    fileSystem: createFileSystem(files.map(({ path, text }) => [path, text])),
-  });
+  const emitted = files.map(({ path, text }) => [path, text] as const);
+  using snapshot = api.createSnapshot({ fileSystem: createFileSystem(emitted) });
   using resolver = api.createModuleResolver(options);
   const graph = new Map<string, Map<string, string | undefined>>();
 
@@ -93,5 +92,38 @@ export function readDeclarations(root: string, entries: readonly string[]) {
     graph.set(file, edges);
   }
 
-  return graph;
+  /** Typecheck each entry as its own consumer. Another entry can bring in unrelated globals. */
+  function checkPublished(withPackages: boolean) {
+    using consumer = new API({ cwd: root, runExternalCode: false });
+    const roots = new Set(entries);
+    const compilerOptions = {
+      ...options,
+      emitDeclarationOnly: false,
+      noEmit: true,
+      skipLibCheck: false,
+    };
+    using published = consumer.createSnapshot({
+      fileSystem: withPackages
+        ? createFileSystemLayer(emitted, { removedPaths: [options.outDir] })
+        : createFileSystemWithLib(emitted),
+      createPrograms: files
+        .filter(({ file }) => roots.has(file))
+        .map(({ path }) => ({
+          rootFiles: [path],
+          compilerOptions,
+        })),
+    });
+    if (published.operation.createdPrograms.length !== roots.size) {
+      throw new Error("Cannot verify every emitted declaration entry.");
+    }
+    for (const entry of published.operation.createdPrograms) {
+      assertValid(entry.getProgramDiagnostics());
+      assertValid(entry.getGlobalDiagnostics());
+      const local = entry.getSourceFileNames().filter((path) => paths.has(path));
+      assertValid(entry.getSyntacticDiagnostics(local));
+      assertValid(entry.getSemanticDiagnostics(local));
+    }
+  }
+
+  return { graph, checkPublished };
 }

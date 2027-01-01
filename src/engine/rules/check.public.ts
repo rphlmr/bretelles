@@ -1,3 +1,4 @@
+import { matchesTarget } from "./contract.ts";
 import type {
   BoundaryIssue,
   Evidence,
@@ -10,6 +11,7 @@ import type {
   Source,
 } from "../model/contract.ts";
 import type {
+  FileRule,
   GlobalRule,
   ImportRule,
   RegistryRule,
@@ -95,12 +97,7 @@ function matchesImport({
     return false;
   }
 
-  const matches =
-    typeof rule.target === "string"
-      ? rule.target === dependency.target || rule.target === dependency.specifier
-      : rule.target(context);
-
-  if (!matches) {
+  if (!matchesTarget(rule.target, context)) {
     return false;
   }
 
@@ -121,11 +118,13 @@ export function checkRestriction({
   rules,
   boundary,
   evidence,
+  previousExternal,
 }: {
   readonly evidence?: Evidence | undefined;
   readonly context: ImportContext;
   readonly rules: readonly ImportRule[];
   readonly boundary: BoundaryIssue | null;
+  readonly previousExternal: Issue | null;
 }): Issue | null {
   const { dependency } = context;
   const { file, line, column, target, specifier } = dependency;
@@ -154,6 +153,22 @@ export function checkRestriction({
     if (!evidence || !rule.members) {
       if (first) {
         break;
+      }
+      // A whole-import rule explains a statement once. Keep the second destination for
+      // package-aware baselines without rerunning the selector or message.
+      if (
+        !rule.members &&
+        rule.ruleId &&
+        dependency.resolution === "external" &&
+        previousExternal?.code === "restricted_import" &&
+        previousExternal.ruleId === rule.ruleId &&
+        previousExternal.line === line &&
+        previousExternal.column === column
+      ) {
+        if (evidence?.packages?.rules.has(rule.ruleId) && dependency.external?.package) {
+          evidence.packages.inlineTypes.set(previousExternal, dependency);
+        }
+        return boundary;
       }
       return diagnostic(rule);
     }
@@ -196,16 +211,19 @@ export function checkRegistries(
       continue;
     }
 
-    const loaded = new Set(
-      registry?.dependencies
-        .filter((dependency) => dependency.phase === "runtime")
-        .map((dependency) => dependency.target),
-    );
+    const sideEffect = rule.registryImport === "side-effect";
+    const loaded = sideEffect
+      ? registry?.sideEffectImports
+      : new Set(
+          registry?.dependencies
+            .filter((dependency) => dependency.phase === "runtime")
+            .map((dependency) => dependency.target),
+        );
 
     for (const [file, module] of graph.modules) {
       if (
         file === rule.registry ||
-        loaded.has(file) ||
+        loaded?.has(file) ||
         (!graph.selected.has(file) && !graph.selected.has(rule.registry))
       ) {
         continue;
@@ -235,7 +253,11 @@ export function checkRegistries(
           code: "missing_registration",
           ...(rule.ruleId ? { ruleId: rule.ruleId } : {}),
           target: rule.registry,
-          message: rule.message ?? `Add a runtime import of ${file} to ${rule.registry}.`,
+          message:
+            rule.message ??
+            (sideEffect
+              ? `Add a top-level side-effect import of ${file} to ${rule.registry}.`
+              : `Add a runtime import of ${file} to ${rule.registry}.`),
         };
         issues.push(issue);
         graph.evidence?.imports.set(issue, declaration);
@@ -331,18 +353,24 @@ export function checkSource({
     issues.push({ ...start, code: "source_path", message: "Use kebab-case in the source path." });
   }
 
-  if (source.role === "entry") {
-    const rule = rules.privateEntries?.find((item) => item.from(source));
+  function checkFile(
+    code: "restricted_file" | "private_entry",
+    checks: readonly FileRule[] | undefined,
+  ) {
+    const rule = checks?.find((item) => item.from(source));
 
     if (rule) {
       issues.push({
         ...start,
-        code: "private_entry",
+        code,
         ...(rule.ruleId ? { ruleId: rule.ruleId } : {}),
         message: rule.message,
       });
     }
   }
+
+  checkFile("restricted_file", rules.forbiddenFiles);
+  if (source.role === "entry") checkFile("private_entry", rules.privateEntries);
 
   if (!syntax) {
     return { issues, reviews };

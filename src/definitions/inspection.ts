@@ -5,6 +5,7 @@ import type { Architecture } from "../engine/config/contract.ts";
 import type { Evidence, Report } from "../engine/model/contract.ts";
 import type { SourceEdit } from "../engine/project/contract.ts";
 import type { Rule } from "./rules.public.ts";
+import type { CoverageRequest } from "./coverage.ts";
 import { summarizeProject } from "../adoption/discover.public.ts";
 import { inspectConfigured } from "../engine/inspect.public.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
@@ -38,6 +39,7 @@ export interface Binding {
 }
 
 export interface Request {
+  readonly coverage?: CoverageRequest | undefined;
   readonly binding?: Binding | undefined;
   readonly evidence?: Evidence;
   readonly edit?: SourceEdit | undefined;
@@ -52,14 +54,16 @@ export function inspectPolicy({
   options,
   evidence,
   edit,
+  coverage,
 }: {
   readonly project: Inspectable | Architecture;
   readonly options: Scan;
+  readonly coverage?: CoverageRequest | undefined;
   readonly evidence?: Evidence;
   readonly edit?: SourceEdit | undefined;
 }): Report {
   if (project && typeof project === "object" && inspectBoundRule in project) {
-    return project[inspectBoundRule](options, { ...(evidence && { evidence }), edit });
+    return project[inspectBoundRule](options, { ...(evidence && { evidence }), edit, coverage });
   }
 
   if (edit || (project && typeof project === "object" && "inspect" in project)) {
@@ -75,9 +79,11 @@ export function inspectInventory({
   options,
   mode,
   edit,
+  coverage = mode === "discover" ? { rules: [], includeFiles: false } : undefined,
 }: {
   readonly project: Inspectable | Architecture;
   readonly options: Omit<Scan, "scope">;
+  readonly coverage?: CoverageRequest | undefined;
   readonly mode: "discover" | "baseline";
   readonly edit?: SourceEdit;
 }): Discovery & Required<Pick<Discovery, "coding" | "decisions">> {
@@ -102,12 +108,17 @@ export function inspectInventory({
     ...(mode === "discover" && { discovery: { uncheckedLint: 0, firstUnchecked: null } }),
     cycles: [],
     imports: new Map(),
+    packages: { rules: new Set(), inlineTypes: new Map() },
     aliases: new Map(),
     outputs: new Map(),
     restricted: new Map(),
     subjects: new Map(),
   };
-  const report = inspectPolicy({ project, options: scan, evidence, edit });
+  const report = inspectPolicy({ project, options: scan, evidence, edit, coverage });
 
-  return { ...summarizeProject({ report, evidence }), coding };
+  return {
+    ...summarizeProject({ report, evidence }),
+    coding,
+    ...(coverage && { coverage: coverage.rules }),
+  };
 }

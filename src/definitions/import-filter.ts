@@ -3,11 +3,14 @@ import { posix as path } from "node:path";
 import { z } from "zod";
 
 import type { ImportSelector } from "./contract.ts";
+import type { ImportContext } from "../engine/model/contract.ts";
+import { describeSelector, selectorInfo } from "./selector-info.ts";
 import { isSynchronous } from "../engine/config/validation.public.ts";
 import {
   DirectoriesSchema,
   EndpointSchema,
   FileListSchema,
+  PackageNameSchema,
   ProjectPathSchema,
   ResolutionSchema,
   matchesFile,
@@ -33,6 +36,8 @@ const ClauseSchema = z.strictObject({
   specifier: TextSchema.exactOptional(),
   specifierUnder: ProjectPathSchema.exactOptional(),
   packages: z.array(ProjectPathSchema).min(1).readonly().exactOptional(),
+  resolvedPackages: z.array(PackageNameSchema).min(1).readonly().exactOptional(),
+  forwards: z.union([z.literal(true), z.array(TextSchema).min(1).readonly()]).exactOptional(),
   builtin: z.literal(true).exactOptional(),
   relativeUnder: ProjectPathSchema.exactOptional(),
   targetPath: PathSchema.exactOptional(),
@@ -103,6 +108,7 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
   const inPackage = filter.packages && underDirectory(filter.packages);
   const matchPath = filter.targetPath && targetPath(filter.targetPath);
   const relative = filter.relativeUnder && relativeImport(filter.relativeUnder);
+  const forwards = filter.forwards;
 
   return (context) => {
     const { from, to, dependency } = context;
@@ -113,6 +119,14 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
     }
 
     if (filter.to && (!to || !matchesFile(filter.to, to))) {
+      return false;
+    }
+    if (
+      forwards &&
+      !dependency.forwarded?.some(
+        (name) => forwards === true || name === null || forwards.includes(name),
+      )
+    ) {
       return false;
     }
 
@@ -142,6 +156,9 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
       (!filter.specifier || specifier === filter.specifier) &&
       (!filter.specifierUnder || specifier.startsWith(`${filter.specifierUnder}/`)) &&
       (!inPackage || inPackage(specifier) || filter.packages?.includes(specifier) === true) &&
+      (!filter.resolvedPackages ||
+        (dependency.external?.package !== undefined &&
+          filter.resolvedPackages.includes(dependency.external.package))) &&
       (!filter.builtin || isBuiltin(specifier)) &&
       (!matchPath || matchPath(target ?? specifier)) &&
       (!relative || relative(context))
@@ -159,9 +176,34 @@ export function compileImportFilter(input: z.output<typeof ImportFilterSchema>):
   const matches = clause(input);
   const alternatives = input.anyOf?.map(term);
   const exceptions = input.except?.map(term);
+  // Only positive clauses describe intended destinations. An exception may be absent.
+  const targets = new Set<string>();
+  let resolvedPackages = false;
+  for (const option of [input, ...(input.anyOf ?? [])]) {
+    if (typeof option === "function") {
+      const info = selectorInfo(option);
+      resolvedPackages ||= !!info?.resolvedPackages;
+      for (const file of info?.targetFiles ?? []) targets.add(file);
+    } else {
+      resolvedPackages ||= !!option.resolvedPackages;
+      if (typeof option.to === "string") targets.add(option.to);
+      else if (option.to) {
+        for (const file of selectorInfo(option.to)?.only ?? []) targets.add(file);
+      }
+    }
+  }
 
-  return (context) =>
-    matches(context) &&
-    (!alternatives || alternatives.some((match) => match(context))) &&
-    !exceptions?.some((match) => match(context));
+  function check(context: ImportContext, excepted?: () => void) {
+    if (!matches(context) || (alternatives && !alternatives.some((match) => match(context))))
+      return false;
+    if (!exceptions?.some((match) => match(context))) return true;
+    excepted?.();
+    return false;
+  }
+  return describeSelector((context: ImportContext) => check(context), {
+    criteria: input,
+    ...(targets.size && { targetFiles: [...targets] }),
+    ...(resolvedPackages && { resolvedPackages: true }),
+    ...(exceptions && { observe: check }),
+  });
 }

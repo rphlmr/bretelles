@@ -23,8 +23,14 @@ await describe("decisions before writing project rules", async () => {
     const options = { root: app.root };
     const open = defineProject({});
     const guarded = defineProject({ rules: [runtime] });
-    const current = open.discover(options);
-    assert.deepEqual(current, guarded.discover(options));
+    const { coverage: openRules, ...current } = open.discover(options);
+    const { coverage: active, ...guardedScan } = guarded.discover(options);
+    assert.deepEqual(openRules, []);
+    assert.deepEqual(
+      active?.map((row) => [row.ruleId, row.eligible, row.findings]),
+      [["browser/no-server", 1, 0]],
+    );
+    assert.deepEqual(current, guardedScan);
     assert.deepEqual(current.priorities, []);
     assert.deepEqual(current.baseline.entries, []);
     assert.deepEqual(

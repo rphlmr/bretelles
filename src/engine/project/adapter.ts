@@ -58,6 +58,7 @@ export interface Project {
 export interface Origin {
   readonly dependency: Dependency;
   readonly member: Selection;
+  readonly derived?: true;
 }
 
 /** A literal import and the compiler conditions required at this use site. */
@@ -65,23 +66,30 @@ export interface ImportRequest {
   readonly literal: ts.StringLiteralLikeNode;
   readonly phase: Phase;
   readonly mode: "module" | "require";
+  /** Node loader base relative to import.meta.url. Null means unknown. Omit for project resolution. */
+  readonly anchor?: string | null;
 }
 
 /** A mixed import can use different type and runtime exports at the same site. */
-export type ResolvePhase = (phase: Phase) => Pick<Dependency, "target" | "resolution">;
+export type ResolvePhase = (
+  phase: Phase,
+) => Pick<Dependency, "target" | "resolution" | "external" | "unknownRequireBase">;
 
 /** Resolve each import against the configuration of its own file. */
 export interface ModuleInput {
   readonly file: string;
+  readonly tsconfig: string | null;
   readonly source: ts.SourceFile;
   readonly checker: Checker;
   readonly syntax: SyntaxRequest | undefined;
+  readonly collectSideEffects: boolean;
   readonly resolve: (requests: readonly ImportRequest[]) => readonly ResolvePhase[];
 }
 
 /** Syntax information belonging to one file. Discard it after collecting facts. */
 export interface ExportsInput {
   readonly source: ts.SourceFile;
+  readonly checker: Checker;
   readonly bindings: ReadonlyMap<string, Origin>;
   readonly edges: ReadonlyMap<ts.Node, Dependency>;
   readonly locate: (node: ts.Node) => Location;

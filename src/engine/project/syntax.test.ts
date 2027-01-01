@@ -1,10 +1,175 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import type { Rules } from "../rules/contract.ts";
 import { codingPreset, makeProject } from "../../../test/project/fixture.ts";
 
 await describe("loader and interface bindings", async () => {
+  await it("keeps the factory base through const aliases and checks dynamic uses of that loader", () => {
+    using project = makeProject({
+      "src/ui/client.cjs": "module.exports = 7;",
+      "src/data/client.cjs": "module.exports = 42;",
+      "src/ui/orders.mts": [
+        'import {createRequire} from "node:module";',
+        'const load = createRequire(new URL("../data/package.json", import.meta.url));',
+        "const copy = (load as NodeRequire); const read = copy;",
+        'read("./client.cjs");',
+        "read(filename);",
+        'function local(copy: any) { const other=copy; other("ignore"); }',
+        'const a=b; const b=a; a("ignore");',
+        'const fake = (x:string) => x; const alias=fake; alias("ignore");',
+      ].join("\n"),
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies.map((edge) => edge.specifier),
+      ["node:module", "./client.cjs"],
+    );
+    assert.equal(report.dependencies[1]?.target, "src/data/client.cjs");
+    assert.deepEqual(
+      report.issues.map((i) => [i.line, i.code]),
+      [
+        [4, "private_import"],
+        [5, "dynamic_import"],
+      ],
+    );
+  });
+
+  await it("recognizes CommonJS factory bindings and require aliases without trusting lookalikes", () => {
+    using project = makeProject({
+      "src/data/client.cjs": "module.exports = 42;",
+      "src/ui/view.cjs": [
+        'const {createRequire: make} = require("node:module");',
+        'const load=make(__filename); load("../data/client.cjs");',
+        'const read=require; read("../data/client.cjs");',
+        'function run(require){ const other=require; other("fake"); }',
+        'function test(require){ const {createRequire}=require("module"); const alt=createRequire(__filename); alt("fake"); }',
+        'const {createRequire: mock}=factory("node:module"); mock(__filename)("ignore");',
+        'const {createRequire: custom}=require("user-loader"); custom(__filename)("ignore");',
+      ].join("\n"),
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies.map((edge) => edge.specifier),
+      ["node:module", "../data/client.cjs", "../data/client.cjs", "user-loader"],
+    );
+    assert.deepEqual(
+      report.issues.map((issue) => issue.line),
+      [2, 3],
+    );
+  });
+
+  await it("resolves Node loads from the factory base and keeps the original caller", () => {
+    using project = makeProject({
+      "src/ui/client.cjs": "module.exports = 7;",
+      "src/data/client.cjs": "module.exports = 42;",
+      "src/ui/orders.mts": [
+        'import {createRequire as create} from "node:module";',
+        'const require = create(new URL("../data/package.json", import.meta.url));',
+        'require("./client.cjs");',
+        "const load = create(import.meta.url);",
+        'load("./client.cjs");',
+        'create(import.meta.url)("../data/client.cjs");',
+        'function local(load: (s: string) => void) { load("./fake.cjs"); }',
+        "load(name);",
+        'create(unknownBase)("./client.cjs");',
+        'function other(URL: any) { create(new URL("../data/package.json", import.meta.url))("./client.cjs"); }',
+      ].join("\n"),
+      "src/ui/start.cjs": [
+        'module.require("../data/client.cjs");',
+        'function local(module) { module.require("fake"); }',
+      ].join("\n"),
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies
+        .filter((d) => d.specifier === "./client.cjs")
+        .map((d) => [d.line, d.target]),
+      [
+        [3, "src/data/client.cjs"],
+        [5, "src/ui/client.cjs"],
+        [9, null],
+        [10, null],
+      ],
+    );
+    assert.deepEqual(
+      report.issues.map((i) => [i.file, i.line, i.code]),
+      [
+        ["src/ui/orders.mts", 3, "private_import"],
+        ["src/ui/orders.mts", 6, "private_import"],
+        ["src/ui/orders.mts", 8, "dynamic_import"],
+        ["src/ui/orders.mts", 9, "unresolved_import"],
+        ["src/ui/orders.mts", 10, "unresolved_import"],
+        ["src/ui/start.cjs", 1, "private_import"],
+      ],
+    );
+    assert.ok(!report.dependencies.some((d) => d.specifier.includes("fake")));
+  });
+
+  await it("accepts Node filenames and never assumes the original base of a mutable loader", () => {
+    const local = "src/ui/client.cjs";
+    const remote = "src/data/client.cjs";
+    using project = makeProject({ [local]: "module.exports=7;", [remote]: "module.exports=42;" });
+    const factory = 'import {createRequire} from "node:module";';
+    const base = join(project.root, "src/data/package.json");
+    project.write(
+      "src/ui/orders.mts",
+      [
+        factory,
+        'createRequire(import.meta.filename)("./client.cjs");',
+        `createRequire(${JSON.stringify(base)})("./client.cjs");`,
+        'function local(__filename:string) { createRequire(__filename)("./client.cjs"); }',
+        "let load = createRequire(import.meta.url);",
+        'load = createRequire(new URL("../data/package.json", import.meta.url));',
+        'load("./client.cjs");',
+      ].join("\n"),
+    );
+    project.write("src/ui/start.cts", `${factory} createRequire(__filename)("./client.cjs");`);
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies
+        .filter((edge) => edge.specifier === "./client.cjs")
+        .map((edge) => [edge.line, edge.target, !!edge.unknownRequireBase]),
+      [
+        [2, local, false],
+        [3, remote, false],
+        [4, null, true],
+        [7, null, true],
+        [1, local, false],
+      ],
+    );
+    assert.deepEqual(
+      report.issues.map((issue) => [issue.line, issue.code]),
+      [
+        [3, "private_import"],
+        [4, "unresolved_import"],
+        [7, "unresolved_import"],
+      ],
+    );
+  });
+
+  await it("recognizes the CommonJS module symbol in an exported function and respects local bindings", () => {
+    const file = "src/ui/load.cjs";
+    using project = makeProject({
+      "src/database/client.cjs": "module.exports = () => 42;",
+      [file]: [
+        'module.exports = () => module.require("../database/client.cjs")();',
+        'function local(module) { return module.require("fake"); }',
+      ].join("\n"),
+      "src/ui/local.cjs": 'const module = {require: value => value}; module.require("ignore");',
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies.map((edge) => [edge.file, edge.target]),
+      [[file, "src/database/client.cjs"]],
+    );
+    assert.deepEqual(
+      report.issues.map((issue) => issue.code),
+      ["private_import"],
+    );
+  });
+
   await it("should distinguish CommonJS loaders from shadowed functions", () => {
     using project = makeProject({
       "src/cart/main.cjs": [
@@ -63,12 +228,19 @@ await describe("loader and interface bindings", async () => {
         'import * as Module from "node:module"; const require = (Module.createRequire(import.meta.url));',
       "default.mjs":
         'import Module from "module"; const require = (Module).createRequire(import.meta.url);',
+      "alias.mjs":
+        'import {createRequire} from "node:module"; const make=createRequire; const require=make(import.meta.url);',
+      "destructured.mjs":
+        'import * as NodeModule from "node:module"; const {createRequire:make}=NodeModule; const require=make(import.meta.url);',
+      "property.mjs":
+        'import * as NodeModule from "node:module"; const make=NodeModule.createRequire; const require=make(import.meta.url);',
     };
     using project = makeProject({
       ...Object.fromEntries(
         Object.entries(cases).map(([name, prefix]) => [`src/cart/${name}`, `${prefix} ${load}`]),
       ),
       "src/cart/fake.mjs": `import Module from "other"; const require = Module.createRequire(import.meta.url); ${load}`,
+      "src/cart/other.mjs": `import * as other from "other"; const {createRequire:make}=other; const require=make(import.meta.url); ${load}`,
       "src/catalog/store.cjs": "module.exports = 1;",
     });
     assert.deepEqual(

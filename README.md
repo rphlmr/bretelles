@@ -12,7 +12,7 @@ existing package explicitly uses CommonJS, the generated imports will fail.
 Keep your application's module format intact.
 
 ```sh
-npm install --save-dev --save-exact bretelles@0.3.0
+npm install --save-dev --save-exact bretelles@0.4.0
 npx --no-install bretelles init
 npm pkg set scripts.check:architecture="bretelles check"
 npm run check:architecture
@@ -149,6 +149,33 @@ Discovery lists candidate boundaries without writing files. Check the owner
 and visibility with `--explain`, then confirm where imports resolve with
 `--trace-imports`. A path filters the report. The graph still covers the project.
 
+On clean code, `--explain` also lists each named rule in order, where it
+came from, its criteria and the team's written advice. Check `eligible`
+for your file. `excluded` means a file exception matched. `outside` means
+the rule targets other files. `unknown` means the scanner cannot decide
+without running more project code. A public entry is a candidate to inspect.
+Use the team's message to choose the intended entry.
+
+With `--json`, read `coverage` in either command. `--discover` and
+`project.discover().coverage` give project-wide counts and marked owners.
+Check `missing` for absent callers or registries and `missingTargets` for
+absent files named by `imports({ to })`. An eligible caller can have a stale
+target after a rename. `--explain` adds the status of each selected file. A rule
+with zero eligible files may have a typo or describe future code. Use
+[a policy test](PRESETS.md#turn-a-team-decision-into-a-check) to require a real caller.
+
+If every file under `src` must belong to a known layer, use
+[`forbid-file`](PRESETS.md#reject-unclassified-files) to reject new folders
+outside those selectors. For a registry that must load declarations at startup,
+set [`registryImport: "side-effect"`](PRESETS.md#operationregistry) and test
+the built startup module.
+
+Use `--trace-imports` to compare an import's written name, selected tsconfig,
+project target and [external package identity](PRESETS.md#verify-how-an-import-resolves).
+An external name can be unresolved. Use `imports({ resolvedPackages: ["pg"] })`
+to cover a verified alias such as `#db`. Existing `packages` filters still read
+the written name.
+
 ### Map your folders
 
 For a project without `headlessFeatures()`, suppose features live in
@@ -201,6 +228,17 @@ Try `export const load = () => fetch("/orders")` in
 the message above. Change the function to receive a loader or move the HTTP
 call to an adapter outside the domain. Run the check again. Adjust `from`
 to match your actual domain path.
+
+Run `bretelles presets extend` for a [tested local import rule](PRESETS.md#turn-a-team-decision-into-a-check).
+It pairs `testProject` with `testAdoption` from `bretelles/testing` to catch a
+removed rule, a misspelled selector or a missing caller on otherwise clean code.
+Include the policy test in the same check as `bretelles check`. Discovery can
+return success while listing violations.
+
+Use [`forbid-reachable-import`](PRESETS.md#restrict-a-dependency-path) when the same
+service can read a database for one caller but must never bring it into another
+caller's graph. The check reports a shortest path and the rule's advice.
+`forbid-import` continues to check direct imports only.
 
 ## Choose where a check belongs
 

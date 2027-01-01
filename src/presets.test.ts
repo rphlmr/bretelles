@@ -509,13 +509,15 @@ await test("optional registries keep checking declaration locations when the reg
       [machine]: 'import type { operationsFor } from "../../kernel/declare.public.js";',
     },
   });
-  const project = defineProject({
-    presets: [operationRegistry({ ...registration, when: "registry-exists" })],
-  });
-  assert.deepEqual(
-    project.inspect({ root: fixture.root }).issues.map(({ file, code }) => [file, code]),
-    [[operation, "restricted_import"]],
-  );
+  for (const options of [{}, { registryImport: "side-effect" as const }]) {
+    const project = defineProject({
+      presets: [operationRegistry({ ...registration, ...options, when: "registry-exists" })],
+    });
+    assert.deepEqual(
+      project.inspect({ root: fixture.root }).issues.map(({ file, code }) => [file, code]),
+      [[operation, "restricted_import"]],
+    );
+  }
 });
 
 const kernel = definePortableModule({
@@ -568,4 +570,9 @@ await test("inventory-dependent presets keep project diagnostics first and rejec
   assert.throws(() => definePreset({ rules: [], rulesFor: async () => [] }), /synchronous/);
   const invalid = { under: "src", marker: "workflow.public.ts", dependences: [] };
   assert.throws(() => workflows(invalid), /dependences/);
+  assert.throws(
+    // @ts-expect-error Omit registryImport to allow lazy imports.
+    () => operationRegistry({ ...registration, registryImport: "lazy" }),
+    /registryImport/,
+  );
 });

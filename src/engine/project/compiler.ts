@@ -1,5 +1,5 @@
 import type { API, Diagnostic, RawCompilerOptions } from "typescript/sync";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
 import { JsxEmit, ModuleKind } from "typescript/sync";
 
@@ -7,7 +7,7 @@ import type { Evidence, Source } from "../model/contract.ts";
 import type { CheckedModule, Policy } from "../rules/contract.ts";
 import type { Project } from "./adapter.ts";
 import { getSyntaxRequest } from "../rules/check.public.ts";
-import { createExportLookup, createResolver } from "./resolution.ts";
+import { createModuleLookup, createResolver } from "./resolution.ts";
 import { collectEvidence } from "./evidence.ts";
 import { readModule } from "./imports.ts";
 
@@ -39,12 +39,19 @@ function readOptions(api: API, config: string | null): RawCompilerOptions {
   };
 }
 
+// The pinned TS resolver supports a declaration-free view of the same compiler options.
+// Always check the returned extension before trusting it as an implementation.
+function implementationResolver(api: API, options: RawCompilerOptions) {
+  const runtime = { ...options, noDtsResolution: true };
+  return api.createModuleResolver(runtime);
+}
+
 interface ReadInput {
   readonly project: Project;
   readonly api: API;
   readonly sources: ReadonlyMap<string, Source>;
   readonly selected: ReadonlySet<string>;
-  readonly rulesFor: Policy["rulesFor"];
+  readonly policy: Pick<Policy, "rulesFor" | "registries">;
   readonly signal: AbortSignal | undefined;
   readonly evidence: Evidence | undefined;
 }
@@ -55,12 +62,18 @@ export function readModules({
   api,
   sources,
   selected,
-  rulesFor,
+  policy: { rulesFor, registries },
   signal,
   evidence,
 }: ReadInput) {
   const grouped = new Map<string | null, string[]>();
   const modules = new Map<string, CheckedModule>();
+  // Selecting just a declaration still checks the corresponding registry.
+  const sideEffectRegistries = new Set(
+    registries
+      ?.filter((rule) => rule.registryImport === "side-effect")
+      .map((rule) => rule.registry),
+  );
 
   for (const { file, role } of sources.values()) {
     if (role !== "test") {
@@ -75,12 +88,28 @@ export function readModules({
     ? api.createSnapshot({ fileSystem: createFileSystemLayer(project.runtimeManifests) })
     : undefined;
 
+  // Node's loader does not apply the importing project's TS paths or bundler conditions.
+  const nodeOptions = { module: ModuleKind.NodeNext, allowJs: true, types: [] };
+  using nodeResolver = api.createModuleResolver(nodeOptions);
+  using nodeImplementation = implementationResolver(api, nodeOptions);
+  const node = {
+    options: nodeOptions,
+    resolver: nodeResolver,
+    lookupImplementation: createModuleLookup(nodeImplementation),
+  };
+
   for (const [config, files] of grouped) {
     signal?.throwIfAborted();
     const options = readOptions(api, config);
     const roots = files.map((file) => join(project.root, file));
-    using program = api.createProgram(roots, options);
+    // Reuse the program's filesystem cache when checking an implementation behind a declaration.
+    using disk = api.createSnapshot({
+      createPrograms: [{ rootFiles: roots, compilerOptions: options }],
+    });
+    const [program] = disk.operation.createdPrograms;
+    if (!program) throw new Error("Cannot create the TypeScript program for the project.");
     using resolver = api.createModuleResolver(options);
+    using implementation = implementationResolver(api, options);
     using packageResolver = api.createModuleResolver({
       ...options,
       paths: undefined,
@@ -94,16 +123,19 @@ export function readModules({
     const compiler = {
       api,
       project,
+      node,
       program,
       signal,
       sources,
       resolver,
       packageResolver,
-      lookupExport: createExportLookup(packageResolver),
+      lookupExport: createModuleLookup(packageResolver),
+      lookupImplementation: createModuleLookup(implementation, disk),
       options,
       runtime,
     };
     const checker = program.getProject().checker;
+    const tsconfig = config && relative(project.root, config).split(sep).join("/");
 
     for (const file of files) {
       signal?.throwIfAborted();
@@ -119,7 +151,15 @@ export function readModules({
       const info = sources.get(file);
       const rules = selected.has(file) ? rulesFor(file) : undefined;
       const syntax = rules && info ? getSyntaxRequest(info, rules) : undefined;
-      const facts = readModule({ file, source, checker, resolve, syntax });
+      const facts = readModule({
+        file,
+        source,
+        checker,
+        resolve,
+        syntax,
+        tsconfig,
+        collectSideEffects: sideEffectRegistries.has(file),
+      });
       modules.set(file, facts);
 
       if (evidence) {

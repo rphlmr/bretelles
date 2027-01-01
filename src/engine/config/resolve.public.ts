@@ -50,11 +50,13 @@ function mergeRules(base: Rules | undefined, local: Rules): Rules {
     ...local,
     imports: [...(local.imports ?? []), ...(base.imports ?? [])],
     globals: [...(local.globals ?? []), ...(base.globals ?? [])],
+    forbiddenFiles: [...(local.forbiddenFiles ?? []), ...(base.forbiddenFiles ?? [])],
     privateEntries: [...(local.privateEntries ?? []), ...(base.privateEntries ?? [])],
     explicitMembers: [
       ...new Set([...(base.explicitMembers ?? []), ...(local.explicitMembers ?? [])]),
     ],
     registries: [...(base.registries ?? []), ...(local.registries ?? [])],
+    reachableImports: [...(local.reachableImports ?? []), ...(base.reachableImports ?? [])],
   };
 }
 
@@ -121,6 +123,7 @@ function resolveConfig(layers: ReturnType<typeof orderedLayers>): Policy {
     moduleChecks,
     rulesFor: createRuleLookup(rules, overrides),
     registries: rules?.registries,
+    reachableImports: rules?.reachableImports,
     restrictions,
   };
 }

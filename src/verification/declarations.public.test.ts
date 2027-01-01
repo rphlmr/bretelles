@@ -25,6 +25,75 @@ const alias = {
 };
 
 await describe("portable TypeScript declarations", async () => {
+  await it("checks each shipped entry without globals supplied by private or sibling sources", () => {
+    const internal = "src/editor/storage.ts";
+    const files = {
+      [internal]: [
+        "declare global { interface StorageRow { id:string; revision:number } }",
+        "export function query():StorageRow{return {id:'a',revision:7}}",
+      ].join("\n"),
+      [entry]:
+        'import {query} from "./storage.ts"; export function list():StorageRow{return query()}',
+    };
+    using app = createFixture({ files });
+    const options = { root: app.root, entries: [entry] };
+    assert.deepEqual(inspectDeclarations(options), []);
+    for (const roots of [[entry], [entry, internal]]) {
+      assert.throws(
+        () => inspectDeclarations({ ...options, entries: roots, allowFiles: [] }),
+        /paint\.public\.d\.ts:.*TS(?:2304|2552).*StorageRow/u,
+      );
+    }
+    using projected = createFixture({
+      files: {
+        ...files,
+        [entry]:
+          'import {query} from "./storage.ts"; export function list(){return {id:query().id}}',
+      },
+    });
+    assert.deepEqual(
+      inspectDeclarations({ root: projected.root, entries: [entry], allowFiles: [] }),
+      [],
+    );
+  });
+
+  await it("separates a private return type from a genuine projection and permits explicit DTOs", () => {
+    const api = "src/orders/list.public.ts";
+    const storage = "src/orders/sql.ts";
+    const files = {
+      [storage]:
+        'export interface Row {id:string; dbRevision:number} export function query():Row {return {id:"a", dbRevision:7};}',
+    };
+    const use = 'import {query} from "./sql.ts";';
+    function inspect(body: string) {
+      using fixture = createFixture({ files: { ...files, [api]: `${use}${body}` } });
+      const options = { root: fixture.root, entries: [api] };
+      assert.deepEqual(inspectDeclarations(options), []);
+      assert.deepEqual(inspectDeclarations({ ...options, allowFiles: [storage] }), []);
+      return inspectDeclarations({ ...options, allowFiles: [] });
+    }
+    const leak = { entry: api, route: [api], specifier: "./sql.ts", target: storage };
+    assert.deepEqual(inspect("export function list(){return query();}"), [leak]);
+    assert.deepEqual(
+      inspect('import type {Row} from "./sql.ts"; export interface Order extends Row {}'),
+      [leak],
+    );
+    assert.deepEqual(inspect("export function list(){return {id:query().id};}"), []);
+  });
+
+  await it("checks the declaration closure beyond an approved local edge", () => {
+    using fixture = createFixture({
+      files: {
+        [entry]: 'export type {Ink} from "./view.js";',
+        [view]: 'export type {Ink} from "./brush.js";',
+        [machine]: "export interface Ink {privateHandle:string}",
+      },
+    });
+    assert.deepEqual(inspectDeclarations({ root: fixture.root, entries, allowFiles: [view] }), [
+      { entry, route: [entry, view], specifier: "./brush.js", target: machine },
+    ]);
+  });
+
   await it("finds a dependency inferred through a private declaration and a public alias without touching the checkout", () => {
     using app = createFixture({
       files: {
@@ -38,6 +107,14 @@ await describe("portable TypeScript declarations", async () => {
       { entry, route: [entry, view, machine], specifier: "canvas-kit" },
     ]);
     assert.deepEqual(inspectDeclarations({ ...options, allowPackages: ["canvas-kit"] }), []);
+    assert.deepEqual(
+      inspectDeclarations({
+        ...options,
+        allowPackages: ["canvas-kit"],
+        allowFiles: [view, machine],
+      }),
+      [],
+    );
     assert.deepEqual(readdirSync(app.root, { recursive: true }), before);
   });
 
