@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Source } from "../engine/model/contract.ts";
+import { resolveOptions } from "../engine/config/resolve.public.ts";
 import { isRecord, parseDefinition } from "../engine/config/validation.public.ts";
 import { indexSources, isSource } from "../engine/ownership/contract.ts";
 import { ProjectPathSchema } from "./contract.ts";
@@ -18,11 +19,13 @@ export function indexLayout(input: z.input<typeof InventorySchema>): ReadonlyMap
   const canonical = [...new Set(files.filter(isSource))].toSorted();
   const plan = prepareLayout(layout, { publicOnly: false, featuresIn: [] });
   const { conventions, bindInventory } = createLayoutScan(plan);
-  const { ownership } = bindInventory(canonical);
+  // Validate directories and selector results through the same boundary as a project scan.
+  const { policy, withInventory } = resolveOptions({ extends: [conventions] });
+  const ownership = plan.bind && bindInventory(canonical).ownership;
 
   return indexSources({
     files: canonical,
     workspaces: new Set(workspaces),
-    conventions: { ...conventions, ...(ownership && { owner: ownership.owner }) },
+    conventions: ownership ? withInventory({ owner: ownership.owner }) : policy,
   });
 }

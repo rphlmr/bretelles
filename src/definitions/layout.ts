@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import type { Architecture } from "../engine/config/contract.ts";
 import type { RootDefinitions } from "./ownership.public.ts";
-import { isSynchronous, parseDefinition } from "../engine/config/validation.public.ts";
+import {
+  handleInvalidPromise,
+  isSynchronous,
+  parseDefinition,
+} from "../engine/config/validation.public.ts";
 import { isEntry, isPublicModule } from "../engine/ownership/contract.ts";
 import {
   ProjectPathSchema,
@@ -136,7 +140,10 @@ export function createLayoutScan({ conventions, bind }: Plan) {
       const known = tests.get(file);
       if (known !== undefined) return known;
       const result = classify(file);
-      if (typeof result !== "boolean") throw new Error("testFiles must return a boolean.");
+      if (typeof result !== "boolean") {
+        handleInvalidPromise(result);
+        throw new Error("testFiles must return a boolean.");
+      }
       tests.set(file, result);
       return result;
     });

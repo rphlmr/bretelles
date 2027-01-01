@@ -325,6 +325,20 @@ await describe("indexLayout", async () => {
     assert.equal(indexLayout({ files: [] }).size, 0);
   });
 
+  await it("checks custom entry decisions before assigning a nested owner", () => {
+    const file = "web/areas/cart/lines/price.ts";
+    const files = [file, "web/areas/cart/lines/list.api.ts"];
+    const policy = { ...layout, publicEntries: matches(/\.api\.ts$/) };
+    assert.equal(indexLayout({ files, layout: policy }).get(file)?.owner, "web/areas/cart/lines");
+    for (const publicEntries of [() => 1, () => Promise.reject(new Error("Async entry"))]) {
+      assert.throws(
+        // @ts-expect-error JavaScript selectors must also return synchronous booleans.
+        () => indexLayout({ files, layout: { ...layout, publicEntries } }),
+        /isPublicFile.*boolean/,
+      );
+    }
+  });
+
   await it("rejects ambiguous inputs before classifying a source", () => {
     let calls = 0;
     const policy = {
@@ -340,15 +354,17 @@ await describe("indexLayout", async () => {
     ]) {
       assert.throws(() => indexLayout({ ...input, layout: policy }), /project-relative/);
     }
-    assert.equal(calls, 0);
     assert.throws(
-      () =>
-        indexLayout({
-          files: ["src/index.ts"],
-          // @ts-expect-error A JavaScript caller may return a truthy non-boolean.
-          layout: { ...layout, testFiles: () => 1 },
-        }),
-      /testFiles must return a boolean/,
+      () => indexLayout({ files: ["src/index.ts"], layout: { ...policy, composition: ["!app"] } }),
+      /project-relative directory/,
     );
+    assert.equal(calls, 0);
+    for (const testFiles of [() => 1, () => Promise.reject(new Error("Async test"))]) {
+      assert.throws(
+        // @ts-expect-error A JavaScript caller may return a truthy non-boolean.
+        () => indexLayout({ files: ["src/index.ts"], layout: { ...layout, testFiles } }),
+        /testFiles must return a boolean/,
+      );
+    }
   });
 });
