@@ -12,14 +12,16 @@ existing package explicitly uses CommonJS, the generated imports will fail.
 Keep your application's module format intact.
 
 ```sh
-npm install --save-dev --save-exact bretelles@0.4.0
+npm install --save-dev --save-exact bretelles@0.5.0
 npx --no-install bretelles init
 npm pkg set scripts.check:architecture="bretelles check"
 npm run check:architecture
 ```
 
 For React, use `npx --no-install bretelles init --react` in place of the init
-command above. Init creates only the config and refuses to overwrite it.
+command above. The [React preset](PRESETS.md#react) checks for state feedback
+across effects. Effects and default React imports are allowed.
+Init creates only the config and refuses to overwrite it.
 If you already have a check script, add `bretelles check` to it. Commit the
 config, manifest and lockfile. In CI, run `npm ci` and the same check as locally.
 
@@ -249,14 +251,13 @@ caller's graph. The check reports a shortest path and the rule's advice.
   { source: "git" }` for tracked and unignored new files.
 - Plugins provide `maxParameters` and `namedOptions` from `bretelles/signatures`,
   `kebabCasePaths` from `bretelles/paths`, `explicitMembers` from `bretelles/contracts`
-  and `noJsx` from `bretelles/react`. Choose one
+  and `noJsx`, `effectCycles` and `noProductEffects` from `bretelles/react`. Choose one
   owner for each check. Signature reviews are advisory for externally imposed calls.
 - `presets` apply reusable rules and conventions. Keep project-specific decisions
   in `rules`. Project rules take priority on matching imports. Duplicate
-  source checks are errors. The React preset uses `noProductEffects` from
-  `bretelles/react` and requires named runtime imports. Narrow its scope with
-  `react({ from: files({ except: ["src/clock/binding.ts"] }) })` only for an
-  isolated external binding with tested cleanup.
+  source checks are errors. Use `react({ effects: "forbid" })` to reserve effects
+  for adapters. The [import scope](PRESETS.md#reserve-effects-for-adapters)
+  is independent of feedback detection.
 - Use `bretelles/testing` for fixture, layout, rule, adoption and consumer tests,
   `bretelles/portability` for portable module contracts and `bretelles/adoption`
   for comparing findings. `project.inspect({ root })` exposes sources, dependencies,

@@ -100,6 +100,7 @@ export function inspectInventory({
     maxParameters: 0,
     namedOptions: 0,
     noJsx: 0,
+    effectCycles: 0,
     kebabCasePaths: 0,
     explicitMembers: 0,
   };

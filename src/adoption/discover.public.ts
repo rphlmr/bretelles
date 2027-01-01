@@ -118,6 +118,7 @@ function describe({ entry, issue }: Observation, from: Source | undefined) {
     case "max_parameters":
     case "named_options":
     case "restricted_jsx":
+    case "effect_cycle":
     case "missing_registration":
     case "policy":
     case "restricted_file":

@@ -11,6 +11,7 @@ import type {
 } from "../engine/model/contract.ts";
 import type { Entry, Observation } from "./contract.ts";
 import { getPublicListIssue, getSubjectKey } from "../engine/model/contract.ts";
+import { effectSubject } from "../engine/rules/react.public.ts";
 
 function getCycleEntry(link: CyclicImport): Entry {
   const { file, target, phase, code, start, end, via } = link;
@@ -57,7 +58,9 @@ function getFinding({
     dependency?.external?.package;
   const subject = binding
     ? hash("sha256", JSON.stringify([binding.exported, binding.member.name, binding.member.phase]))
-    : evidence.subjects.get(getSubjectKey(issue, code));
+    : issue.code === "effect_cycle"
+      ? hash("sha256", JSON.stringify(effectSubject(issue)))
+      : evidence.subjects.get(getSubjectKey(issue, code));
   const output = dependency && evidence.outputs.get(dependency);
   const target = output ?? issue.target ?? binding?.dependency?.target;
   const boundary = "boundary" in issue ? issue.boundary : undefined;

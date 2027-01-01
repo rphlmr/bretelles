@@ -126,9 +126,42 @@ export type BoundaryIssue = Location & { readonly message: string } & (
       }
   );
 
+/** One state change, the effect it can trigger and the resulting write to the next state. */
+export interface EffectStep {
+  readonly state: string;
+  readonly trigger: "dependency" | "every-render" | "fresh-dependency";
+  readonly dependency?: string;
+  readonly effect: Location & { readonly hook: "useEffect" | "useLayoutEffect" };
+  readonly via: readonly (Location & {
+    readonly name: string;
+    readonly kind: "call" | "await" | "then" | "catch" | "finally";
+  })[];
+  readonly update: Location & {
+    readonly setter: string;
+    /** For dispatch(), the inline reducer that changes the previous state. */
+    readonly reducer?: Location;
+    readonly change: "increment" | "decrement" | "toggle" | "fresh" | "copy" | "async-result";
+    readonly competing?: true;
+  };
+  readonly nextState: string;
+}
+
+export interface EffectCycle extends Location {
+  readonly code: "effect_cycle";
+  readonly ruleId: "react/effect-cycle";
+  readonly component: string;
+  /** The last nextState is the first state. All locations are project-relative. */
+  readonly cycle: readonly EffectStep[];
+  readonly message: string;
+  readonly phase?: never;
+  readonly route?: never;
+  readonly target?: never;
+}
+
 /** A matching import rule can explain a failed boundary without losing the underlying evidence. */
 export type Issue =
   | BoundaryIssue
+  | (EffectCycle & { readonly confidence: "high" })
   | (Location & {
       readonly code: "restricted_path";
       readonly ruleId: string;
@@ -168,6 +201,7 @@ export type Issue =
 /** Reviews stay visible even when the project accepts a manual check. */
 export type Review = Location & { readonly message: string } & (
     | { readonly code: "max_parameters" | "named_options" }
+    | (EffectCycle & { readonly confidence: "potential" })
     | { readonly code: "dynamic_import"; readonly kind: DynamicImportKind; readonly reason: string }
   );
 
@@ -201,6 +235,7 @@ export const issueCodes = {
   max_parameters: "max_parameters",
   named_options: "named_options",
   restricted_jsx: "restricted_jsx",
+  effect_cycle: "effect_cycle",
   explicit_members: "explicit_members",
 } as const satisfies { [Code in IssueCode]: Code };
 
@@ -291,6 +326,7 @@ export interface Evidence {
     | "maxParameters"
     | "namedOptions"
     | "explicitMembers"
+    | "effectCycles"
     | "noJsx",
     number
   >;

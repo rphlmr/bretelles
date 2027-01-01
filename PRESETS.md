@@ -125,7 +125,7 @@ Use a behavioral test for late results after cancellation.
 
 ## react()
 
-Keep product effects out of React hosts.
+Check for state feedback across React effects. Restrict imports only when requested.
 
 ```ts
 import { defineProject } from "bretelles";
@@ -134,15 +134,90 @@ import { react } from "bretelles/presets";
 export default defineProject({ presets: [react()] });
 ```
 
-Use named React imports and handle work in events, loaders or subscriptions.
-For a necessary external binding, import `files` from `bretelles` and use
-`react({ from: files({ except: ["src/clock/binding.ts"] }) })`.
-Keep the exception specific to the reviewed adapter and test its cleanup.
+The default has changed. `react()` and `init --react` allow effects and default
+React imports. They check `useEffect` and `useLayoutEffect` for updates that
+can trigger the same effect again, directly or through other effects.
+Use `react({ detectCycles: files({ under: "src" }) })` to select files or
+`detectCycles: false` to turn this check off.
+
+### Read a feedback path
+
+For example, fetching metrics with dependencies `[dateRange, metrics]` and
+calling `setMetrics(res.data)` in the response can start another request.
+The same fetch with `[dateRange]` has no such path if it only reads the range.
+Keep every reactive input the effect reads. Separate request inputs from
+results, derive values during render when possible, or guard writes so they
+converge. Keep [exhaustive-deps](https://react.dev/reference/eslint-plugin-react-hooks/lints/exhaustive-deps)
+enabled.
+
+- A blocking `react/effect-cycle` finding connects unconditional synchronous
+  changes such as increments, toggles and fresh arrays or objects. An effect
+  with no dependency array runs after every commit. An empty array describes
+  mount-only setup.
+- A non-blocking review marks less certain paths, including promise results,
+  competing writes, inverse changes and fresh array or object dependencies. Two effects
+  copying each other's values may settle or alternate depending on initial state.
+  A path alone cannot establish that execution continues forever.
+- `check --json` puts `effect_cycle` in `issues` or `reviews` with `ruleId`,
+  `confidence` (`high` or `potential`), `component` and an ordered `cycle`.
+  Each step identifies the triggering state, effect, intervening calls, setter
+  or dispatch and next state. Locations include file, line and column.
+  For a dispatch, `cycle[].update.reducer` locates the reducer. Expect one
+  explanatory path per connected feedback group, prioritizing blocking paths.
+
+The check follows named, renamed, default and namespace imports from `react`,
+local `const [value, setValue] = useState(...)` pairs, simple aliases, functional
+updates, direct local calls, promise continuations and simple `await` paths.
+It also recognizes two narrow cases where the update depends on the previous
+state supplied by React.
+
+- A called `useCallback(() => setCount(n => n + 1), [])` helper performs a
+  single functional update. A callback that captured `count` could keep
+  writing the same value.
+- A `dispatch()` call without an action runs an inline reducer such as
+  `useReducer(n => n + 1, 0)`.
+
+Both cases support adding or subtracting a positive numeric literal and
+boolean negation. The state must still trigger the effect, directly or
+indirectly. A stable callback in the dependency list alone is insufficient.
+
+The check stays inside one component or custom hook. It skips guarded paths,
+cleanup functions, event registrations, unknown callbacks and updates like
+`setCount(count)`. It does not infer arbitrary derived data, `useMemo` inputs,
+action-dependent reducers, hook wrappers or interactions across components or modules.
+
+### Reserve effects for adapters
+
+Use `react({ effects: "forbid" })` to forbid runtime access to `useEffect`,
+`useLayoutEffect` and `useInsertionEffect`, including through a namespace.
+Default imports and opaque loads can expose every hook and are restricted too.
+Named imports and statically known namespace access to other members remain available.
+To allow a reviewed adapter, scope just the import policy with `from`.
+
+```ts
+import { defineProject, files } from "bretelles";
+import { react } from "bretelles/presets";
+
+export default defineProject({
+  presets: [
+    react({
+      effects: "forbid",
+      from: files({ except: ["src/clock/binding.ts"] }),
+    }),
+  ],
+});
+```
+
+Supplying `from` alone also opts into the import restriction. With
+`effects: "allow"`, use `detectCycles` to select files. The adapter still gets
+feedback checks by default. A rejected effect import takes precedence over
+feedback through that import. For individual rules, use `noProductEffects({ from })`
+or `effectCycles({ from })` from `bretelles/react`. Register each check once.
+Test the adapter's cleanup.
 Use [`forwards`](#keep-a-capability-in-an-adapter) to stop the adapter
 from handing `useEffect` directly to another caller.
-The `--react` flag includes this preset.
 
-The preset matches the written name `react`. If a package import such as
+The import restriction matches the written name `react`. If a package import such as
 `#view` resolves to React, add a `forbid-import` rule in the same scope
 with `target: imports({ resolvedPackages: ["react"] })`, `phase: "runtime"`
 and `members: ["useEffect", "useLayoutEffect", "useInsertionEffect", "default"]`.

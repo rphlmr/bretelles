@@ -12,6 +12,12 @@ export function noJsx({ from = anyFile }: Scope = {}) {
   return sourceCheck({ noJsx: from });
 }
 
+/** Check local state feedback independently of any restrictions on React imports. */
+export function effectCycles({ from = anyFile }: Scope = {}) {
+  return sourceCheck({ effectCycles: from });
+}
+
+/** Reserve runtime effect imports and opaque React bindings for approved adapters. */
 export function noProductEffects({ from = anyFile }: Scope = {}) {
   return defineRules("forbid-import", {
     "react/no-product-effects": {

@@ -1,7 +1,8 @@
 import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
-import type { Location } from "../model/contract.ts";
+import type { Dependency, Location } from "../model/contract.ts";
+import { createEffectReader } from "./react/read.ts";
 import type { Signature, SyntaxFacts, SyntaxRequest } from "../rules/contract.ts";
 import { createGlobalReader } from "./globals.ts";
 import { readSignature } from "./signatures.ts";
@@ -94,6 +95,7 @@ export function createSyntaxReader({
   const signatures: Signature[] = [];
   const fields: (Location & { name: string | null })[] = [];
   const jsx: Location[] | undefined = request.noJsx ? [] : undefined;
+  const effects = request.effectCycles ? createEffectReader({ checker, locate }) : undefined;
   let jsxEnd = 0;
   const { markers, maxParameters, namedOptions } = request;
   const checkSignatures = maxParameters !== undefined || namedOptions;
@@ -122,11 +124,13 @@ export function createSyntaxReader({
     }
 
     globals?.visit(node);
+    effects?.visit(node);
   }
 
-  function finish(): SyntaxFacts {
+  function finish(edges: ReadonlyMap<ts.Node, Dependency>): SyntaxFacts {
     return {
       ...(jsx && { jsx }),
+      ...(effects && { effectCycles: effects.finish(edges) }),
       fields,
       signatures,
       globals: globals?.finish() ?? [],

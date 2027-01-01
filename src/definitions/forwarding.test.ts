@@ -12,7 +12,7 @@ const db = "src/features/orders/sql.ts";
 const base = {
   presets: [
     electronIpc({ under: ["src/desktop", "src/renderer"], ipcRenderer: [transport] }),
-    react({ from: files({ except: [binding] }) }),
+    react({ effects: "forbid", from: files({ except: [binding] }) }),
   ],
 };
 const original = defineProject(base);

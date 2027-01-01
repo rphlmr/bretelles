@@ -75,6 +75,7 @@ await describe("whole-project discovery", async () => {
       maxParameters: 2,
       namedOptions: 2,
       noJsx: 1,
+      effectCycles: 0,
       kebabCasePaths: 1,
       explicitMembers: 2,
     });
@@ -84,6 +85,7 @@ await describe("whole-project discovery", async () => {
       maxParameters: 0,
       namedOptions: 0,
       noJsx: 0,
+      effectCycles: 0,
       kebabCasePaths: 0,
       explicitMembers: 0,
     });

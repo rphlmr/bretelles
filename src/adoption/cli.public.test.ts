@@ -28,6 +28,7 @@ await describe("adopting an architecture policy", async () => {
       maxParameters: strict.files,
       namedOptions: 0,
       noJsx: 0,
+      effectCycles: 0,
       kebabCasePaths: 0,
       explicitMembers: 0,
     });

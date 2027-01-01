@@ -394,6 +394,6 @@ export function readModule({
     ...(sideEffectImports && { sideEffectImports }),
     computed,
     ...exports,
-    ...(reader ? { syntax: reader.finish() } : {}),
+    ...(reader ? { syntax: reader.finish(edges) } : {}),
   };
 }
