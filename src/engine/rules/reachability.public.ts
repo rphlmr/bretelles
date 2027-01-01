@@ -28,30 +28,27 @@ function compareImports(a: Dependency, b: Dependency) {
 
 type PathIssue = Extract<Issue, { code: "restricted_path" }>;
 
+interface Visit {
+  readonly edge: Dependency | null;
+  readonly inScope: boolean;
+}
+
 function witness({
   rule,
   previous,
   last,
-  selected,
 }: {
   rule: ReachableImportRule;
-  previous: ReadonlyMap<string, Dependency | null>;
+  previous: ReadonlyMap<string, Visit>;
   last: Dependency;
-  selected: ReadonlySet<string>;
-}): PathIssue | undefined {
+}): PathIssue {
   const edges = [last];
   let first = last;
-  let parent = previous.get(first.file);
+  let parent = previous.get(first.file)?.edge;
   while (parent) {
     edges.push(parent);
     first = parent;
-    parent = previous.get(first.file);
-  }
-  if (
-    !(last.target && selected.has(last.target)) &&
-    !edges.some((edge) => selected.has(edge.file))
-  ) {
-    return undefined;
+    parent = previous.get(first.file)?.edge;
   }
 
   edges.reverse();
@@ -93,7 +90,7 @@ function terminalMatcher(graph: ProjectGraph, rule: ReachableImportRule) {
   };
 }
 
-/** Walk the scanner's modules directly. Scope filters the canonical witness only after BFS. */
+/** Scope controls emission only. It never prunes the walk or changes the canonical path. */
 export function* checkReachableImports(graph: ProjectGraph, rules: readonly ReachableImportRule[]) {
   const ordered = new Map<string, readonly Dependency[]>();
   function outgoing(file: string) {
@@ -112,9 +109,11 @@ export function* checkReachableImports(graph: ProjectGraph, rules: readonly Reac
       if (source.role === "test" || !rule.from(source)) continue;
 
       // Map insertion order is a FIFO. One predecessor per module keeps long chains linear.
-      const previous = new Map<string, Dependency | null>([[source.file, null]]);
+      const previous = new Map<string, Visit>([
+        [source.file, { edge: null, inScope: graph.selected.has(source.file) }],
+      ]);
       const reported = new Set<string>();
-      for (const file of previous.keys()) {
+      for (const [file, visit] of previous) {
         for (const edge of outgoing(file)) {
           if (rule.traversal === "runtime" && edge.phase === "type") continue;
           if (
@@ -124,17 +123,19 @@ export function* checkReachableImports(graph: ProjectGraph, rules: readonly Reac
           )
             continue;
 
+          // Propagate scope once so filtered reports never reconstruct hidden paths.
+          const inScope =
+            visit.inScope || (edge.target !== null && graph.selected.has(edge.target));
           // Another edge to a visited target may have a different terminal exception.
           if (matches(edge)) {
             const key = edge.target ? `file:${edge.target}` : `external:${destination(edge)}`;
             if (!reported.has(key)) {
               reported.add(key);
-              const issue = witness({ rule, previous, last: edge, selected: graph.selected });
-              if (issue) yield issue;
+              if (inScope) yield witness({ rule, previous, last: edge });
             }
           }
           if (edge.target && graph.modules.has(edge.target) && !previous.has(edge.target)) {
-            previous.set(edge.target, edge);
+            previous.set(edge.target, { edge, inScope });
           }
         }
       }

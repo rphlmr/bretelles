@@ -70,6 +70,37 @@ await it("walks long shared chains iteratively and evaluates a terminal selector
   assert.equal(calls, modules.size);
 });
 
+await it("filters a long chain with many matches before reconstructing paths", () => {
+  const { sources, modules, link } = fixture();
+  const depth = 1_024;
+  for (let i = 0; i < depth; i++) link(String(i), [String(i + 1)]);
+  link(String(depth), []);
+  let probes = 0;
+  class Scope extends Set<string> {
+    override has(file: string) {
+      probes++;
+      return super.has(file);
+    }
+  }
+  const selected = new Scope([String(depth - 1)]);
+  const results = [
+    ...checkReachableImports({ sources, modules, selected }, [
+      {
+        ruleId: "scope",
+        from: ({ file }) => file === "0",
+        target: () => true,
+        traversal: "runtime",
+        message: "Use the port.",
+      },
+    ]),
+  ];
+  assert.deepEqual(
+    results.map(({ target }) => target),
+    [String(depth - 1), String(depth)],
+  );
+  assert.ok(probes < 4 * depth, `Rechecked the scope ${probes} times for ${depth} edges.`);
+});
+
 await it("chooses the same shortest witness in every four-module graph, including reversed duplicates", () => {
   // These are all simple paths from a to d, in order of length and then canonical path.
   const paths = ["ad", "abd", "acd", "abcd", "acbd"];
