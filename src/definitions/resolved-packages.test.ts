@@ -14,6 +14,7 @@ const manifest = JSON.stringify({
     "#types": "ghost",
     "#client": "pg/client",
     "#split": { types: "state", import: "pg", require: "state" },
+    "#local-types": { types: "./src/ui/types.ts", import: "pg" },
   },
 });
 function installed(directory: string, name = directory) {
@@ -238,6 +239,67 @@ await describe("resolved package identity", async () => {
         ["runtime", "state", "db.cjs"],
         ["runtime", "pg", "db.cjs"],
       ],
+    );
+  });
+  await it("keeps inline type selections with the actual package across conditional imports and re-exports", () => {
+    using fixture = makeProject({
+      ...packages,
+      [app]: [
+        'import {type id} from "#split";',
+        'export {type id as Row, id as value} from "#split";',
+        'import {type id as Pg} from "#db";',
+        'import {type Row as Local} from "#local-types";',
+      ].join("\n"),
+      "src/ui/types.ts": "export interface Row {}",
+    });
+    const root = fixture.root;
+    const state = imports({ resolvedPackages: ["state"] });
+    const written = forbid(imports({ specifier: "#split" })).discover({ root });
+    assert.deepEqual(
+      written.report.issues.map((issue) => issue.line),
+      [1, 2],
+    );
+    assert.equal(written.baseline.entries.length, 2);
+    const typed = forbid(state).inspect({ root });
+    assert.deepEqual(
+      typed.issues.map((issue) => issue.line),
+      [1, 2],
+    );
+    assert.deepEqual(
+      typed.dependencies.map((d) => [
+        d.line,
+        d.phase,
+        d.external?.package ?? d.target,
+        d.selections.map((s) => s.phase),
+      ]),
+      [
+        [1, "runtime", "pg", []],
+        [1, "type", "state", ["type"]],
+        [2, "runtime", "pg", ["runtime"]],
+        [2, "type", "state", ["type"]],
+        [3, "runtime", "pg", ["type"]],
+        [4, "runtime", "pg", []],
+        [4, "type", "src/ui/types.ts", ["type"]],
+      ],
+    );
+    const forMode = (traversal: "runtime" | "all") =>
+      defineProject({
+        rules: [
+          defineRules({
+            "ui/no-state": {
+              kind: "forbid-reachable-import",
+              from: files({ only: [app] }),
+              target: state,
+              traversal,
+              message: "Keep state in the workflow.",
+            },
+          }),
+        ],
+      }).inspect({ root }).issues;
+    assert.deepEqual(forMode("runtime"), []);
+    assert.deepEqual(
+      forMode("all").map((issue) => issue.target),
+      ["state/db.mjs"],
     );
   });
   await it("does not mistake workspace exports, a local alias or unknown bare names for an installed driver", () => {

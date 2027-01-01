@@ -325,11 +325,18 @@ export default defineProject({
   );
 
   await t.test("traces the compiler config and installed package behind an alias", () => {
-    const { put, run, issues } = application(cwd, "aliases");
+    const { put, run, issues, compile } = application(cwd, "aliases");
     const file = "src/ui/run.ts";
     put(
       "package.json",
-      JSON.stringify({ type: "module", private: true, imports: { "#machine": "xstate" } }),
+      JSON.stringify({
+        type: "module",
+        private: true,
+        imports: {
+          "#machine": "xstate",
+          "#split": { types: "xstate", import: "bretelles" },
+        },
+      }),
     );
     put("tsconfig.json", JSON.stringify({ compilerOptions: { module: "nodenext" } }));
     put(
@@ -353,6 +360,20 @@ export default defineProject({rules:[defineRules({
     );
     put(file, 'import "xstate-neighbor";');
     assert.deepEqual(issues(0), []);
+    put(file, 'import { type AnyActorRef } from "#split"; export type Handle = AnyActorRef;');
+    compile("--noEmit", "--verbatimModuleSyntax", "--skipLibCheck");
+    const mixed = JSON.parse(run(1, "check", file, "--trace-imports", "--json"));
+    assert.deepEqual(
+      mixed.issues.map((item) => item.ruleId),
+      ["app/no-machine"],
+    );
+    assert.deepEqual(
+      mixed.dependencies.map((edge) => [edge.phase, edge.external.package]),
+      [
+        ["runtime", "bretelles"],
+        ["type", "xstate"],
+      ],
+    );
   });
 
   await t.test("the path example guides an edit and ratchets by origin and destination", () => {

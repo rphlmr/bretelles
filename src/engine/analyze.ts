@@ -68,6 +68,7 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
       }
     }
 
+    let previousExternal: Issue | null = null;
     for (const dependency of facts.dependencies) {
       const to = dependency.target ? (sources.get(dependency.target) ?? null) : null;
 
@@ -77,9 +78,10 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
 
       const context = Object.freeze({ from, to, dependency });
       const boundary = checkImport(context, conventions.allowWiring);
-      const issue = rules?.imports
-        ? checkRestriction({ context, rules: rules.imports, boundary, evidence })
+      const issue: Issue | null = rules?.imports
+        ? checkRestriction({ context, rules: rules.imports, boundary, evidence, previousExternal })
         : boundary;
+      previousExternal = dependency.resolution === "external" ? issue : null;
 
       if (issue) {
         issues.push(issue);

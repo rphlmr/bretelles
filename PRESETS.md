@@ -549,6 +549,10 @@ With `"imports": { "#db": "pg" }`, a runtime import can show `specifier: "#db"`,
 `resolvedPackages` needs a package ID for the requested phase. Runtime checks
 require an implementation. A type-only import can resolve to the declaration
 package itself, such as `@types/pg`. List that name too when it matters.
+When an import map sends inline types and values to different packages,
+the trace shows both edges. A whole-import rule matching the same written
+name still reports the statement once.
+
 `testLayout` accepts `tsconfig` and `external` in expected imports. For example,
 add `external: { status: "resolved", package: "pg" }` and include the package
 in the fixture. The assertion checks only the requested provenance fields.

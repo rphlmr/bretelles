@@ -117,11 +117,13 @@ export function checkRestriction({
   rules,
   boundary,
   evidence,
+  previousExternal,
 }: {
   readonly evidence?: Evidence | undefined;
   readonly context: ImportContext;
   readonly rules: readonly ImportRule[];
   readonly boundary: BoundaryIssue | null;
+  readonly previousExternal: Issue | null;
 }): Issue | null {
   const { dependency } = context;
   const { file, line, column, target, specifier } = dependency;
@@ -151,6 +153,18 @@ export function checkRestriction({
       if (first) {
         break;
       }
+      // Conditional package imports can produce adjacent runtime and type edges at one
+      // site. A named whole-import restriction owns the statement once, even in a baseline.
+      if (
+        !rule.members &&
+        rule.ruleId &&
+        dependency.resolution === "external" &&
+        previousExternal?.code === "restricted_import" &&
+        previousExternal.ruleId === rule.ruleId &&
+        previousExternal.line === line &&
+        previousExternal.column === column
+      )
+        return boundary;
       return diagnostic(rule);
     }
     const selected = dependency.selections.filter(

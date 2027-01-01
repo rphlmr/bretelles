@@ -421,14 +421,12 @@ export function readModule({
   }
 
   function record({ node, literal, phase }: LiteralSite, destination: ResolvePhase) {
-    const dependency: CollectedEdge = {
+    const site = {
       ...locate(node),
-      ...destination(phase),
       ...(tsconfig && { tsconfig }),
       specifier: literal.text,
-      phase,
-      selections: [],
     };
+    const dependency: CollectedEdge = { ...site, ...destination(phase), phase, selections: [] };
     edges.set(node, dependency);
 
     // Inline types can use a separate package entry while the statement still runs for side effects.
@@ -438,8 +436,19 @@ export function readModule({
     if (phase === "runtime" && clause?.elements.some((item) => item.isTypeOnly)) {
       const typed = destination("type");
 
-      if (typed.target !== dependency.target || typed.resolution !== dependency.resolution) {
-        typeDependency = { ...dependency, ...typed, phase: "type", selections: [] };
+      // External leaves both have null targets. Split distinct package owners, while keeping
+      // an implementation and its own declaration provider (e.g. pg and @types/pg) together.
+      const owner = typed.external?.package;
+      const separatePackage =
+        owner &&
+        owner !== dependency.external?.package &&
+        owner !== dependency.external?.declarationPackage;
+      if (
+        typed.target !== dependency.target ||
+        typed.resolution !== dependency.resolution ||
+        separatePackage
+      ) {
+        typeDependency = { ...site, ...typed, phase: "type", selections: [] };
         edges.set(clause, typeDependency);
       }
     }

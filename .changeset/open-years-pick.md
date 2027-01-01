@@ -6,4 +6,4 @@ Use `forbid-reachable-import` to restrict dependencies through intermediate modu
 
 - Use `check --explain` and `--discover` to see which named rules cover a file, including on clean projects. Run `bretelles presets extend` for tested policy examples.
 - Match installed package aliases with `resolvedPackages`, restrict direct value re-exports with `forwards` and limit local declaration references with `allowFiles`.
-- Checks now recognize more Node loads, including renamed `createRequire` loaders and `module.require`. Projects may see new findings for previously missed imports or unknown loader bases.
+- Checks now distinguish inline types routed to a different package and recognize renamed `createRequire` loaders and `module.require`. Projects may see new findings for previously missed imports or unknown loader bases.
