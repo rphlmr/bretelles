@@ -279,6 +279,28 @@ to remove resolved entries. The default check remains strict.
 
 Use `readImportSpecifiers([{ file, text }])` from `bretelles` for literal imports in a supplied batch of source files, including tests and declarations. It returns file, line, column and specifier, skips computed loads and reports syntax errors. Use the project graph for resolution and ownership.
 
+Use `indexLayout` when you already have the complete file list and need owners
+or roles without opening any files. Supply project-relative paths and literal
+workspace directories. The optional `layout` accepts the same settings as
+`defineProject`.
+
+```ts
+import { indexLayout } from "bretelles";
+
+const sources = indexLayout({
+  files: ["web/cart/lines/price.ts", "web/cart/lines/view.public.ts"],
+  workspaces: ["web"],
+  layout: { extend: { featuresIn: ["web"] } },
+});
+
+sources.get("web/cart/lines/price.ts")?.owner; // "web/cart/lines"
+```
+
+The map includes test targets and skips declarations and non-source files.
+A public entry can change the owner of nearby files, so look up a subset
+after indexing the full list. Use `project.inspect()` for workspace discovery,
+presets, rules and import resolution.
+
 A custom layout can supply `testFiles(file)` to replace the default test convention.
 The result applies to graph targets, implementation discovery and ownership markers.
 With `by: "layer"`, the directory named by `under` is a container by default.

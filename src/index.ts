@@ -11,6 +11,7 @@ export {
 export * from "./definitions/selectors.public.ts";
 export { defineWiring } from "./definitions/wiring.public.ts";
 export { listGitFiles, gitSources } from "./definitions/git.public.ts";
+export { indexLayout } from "./definitions/index-layout.public.ts";
 export { defineOwnership, markedOwners, type RuleContext } from "./definitions/ownership.public.ts";
 export { defineMessages, createMessageFormatter } from "./definitions/messages.public.ts";
 export {

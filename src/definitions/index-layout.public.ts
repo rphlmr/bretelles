@@ -1,0 +1,28 @@
+import { z } from "zod";
+
+import type { Source } from "../engine/model/contract.ts";
+import { isRecord, parseDefinition } from "../engine/config/validation.public.ts";
+import { indexSources, isSource } from "../engine/ownership/contract.ts";
+import { ProjectPathSchema } from "./contract.ts";
+import { createLayoutScan, prepareLayout, type Layout } from "./layout.ts";
+
+const InventorySchema = z.strictObject({
+  files: z.array(ProjectPathSchema).readonly(),
+  workspaces: z.array(ProjectPathSchema).readonly().exactOptional(),
+  layout: z.custom<Layout>(isRecord, "Use a layout object.").exactOptional(),
+});
+
+/** Index a standalone layout using literal source paths and workspace directories, without reading files or applying presets and rules. */
+export function indexLayout(input: z.input<typeof InventorySchema>): ReadonlyMap<string, Source> {
+  const { files, workspaces, layout } = parseDefinition(InventorySchema, input);
+  const canonical = [...new Set(files.filter(isSource))].toSorted();
+  const plan = prepareLayout(layout, { publicOnly: false, featuresIn: [] });
+  const { conventions, bindInventory } = createLayoutScan(plan);
+  const { ownership } = bindInventory(canonical);
+
+  return indexSources({
+    files: canonical,
+    workspaces: new Set(workspaces),
+    conventions: { ...conventions, ...(ownership && { owner: ownership.owner }) },
+  });
+}

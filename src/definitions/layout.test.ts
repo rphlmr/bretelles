@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { indexLayout } from "../index.ts";
 import { makeChecker } from "../../test/consumer/fixture.ts";
 import { defineProject, type ProjectDefinition } from "./project.public.ts";
 import { defineRules } from "./rules.public.ts";
@@ -273,5 +274,81 @@ await describe("layout validation", async () => {
     const failure = app.check(["--json"], 2);
     assert.equal(failure.stdout, "");
     assert.match(failure.stderr, /featuresIn.*layout\.ownership.*layout\.extend/);
+  });
+});
+
+await describe("indexLayout", async () => {
+  await it("matches the project scan with nested entries, layers and explicit workspaces", () => {
+    const source = {
+      "package.json": JSON.stringify({ workspaces: ["web"] }),
+      "web/package.json": JSON.stringify({ name: "site" }),
+      "web/areas/cart/lines/view.public.ts": "",
+      "web/areas/cart/lines/quantity.ts": "",
+      "web/areas/cart/lines/test-support.ts": "",
+      "web/areas/cart/ids/sample.public.ts": "",
+      "web/areas/cart/ids/read.ts": "",
+      "services/shop/cart/logic/price.ts": "",
+      "services/shop/cart/help/format.ts": "",
+      "services/startup/main.ts": "",
+      "tools/script.ts": "",
+      "tools/ambient.d.ts": "",
+    };
+    using fixture = createFixture({ files: source });
+    const policy = { ...layout, testFiles: (file: string) => file.endsWith("sample.public.ts") };
+    const report = defineProject({ layout: policy }).inspect({ root: fixture.root });
+    const calls: string[] = [];
+    const files = Object.keys(source).toReversed();
+    const indexed = indexLayout({
+      layout: {
+        ...policy,
+        testFiles(file) {
+          calls.push(file);
+          return policy.testFiles(file);
+        },
+      },
+      workspaces: ["web"],
+      files: [...files, ...files],
+    });
+    assert.deepEqual([...indexed.values()], report.sources);
+    assert.deepEqual(calls, [...indexed.keys()]);
+    assert.equal(indexed.get("web/areas/cart/lines/quantity.ts")?.owner, "web/areas/cart/lines");
+    assert.equal(indexed.get("web/areas/cart/ids/read.ts")?.owner, "web/areas/cart");
+    assert.equal(indexed.get("web/areas/cart/ids/sample.public.ts")?.role, "test");
+  });
+
+  await it("recomputes ownership from the supplied paths alone", () => {
+    const file = "src/catalog/lines/price.ts";
+    const files = [file, "src/catalog/contract.ts"];
+    const nested = indexLayout({ files: [...files, "src/catalog/lines/view.public.ts"] });
+    assert.equal(nested.get(file)?.owner, "src/catalog/lines");
+    assert.equal(indexLayout({ files }).get(file)?.owner, "src/catalog");
+    assert.equal(indexLayout({ files: [] }).size, 0);
+  });
+
+  await it("rejects ambiguous inputs before classifying a source", () => {
+    let calls = 0;
+    const policy = {
+      ...layout,
+      testFiles() {
+        calls++;
+        return false;
+      },
+    };
+    for (const input of [
+      { files: ["src/index.ts", "../other.ts"] },
+      { files: ["src/index.ts"], workspaces: ["apps/*"] },
+    ]) {
+      assert.throws(() => indexLayout({ ...input, layout: policy }), /project-relative/);
+    }
+    assert.equal(calls, 0);
+    assert.throws(
+      () =>
+        indexLayout({
+          files: ["src/index.ts"],
+          // @ts-expect-error A JavaScript caller may return a truthy non-boolean.
+          layout: { ...layout, testFiles: () => 1 },
+        }),
+      /testFiles must return a boolean/,
+    );
   });
 });

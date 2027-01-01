@@ -4,7 +4,12 @@ import type { Architecture } from "../engine/config/contract.ts";
 import type { RootDefinitions } from "./ownership.public.ts";
 import { isSynchronous, parseDefinition } from "../engine/config/validation.public.ts";
 import { isEntry, isPublicModule } from "../engine/ownership/contract.ts";
-import { ProjectPathSchema, assertRecord, underDirectory } from "./contract.ts";
+import {
+  ProjectPathSchema,
+  assertRecord,
+  implementationFiles,
+  underDirectory,
+} from "./contract.ts";
 import { prepareOwnership } from "./ownership.public.ts";
 
 const PathsSchema = z.array(ProjectPathSchema).min(1).readonly();
@@ -117,5 +122,30 @@ export function prepareLayout(
       ...(inside ? { isTool: (file: string) => !inside(file) } : {}),
     },
     bind,
+  };
+}
+
+/** Each scan owns its classification cache, even when a project is inspected repeatedly. */
+export function createLayoutScan({ conventions, bind }: Plan) {
+  // Resolve the test convention once per source for ownership and the graph.
+  const tests = new Map<string, boolean>();
+  const classify = conventions.isTestFile;
+  const isTest =
+    classify &&
+    ((file: string) => {
+      const known = tests.get(file);
+      if (known !== undefined) return known;
+      const result = classify(file);
+      if (typeof result !== "boolean") throw new Error("testFiles must return a boolean.");
+      tests.set(file, result);
+      return result;
+    });
+
+  return {
+    conventions: { ...conventions, ...(isTest && { isTestFile: isTest }) },
+    bindInventory: (files: readonly string[]) => {
+      const implementations = implementationFiles(files, isTest);
+      return { implementations, ownership: bind?.(implementations) };
+    },
   };
 }
