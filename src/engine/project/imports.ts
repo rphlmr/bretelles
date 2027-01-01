@@ -1,3 +1,5 @@
+import { isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
@@ -118,9 +120,9 @@ function localBinding(callee: ts.Identifier, checker: Checker) {
   return undefined;
 }
 
-function isModuleUrl(value: ts.Expression) {
+function isModuleMeta(value: ts.Expression, property: "url" | "filename") {
   const expression = unwrap(value);
-  if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "url") return false;
+  if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== property) return false;
   const meta = unwrap(expression.expression);
   return ts.isMetaProperty(meta) && meta.keywordToken === ts.SyntaxKind.ImportKeyword;
 }
@@ -129,14 +131,21 @@ function factoryAnchor(factory: ts.CallExpression, checker: Checker): string | n
   const argument = factory.arguments[0];
   if (!argument) return null;
   const base = unwrap(argument);
-  if (isModuleUrl(base)) return "";
-  if (ts.isStringLiteralLikeNode(base) && base.text.startsWith("file:")) return base.text;
+  if (isModuleMeta(base, "url") || isModuleMeta(base, "filename")) return "";
+  if (ts.isIdentifier(base) && base.text === "__filename" && !localBinding(base, checker))
+    return "";
+  if (ts.isStringLiteralLikeNode(base)) {
+    if (base.text.startsWith("file:")) return base.text;
+    return isAbsolute(base.text) ? pathToFileURL(base.text).href : null;
+  }
   if (!ts.isNewExpression(base) || !ts.isIdentifier(base.expression)) return null;
   const origin = getCalleeOrigin(base.expression, checker);
   if (origin?.name !== "URL" || (origin.module && !["node:url", "url"].includes(origin.module)))
     return null;
   const [path, url] = base.arguments ?? [];
-  return path && ts.isStringLiteralLikeNode(path) && url && isModuleUrl(url) ? path.text : null;
+  return path && ts.isStringLiteralLikeNode(path) && url && isModuleMeta(url, "url")
+    ? path.text
+    : null;
 }
 
 /** Skip symbol lookups for ordinary calls in files that cannot import a Node factory. */
@@ -193,14 +202,16 @@ export function createImportReader(source: ts.SourceFile, checker: Checker) {
       }
 
       let loader = callee;
+      let stable = true;
       if (ts.isIdentifier(callee) && (factories || callee.text === "require")) {
         const local = localBinding(callee, checker);
         if (!local) return callee.text === "require" ? site : null;
         if (!ts.isVariableDeclaration(local) || !local.initializer) return null;
         loader = unwrap(local.initializer);
+        stable = !!(local.parent.flags & ts.NodeFlags.Const);
       }
       if (factories && ts.isCallExpression(loader) && isFactory(loader.expression, checker)) {
-        return { ...site, anchor: factoryAnchor(loader, checker) };
+        return { ...site, anchor: stable ? factoryAnchor(loader, checker) : null };
       }
     }
 

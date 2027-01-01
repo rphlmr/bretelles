@@ -520,6 +520,13 @@ Share the mapping with `extends` and verify the actual target with `testLayout`.
 TypeScript may resolve an explicit `./client.js` to `./client.ts` even when
 both exist. Protect the directory if either implementation would be forbidden.
 
+For Node loaders, prefer `const load = createRequire(import.meta.url)` with
+`createRequire` imported from `node:module`. Bretelles also recognizes immediate
+calls and unshadowed `module.require`. A literal `new URL("./base/package.json",
+import.meta.url)` changes the lookup directory. Node filenames, absolute paths
+and file URLs are supported. A mutable loader or an unknown base leaves the
+target unresolved unless the specifier is a builtin.
+
 For `resolution: "external"`, inspect `external.status`. It distinguishes a
 builtin, an unresolved name, a declaration alone and a resolved dependency.
 With `"imports": { "#db": "pg" }`, a runtime import can show `specifier: "#db"`,

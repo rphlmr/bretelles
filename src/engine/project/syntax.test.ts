@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import type { Rules } from "../rules/contract.ts";
@@ -50,6 +51,48 @@ await describe("loader and interface bindings", async () => {
       ],
     );
     assert.ok(!report.dependencies.some((d) => d.specifier.includes("fake")));
+  });
+
+  await it("accepts Node filenames and never assumes the original base of a mutable loader", () => {
+    const local = "src/ui/client.cjs";
+    const remote = "src/data/client.cjs";
+    using project = makeProject({ [local]: "module.exports=7;", [remote]: "module.exports=42;" });
+    const factory = 'import {createRequire} from "node:module";';
+    const base = join(project.root, "src/data/package.json");
+    project.write(
+      "src/ui/orders.mts",
+      [
+        factory,
+        'createRequire(import.meta.filename)("./client.cjs");',
+        `createRequire(${JSON.stringify(base)})("./client.cjs");`,
+        'function local(__filename:string) { createRequire(__filename)("./client.cjs"); }',
+        "let load = createRequire(import.meta.url);",
+        'load = createRequire(new URL("../data/package.json", import.meta.url));',
+        'load("./client.cjs");',
+      ].join("\n"),
+    );
+    project.write("src/ui/start.cts", `${factory} createRequire(__filename)("./client.cjs");`);
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies
+        .filter((edge) => edge.specifier === "./client.cjs")
+        .map((edge) => [edge.line, edge.target, !!edge.unknownRequireBase]),
+      [
+        [2, local, false],
+        [3, remote, false],
+        [4, null, true],
+        [7, null, true],
+        [1, local, false],
+      ],
+    );
+    assert.deepEqual(
+      report.issues.map((issue) => [issue.line, issue.code]),
+      [
+        [3, "private_import"],
+        [4, "unresolved_import"],
+        [7, "unresolved_import"],
+      ],
+    );
   });
 
   await it("recognizes the CommonJS module symbol in an exported function and respects local bindings", () => {
