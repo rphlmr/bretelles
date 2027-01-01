@@ -53,6 +53,8 @@ export interface ReachableImportRule {
 /** Require a runtime import of each matching declaration file in a central registry. */
 export interface RegistryRule extends ImportMatch {
   readonly registry: string;
+  /** Require a standalone top-level load, including an awaited dynamic import. */
+  readonly registryImport?: "side-effect";
   /** Skip a deliberately optional registry only when its implementation is absent from the complete graph. */
   readonly when?: "registry-exists";
   readonly message?: string;
@@ -66,8 +68,8 @@ export interface GlobalRule extends Identified {
   readonly message?: string | ((name: string) => string);
 }
 
-/** Restrict which folders can declare public entries. */
-export interface PrivateEntryRule extends Identified {
+/** Reject the selected implementation files or just their public entries. */
+export interface FileRule extends Identified {
   readonly from: SourceFilter;
   readonly message: string;
 }
@@ -86,7 +88,8 @@ export interface Rules {
   readonly reviewInterface?: (name: string, kind: Signature["kind"]) => boolean;
   /** Computed marker names that identify objects requiring explicit, lower camel case members. */
   readonly explicitMembers?: readonly string[];
-  readonly privateEntries?: readonly PrivateEntryRule[];
+  readonly forbiddenFiles?: readonly FileRule[];
+  readonly privateEntries?: readonly FileRule[];
   readonly globals?: readonly GlobalRule[];
   readonly imports?: readonly ImportRule[];
   readonly reachableImports?: readonly ReachableImportRule[];

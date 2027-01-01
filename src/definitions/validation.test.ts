@@ -39,6 +39,18 @@ await describe("definition validation", async () => {
       ["defineProject({ rules: new Map() })", /ordered list/],
       ["defineProject({ overrides: [] })", /overrides/],
       ['defineRules("forbid-typo", {})', /Unknown group kind/],
+      [
+        'defineProject({ rules:[defineRules("forbid-file", {"team/layout":{message:"Choose a layer."}})] })',
+        /team\/layout.*from/,
+      ],
+      [
+        'defineProject({ rules:[defineRules("forbid-file", {"team/layout":{from:reject,message:"Choose a layer."}})] })',
+        /team\/layout.*from.*boolean/,
+      ],
+      [
+        'defineProject({ rules:[defineRules("require-registration", {"team/start":{registry:"src/start.ts",registryImport:"lazy",target:"wire",message:"Load declarations."}})] })',
+        /team\/start.*registryImport/,
+      ],
       ['policy({ kind: "keep-private" })', /cart\/no-wire.*group kind/],
       [
         'policy({ target: imports({ anyOf: [{ phase: "wrong" }] }) })',

@@ -51,7 +51,7 @@ interface ReadInput {
   readonly api: API;
   readonly sources: ReadonlyMap<string, Source>;
   readonly selected: ReadonlySet<string>;
-  readonly rulesFor: Policy["rulesFor"];
+  readonly policy: Pick<Policy, "rulesFor" | "registries">;
   readonly signal: AbortSignal | undefined;
   readonly evidence: Evidence | undefined;
 }
@@ -62,12 +62,18 @@ export function readModules({
   api,
   sources,
   selected,
-  rulesFor,
+  policy: { rulesFor, registries },
   signal,
   evidence,
 }: ReadInput) {
   const grouped = new Map<string | null, string[]>();
   const modules = new Map<string, CheckedModule>();
+  // Selecting just a declaration still checks the corresponding registry.
+  const sideEffectRegistries = new Set(
+    registries
+      ?.filter((rule) => rule.registryImport === "side-effect")
+      .map((rule) => rule.registry),
+  );
 
   for (const { file, role } of sources.values()) {
     if (role !== "test") {
@@ -145,7 +151,15 @@ export function readModules({
       const info = sources.get(file);
       const rules = selected.has(file) ? rulesFor(file) : undefined;
       const syntax = rules && info ? getSyntaxRequest(info, rules) : undefined;
-      const facts = readModule({ file, source, checker, resolve, syntax, tsconfig });
+      const facts = readModule({
+        file,
+        source,
+        checker,
+        resolve,
+        syntax,
+        tsconfig,
+        collectSideEffects: sideEffectRegistries.has(file),
+      });
       modules.set(file, facts);
 
       if (evidence) {

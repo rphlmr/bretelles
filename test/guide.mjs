@@ -77,6 +77,7 @@ export async function checkGuide(t, cwd) {
     assert.match(catalog.run(0, "presets", "hosts"), /hosts\/desktop/u);
     const help = catalog.run(0, "check", "--help");
     assert.match(help, /forbid-import.*forbid-reachable-import/u);
+    assert.match(help, /forbid-file/u);
     assert.match(help, /bretelles presets extend/u);
     const local = catalog.run(0, "presets", "extend");
     assert.match(local, /testProject\(project,/u);
@@ -515,58 +516,123 @@ export default defineProject({rules:[defineRules({
     assert.deepEqual(issues(0), []);
   });
 
-  await t.test("the built startup test catches deferred and erased registrations", () => {
-    const { put, issues, compile, test } = application(cwd, "startup");
-    const policy = guides.operationRegistry.example;
-    const [proof] = snippets(guides.operationRegistry.markdown, "Check the built startup module");
+  await t.test("a screen cannot move outside the team's declared roots unnoticed", () => {
+    const { put, run, test, typecheck, issues } = application(cwd, "classification");
+    const [config, proof] = snippets(guides.extend.markdown, "Reject unclassified files");
+    const ui = "src/ui/orders.ts";
+    const moved = "src/screens/orders.ts";
+    const client = "export const total = (read: () => number) => read();";
+    put("bretelles.config.ts", config);
+    put("policy.test.ts", proof);
+    put(ui, client);
+    put("src/database/client.public.ts", "export const query = () => 42;");
+    typecheck("policy.test.ts");
+    test("policy.test.ts");
+    assert.deepEqual(issues(0), []);
+    run(0, "check", "--baseline", "init");
     put(
-      "bretelles.config.ts",
-      policy.replace('"@shop/operations"', '"src/runtime/bind.public.ts"'),
+      moved,
+      'import {query} from "../database/client.public.js"; export const total = () => query();',
     );
-    put("src/registration.test.ts", proof);
-    put(
-      "src/runtime/bind.public.ts",
-      [
-        "export const names:string[]=[];",
-        "export function operationsFor(name:string){names.push(name);return name;}",
-      ].join("\n"),
+    run(0, "check", ui);
+    const { coverage, issues: findings } = JSON.parse(
+      run(1, "check", "--explain", "--json", moved),
     );
-    put(
-      "src/features/orders/operations.public.ts",
-      [
-        'import {operationsFor} from "../../runtime/bind.public.js";',
-        'export const orders=operationsFor("orders");',
-      ].join("\n"),
+    assert.deepEqual(coverage[0].selected, [{ file: moved, status: "eligible" }]);
+    assert.deepEqual(coverage[1].selected, [{ file: moved, status: "outside" }]);
+    assert.deepEqual(
+      findings.map((i) => [i.ruleId, i.code, i.file]),
+      [["layout/unclassified", "restricted_file", moved]],
     );
-    function verify({ statement, verbatim, fails }) {
+    assert.match(run(1, "check"), /\[restricted_file\] \[layout\/unclassified\]/u);
+    const { adoption } = JSON.parse(run(1, "check", "--ratchet", "--json"));
+    assert.deepEqual(
+      adoption.comparison.added.map((item) => item.issue),
+      findings,
+    );
+    put("bretelles.config.ts", config.replace('"src/ui"', '["src/ui", "src/screens"]'));
+    assert.deepEqual(
+      issues(1).map((i) => [i.ruleId, i.code, i.file]),
+      [["ui/no-database", "restricted_path", moved]],
+    );
+    put(moved, client);
+    assert.deepEqual(issues(0), []);
+    run(0, "check", "--ratchet");
+  });
+
+  await t.test(
+    "the registry can require an explicit load before testing the built startup module",
+    () => {
+      const { put, issues, compile, test } = application(cwd, "startup");
+      const policy = guides.operationRegistry.example.replace(
+        '"@shop/operations"',
+        '"src/runtime/bind.public.ts"',
+      );
+      const original = policy.replace('registryImport: "side-effect",', "");
+      assert.notEqual(policy, original);
+      const [proof] = snippets(guides.operationRegistry.markdown, "Check the built startup module");
+      put("src/registration.test.ts", proof);
       put(
-        "src/composition/operations.ts",
+        "src/runtime/bind.public.ts",
         [
-          statement,
-          'import {names} from "../runtime/bind.public.js";',
-          "export function registered(){return names;}",
+          "export const names:string[]=[];",
+          "export function operationsFor(name:string){names.push(name);return name;}",
         ].join("\n"),
       );
-      assert.deepEqual(issues(0), []);
-      compile(
-        "--verbatimModuleSyntax",
-        String(verbatim),
-        "--rootDir",
-        "src",
-        "--outDir",
-        "dist",
-        "src/registration.test.ts",
-      );
-      const log = test("dist/registration.test.js", fails ? 1 : 0);
-      if (fails) assert.match(log, /startup registers orders once[\s\S]+deep-equal/u);
-    }
-    const file = '"../features/orders/operations.public.js"';
-    for (const verbatim of [false, true]) {
-      verify({ statement: `import ${file};`, verbatim, fails: false });
-      verify({ statement: `import {type orders} from ${file};`, verbatim, fails: !verbatim });
-    }
-    verify({ statement: `export const load=()=>import(${file});`, verbatim: true, fails: true });
-  });
+      const declaration = "src/features/orders/operations.public.ts";
+      const binding = 'import {operationsFor} from "../../runtime/bind.public.js";';
+      put(declaration, `${binding}\nexport const orders=operationsFor("orders");`);
+      function verify({ statement, verbatim, explicit, fails }) {
+        put(
+          "src/composition/operations.ts",
+          [
+            statement,
+            'import {names} from "../runtime/bind.public.js";',
+            "export function registered(){return names;}",
+          ].join("\n"),
+        );
+        put("bretelles.config.ts", original);
+        assert.deepEqual(issues(0), []);
+        put("bretelles.config.ts", policy);
+        assert.deepEqual(
+          issues(explicit ? 0 : 1).map((i) => [i.ruleId, i.code]),
+          explicit ? [] : [["operations/registration", "missing_registration"]],
+          statement,
+        );
+        compile(
+          "--verbatimModuleSyntax",
+          String(verbatim),
+          "--rootDir",
+          "src",
+          "--outDir",
+          "dist",
+          "src/registration.test.ts",
+        );
+        const log = test("dist/registration.test.js", fails ? 1 : 0);
+        if (fails) assert.match(log, /startup registers orders once[\s\S]+deep-equal/u);
+      }
+      const file = '"../features/orders/operations.public.js"';
+      for (const verbatim of [false, true]) {
+        verify({ statement: `import ${file};`, verbatim, explicit: true, fails: false });
+        verify({
+          statement: `import {type orders} from ${file};`,
+          verbatim,
+          explicit: false,
+          fails: !verbatim,
+        });
+      }
+      verify({ statement: `await import(${file});`, verbatim: true, explicit: true, fails: false });
+      verify({
+        statement: `export const load=()=>import(${file});`,
+        verbatim: true,
+        explicit: false,
+        fails: true,
+      });
+      // Loading the file cannot prove that its registration code ran.
+      put(declaration, `${binding}\nexport const later=()=>operationsFor("orders");`);
+      verify({ statement: `import ${file};`, verbatim: true, explicit: true, fails: true });
+    },
+  );
 
   await t.test(
     "a fixture detects member-level baseline regressions without writing a baseline",
@@ -614,6 +680,11 @@ export default defineProject({rules:[defineRules({
     put("src/features/orders/operations.public.ts", declaration);
     put("src/composition/operations.ts", 'import "../features/orders/operations.public.ts";');
     assert.deepEqual(compare(0), []);
+    put(
+      "src/composition/operations.ts",
+      'export const load=()=>import("../features/orders/operations.public.ts");',
+    );
+    assert.deepEqual(compare(1), ["operations/registration"]);
     put("src/features/orders/other.public.ts", declaration);
     put(
       "src/composition/operations.ts",

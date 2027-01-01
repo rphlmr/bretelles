@@ -11,6 +11,7 @@ import type {
   Source,
 } from "../model/contract.ts";
 import type {
+  FileRule,
   GlobalRule,
   ImportRule,
   RegistryRule,
@@ -210,16 +211,19 @@ export function checkRegistries(
       continue;
     }
 
-    const loaded = new Set(
-      registry?.dependencies
-        .filter((dependency) => dependency.phase === "runtime")
-        .map((dependency) => dependency.target),
-    );
+    const sideEffect = rule.registryImport === "side-effect";
+    const loaded = sideEffect
+      ? registry?.sideEffectImports
+      : new Set(
+          registry?.dependencies
+            .filter((dependency) => dependency.phase === "runtime")
+            .map((dependency) => dependency.target),
+        );
 
     for (const [file, module] of graph.modules) {
       if (
         file === rule.registry ||
-        loaded.has(file) ||
+        loaded?.has(file) ||
         (!graph.selected.has(file) && !graph.selected.has(rule.registry))
       ) {
         continue;
@@ -249,7 +253,11 @@ export function checkRegistries(
           code: "missing_registration",
           ...(rule.ruleId ? { ruleId: rule.ruleId } : {}),
           target: rule.registry,
-          message: rule.message ?? `Add a runtime import of ${file} to ${rule.registry}.`,
+          message:
+            rule.message ??
+            (sideEffect
+              ? `Add a top-level side-effect import of ${file} to ${rule.registry}.`
+              : `Add a runtime import of ${file} to ${rule.registry}.`),
         };
         issues.push(issue);
         graph.evidence?.imports.set(issue, declaration);
@@ -345,18 +353,24 @@ export function checkSource({
     issues.push({ ...start, code: "source_path", message: "Use kebab-case in the source path." });
   }
 
-  if (source.role === "entry") {
-    const rule = rules.privateEntries?.find((item) => item.from(source));
+  function checkFile(
+    code: "restricted_file" | "private_entry",
+    checks: readonly FileRule[] | undefined,
+  ) {
+    const rule = checks?.find((item) => item.from(source));
 
     if (rule) {
       issues.push({
         ...start,
-        code: "private_entry",
+        code,
         ...(rule.ruleId ? { ruleId: rule.ruleId } : {}),
         message: rule.message,
       });
     }
   }
+
+  checkFile("restricted_file", rules.forbiddenFiles);
+  if (source.role === "entry") checkFile("private_entry", rules.privateEntries);
 
   if (!syntax) {
     return { issues, reviews };

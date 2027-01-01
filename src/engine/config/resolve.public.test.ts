@@ -247,6 +247,33 @@ await describe("project policy", async () => {
 });
 
 await describe("file overrides", async () => {
+  await it("keeps inherited file restrictions and checks public entries independently", () => {
+    const entry = "src/screens/orders.public.ts";
+    const other = "src/views/cart.ts";
+    using project = makeProject({ [entry]: "", [other]: "" });
+    const anyFile = { from: () => true, message: "Choose a layer." };
+    const report = project.scan({
+      extends: [{ rules: { forbiddenFiles: [anyFile] } }],
+      overrides: [
+        {
+          files: ["src/screens/**"],
+          rules: {
+            forbiddenFiles: [{ ...anyFile, message: "Move the screen into src/ui." }],
+            privateEntries: [{ ...anyFile, message: "Screens stay private." }],
+          },
+        },
+      ],
+    });
+    assert.deepEqual(
+      report.issues.map(({ file, code, message }) => [file, code, message]),
+      [
+        [entry, "private_entry", "Screens stay private."],
+        [entry, "restricted_file", "Move the screen into src/ui."],
+        [other, "restricted_file", "Choose a layer."],
+      ],
+    );
+  });
+
   await it("should preserve a cycle through a file excluded from an override and outside the report scope", () => {
     using project = makeProject({
       "src/cart/contract.ts": 'import "../orders/contract.js";',

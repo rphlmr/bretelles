@@ -16,6 +16,60 @@ const base = {
 } as const;
 
 await describe("named rule coverage", async () => {
+  await it("rejects an unclassified screen even with the original caller still in place", () => {
+    const read = 'import "../db/read.public.ts";';
+    const storage = files({ under: "src/db" });
+    const screenPolicy = (roots: string[]) => {
+      const screens = files({ under: roots });
+      return defineProject({
+        rules: [
+          defineRules({
+            "layout/unclassified": {
+              kind: "forbid-file",
+              from: files({ under: "src", except: [screens, storage] }),
+              message: "Move the screen into src/ui or declare its root in screens.",
+            },
+            "ui/no-storage": { ...base, from: screens, target: imports({ to: storage }) },
+          }),
+        ],
+      });
+    };
+    using app = makeProject({
+      [ui]: "export const show = (client: Client) => client.list();",
+      [other]: read,
+      [db]: "",
+      "src/views/orders.test.ts": "",
+      "tools/script.ts": "",
+    });
+    const scan = { root: app.root };
+    const project = screenPolicy(["src/ui"]);
+    const current = project.discover(scan);
+    assert.deepEqual(current.report, project.inspect(scan));
+    assert.deepEqual(current.report.issues, [
+      {
+        code: "restricted_file",
+        ruleId: "layout/unclassified",
+        file: other,
+        line: 1,
+        column: 1,
+        message: "Move the screen into src/ui or declare its root in screens.",
+      },
+    ]);
+    assert.equal(current.coverage?.[0]?.eligible, 1);
+    assert.equal(current.coverage?.[0]?.findings, 1);
+    assert.equal(current.coverage?.[0]?.excluded, 2);
+    assert.deepEqual(current.baseline.entries, [
+      { code: "restricted_file", ruleId: "layout/unclassified", file: other },
+    ]);
+    assert.deepEqual(project.inspect({ ...scan, scope: [ui] }).issues, []);
+    assert.deepEqual(project.inspect({ ...scan, scope: [other] }).issues, current.report.issues);
+    const extended = screenPolicy(["src/ui", "src/views"]);
+    assert.equal(extended.inspect(scan).issues[0]?.code, "restricted_import");
+    app.write(other, "");
+    assert.deepEqual(project.inspect(scan).issues, current.report.issues);
+    assert.deepEqual(extended.inspect(scan).issues, []);
+  });
+
   await it("reports missing local destinations separately from callers, including nested alternatives", () => {
     const renamed = "src/db/new.public.ts";
     const test = "src/db/read.test.ts";

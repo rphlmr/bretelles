@@ -79,6 +79,7 @@ const FailureSiteSchema = ExampleSiteSchema.extend({
       "restricted_import",
       "restricted_path",
       "restricted_global",
+      "restricted_file",
       "private_entry",
       "missing_registration",
       "source_path",
@@ -128,6 +129,7 @@ const codes = {
   "forbid-import": "restricted_import",
   "forbid-reachable-import": "restricted_path",
   "forbid-global": "restricted_global",
+  "forbid-file": "restricted_file",
   "keep-private": "private_entry",
   "require-registration": "missing_registration",
 } satisfies Record<Rule["kind"], Issue["code"]>;

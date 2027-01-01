@@ -164,6 +164,12 @@ target after a rename. `--explain` adds the status of each selected file. A rule
 with zero eligible files may have a typo or describe future code. Use
 [a policy test](PRESETS.md#turn-a-team-decision-into-a-check) to require a real caller.
 
+If every file under `src` must belong to a known layer, use
+[`forbid-file`](PRESETS.md#reject-unclassified-files) to reject new folders
+outside those selectors. For a registry that must load declarations at startup,
+set [`registryImport: "side-effect"`](PRESETS.md#operationregistry) and test
+the built startup module.
+
 Use `--trace-imports` to compare an import's written name, selected tsconfig,
 project target and [external package identity](PRESETS.md#verify-how-an-import-resolves).
 An external name can be unresolved. Use `imports({ resolvedPackages: ["pg"] })`
@@ -225,7 +231,7 @@ to match your actual domain path.
 
 Run `bretelles presets extend` for a [tested local import rule](PRESETS.md#turn-a-team-decision-into-a-check).
 It pairs `testProject` with `testAdoption` from `bretelles/testing` to catch a
-removed rule, a misspelled selector or a moved caller on otherwise clean code.
+removed rule, a misspelled selector or a missing caller on otherwise clean code.
 Include the policy test in the same check as `bretelles check`. Discovery can
 return success while listing violations.
 

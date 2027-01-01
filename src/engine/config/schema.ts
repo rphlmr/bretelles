@@ -179,6 +179,14 @@ function identifyCallbacks<Rule extends { ruleId?: string }>(rule: Rule): Rule {
   return identified;
 }
 
+const FileRuleSchema = z
+  .strictObject({
+    ruleId: TextSchema.exactOptional(),
+    from: FromSchema,
+    message: TextSchema,
+  })
+  .transform(identifyCallbacks);
+
 const FileRulesSchema = z.strictObject({
   kebabCase: z
     .union([z.boolean(), z.literal("strict"), callback("kebabCase", z.boolean())], {
@@ -195,17 +203,8 @@ const FileRulesSchema = z.strictObject({
     .exactOptional(),
   reviewInterface: callback("reviewInterface", z.boolean()).exactOptional(),
   explicitMembers: NamesSchema.exactOptional(),
-  privateEntries: z
-    .array(
-      z
-        .strictObject({
-          ruleId: TextSchema.exactOptional(),
-          from: FromSchema,
-          message: TextSchema,
-        })
-        .transform(identifyCallbacks),
-    )
-    .exactOptional(),
+  forbiddenFiles: z.array(FileRuleSchema).exactOptional(),
+  privateEntries: z.array(FileRuleSchema).exactOptional(),
   globals: z
     .array(
       z
@@ -247,6 +246,7 @@ const RulesSchema = FileRulesSchema.extend({
     .array(
       ImportMatchSchema.extend({
         registry: SourceFileSchema,
+        registryImport: z.literal("side-effect").exactOptional(),
         when: z.literal("registry-exists").exactOptional(),
         message: TextSchema.exactOptional(),
       }).transform(identifyCallbacks),

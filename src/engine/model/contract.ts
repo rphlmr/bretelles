@@ -75,6 +75,8 @@ export type DynamicImportKind = (typeof dynamicImportKinds)[number];
 export interface ModuleFacts {
   readonly file: string;
   readonly dependencies: readonly Dependency[];
+  /** Resolved standalone loads, recorded only for registries that require them. */
+  readonly sideEffectImports?: ReadonlySet<string>;
   readonly forwards: readonly Forward[];
   readonly declarations: ReadonlySet<string>;
   readonly aliases: readonly PublicAlias[];
@@ -145,6 +147,7 @@ export type Issue =
       readonly code:
         | "restricted_import"
         | "restricted_global"
+        | "restricted_file"
         | "private_entry"
         | "missing_registration"
         | "source_path"
@@ -190,6 +193,7 @@ export const issueCodes = {
   restricted_import: "restricted_import",
   restricted_path: "restricted_path",
   restricted_global: "restricted_global",
+  restricted_file: "restricted_file",
   private_entry: "private_entry",
   missing_registration: "missing_registration",
   source_path: "source_path",

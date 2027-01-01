@@ -203,6 +203,85 @@ await describe("registration", async () => {
     registries: [{ registry, target: "extensions", members: ["define"] }],
   } satisfies Rules;
 
+  await it("can require a standalone startup load without changing ordinary runtime edges", () => {
+    const specifier = '"../notes/plugin.public.js"';
+    using project = makeProject({
+      [registry]: "",
+      [entry]: 'import {define} from "extensions"; export const note=define("note");',
+    });
+    const strict = {
+      registries: rules.registries.map((rule) => ({
+        ...rule,
+        registryImport: "side-effect" as const,
+      })),
+    };
+    for (const statement of [
+      `export const load=()=>import(${specifier});`,
+      `async function setup(){await import(${specifier})}`,
+      `import(${specifier});`,
+      `if (enabled) await import(${specifier});`,
+      `function setup(){require(${specifier});}`,
+      `enabled && require(${specifier});`,
+      `require?.(${specifier});`,
+      `module?.require(${specifier});`,
+      `const plugin=require(${specifier});`,
+      `const modulePromise=import(${specifier}); await modulePromise;`,
+      `import {type note} from ${specifier};`,
+      `import {note} from ${specifier};`,
+      `export {note} from ${specifier};`,
+    ]) {
+      project.write(registry, statement);
+      const normal = project.scan({ rules });
+      assert.deepEqual(normal.issues, [], statement);
+      const report = project.scan({ rules: strict, scope: [registry] });
+      assert.deepEqual(report.dependencies, normal.dependencies);
+      assert.deepEqual(
+        report.issues.map((i) => [i.code, i.file, i.target]),
+        [["missing_registration", entry, registry]],
+        statement,
+      );
+      assert.match(report.issues[0]?.message ?? "", /side-effect import/u);
+    }
+    for (const statement of [
+      `import ${specifier};`,
+      `await import(${specifier});`,
+      `(await (import(${specifier})));`,
+      `require(${specifier});`,
+      `module.require(${specifier});`,
+      `import {createRequire} from "node:module"; const load=createRequire(import.meta.url); load(${specifier});`,
+      `const load=()=>import(${specifier}); import ${specifier};`,
+    ]) {
+      project.write(registry, statement);
+      assert.deepEqual(project.scan({ rules: strict, scope: [entry] }).issues, [], statement);
+    }
+  });
+
+  await it("checks each declaration separately when a registry mixes startup and lazy loads", () => {
+    const other = "src/editor/plugin.public.ts";
+    const declaration = 'import { define } from "extensions"; define();';
+    using project = makeProject({
+      [entry]: declaration,
+      [other]: declaration,
+      [registry]:
+        'import "../notes/plugin.public.js"; export const later=()=>import("../editor/plugin.public.js");',
+    });
+    const checks: Rules = {
+      registries: [
+        ...rules.registries,
+        { registry, target: "extensions", registryImport: "side-effect", ruleId: "app/startup" },
+      ],
+    };
+    assert.deepEqual(project.scan({ rules: checks, scope: [entry] }).issues, []);
+    for (const scope of [[], [registry], [other]]) {
+      assert.deepEqual(
+        project
+          .scan({ rules: checks, scope })
+          .issues.map((issue) => [issue.file, issue.code, "ruleId" in issue && issue.ruleId]),
+        [[other, "missing_registration", "app/startup"]],
+      );
+    }
+  });
+
   await it("should require one runtime registration per declaring file in either selected direction", () => {
     using project = makeProject({
       [registry]: 'import type { Note } from "../notes/plugin.public.js";',

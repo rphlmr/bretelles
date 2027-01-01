@@ -245,8 +245,8 @@ If an authorized file must expose only business calls, add a
 Require runtime registration of feature operation declarations.
 
 Suppose `operationsFor` binds a feature to a runtime. Each declaration
-belongs in an `operations.public.ts` file. A registry must import the
-declaration at runtime. Express both constraints once with the preset.
+belongs in an `operations.public.ts` file. The team wants an explicit load
+of each declaration when the registry starts. Put both checks in the preset.
 
 ```ts
 import { defineProject } from "bretelles";
@@ -259,6 +259,7 @@ export default defineProject({
       target: "@shop/operations",
       members: ["operationsFor"],
       registry: "src/composition/operations.ts",
+      registryImport: "side-effect",
     }),
   ],
 });
@@ -287,25 +288,33 @@ export default defineProject({
         from: files({ under }),
         ...binding,
         registry: "src/composition/operations.ts",
-        message: "Load the operation declaration with a runtime import in src/composition/operations.ts.",
+        registryImport: "side-effect",
+        message: "Load the operation declaration with a top-level side-effect import in src/composition/operations.ts.",
       },
     }),
   ],
 });
 ```
 
-An `import type` in the registry fails the registration check. For a local
-binding with aliases, use `moduleRef("src/runtime/bind.public.ts", "@shop/operations")`
+Use `registryImport: "side-effect"` for registrations that must be loaded
+explicitly. Write `import "../features/orders/operations.public.js";` at the
+top level. A standalone top-level `await import("…");` or recognized
+`require("…");` also counts. Use a literal path to the declaration itself.
+Bound imports, re-exports, conditional loads, unawaited `import()` calls
+and calls inside functions fail this check, even if a particular build runs them.
+
+Omit `registryImport` to accept any direct runtime dependency, including
+a lazy import. An `import type` fails either way. For a local binding with
+aliases, use `moduleRef("src/runtime/bind.public.ts", "@shop/operations")`
 from `bretelles` as `target`. Set `when: "registry-exists"` only when a
-checkout can legitimately omit the registry. The check proves an import
-exists. Exercise the registered handler through a real caller as well.
+checkout can legitimately omit the registry.
 
 ### Check the built startup module
 
-Prefer `import "../features/orders/operations.public.js"` for registration.
-A lazy `() => import(...)` can be present without running. An inline
-`import { type orders }` can disappear from emitted JavaScript with
-`verbatimModuleSyntax: false`. Check the actual build after compilation.
+The static check cannot prove the application runs the registry or that
+the declaration calls `operationsFor`. A lazy `() => import(...)` can stay
+unused. An inline `import { type orders }` can disappear during emit with
+`verbatimModuleSyntax: false`. Exercise the built startup module as well.
 
 For example, put this test in `src/registration.test.ts` when the registry
 exposes `registered()` to list the registered operation names. Adapt the
@@ -484,6 +493,7 @@ Test the caller's use of the injected client separately if the call itself matte
 | --- | --- |
 | Choose files, roles or exceptions | `files({ under, role, except })`. Every condition must match. Prefer an exact exception path |
 | Choose an import | `imports({ to })` for an indexed file, `specifier` for the written name, `packages` for names and subpaths, `builtin: true` for Node builtins |
+| Reject an unclassified file | [`forbid-file` with the team's folder selectors](#reject-unclassified-files) |
 | Keep a file private, block a global, require a registry import | `keep-private`, `forbid-global`, `require-registration` |
 | Verify an alias, owner or workspace | `testLayout` checks the expected role and resolved imports in a fixture |
 | Test one rule in its real order | Pass `project` to `testRule`. An isolated rule can still pass after removal from the config |
@@ -494,7 +504,8 @@ Test the caller's use of the injected client separately if the call itself matte
 Run `bretelles check --explain --json src/ui/orders.ts`. Look up your rule ID
 in `coverage`. Entries follow declaration order, with project rules first.
 `eligible` counts matching origin files across the project, even without imports.
-For `keep-private` only entries can violate the rule. A registration guarded by
+For `forbid-file` every match is a violation, so zero eligible files can be
+the desired result. For `keep-private` only entries can violate the rule. A registration guarded by
 `when: "registry-exists"` is inactive when its registry is absent. Test files
 participate only as targets. Selecting only tests returns an explanation and exit 2.
 
@@ -537,6 +548,61 @@ calls the supplied client and returns its result.
 For any type selection from one particular module, check the resolved target
 and `dependency.selections.some(s => s.phase === "type")` in a custom
 `target`. Inspect the trace for separate type and implementation destinations.
+
+### Reject unclassified files
+
+A new screen in `src/screens` can bypass a rule scoped to `src/ui` while the
+old screen and its tests stay in place. If the team has agreed on a complete
+set of folders under `src`, reuse the same selectors for that layout and for
+the import rules. This example has three folders.
+
+```ts
+import { defineProject, defineRules, files, imports } from "bretelles";
+
+const ui = files({ under: "src/ui" });
+const services = files({ under: "src/services" });
+const database = files({ under: "src/database" });
+
+export const rules = defineRules({
+  "layout/unclassified": {
+    kind: "forbid-file",
+    from: files({ under: "src", except: [ui, services, database] }),
+    message: "Move this file into an existing layer or declare its folder in the team's selectors.",
+  },
+  "ui/no-database": {
+    kind: "forbid-reachable-import",
+    from: ui,
+    target: imports({ to: database }),
+    traversal: "runtime",
+    message: "Use the injected orders client.",
+  },
+});
+
+export default defineProject({ rules: [rules] });
+```
+
+Run `bretelles check` after a move. An unclassified file gets `restricted_file`
+at line 1 even when it imports nothing. To accept `src/screens` as UI, change
+`ui` to `files({ under: ["src/ui", "src/screens"] })`. The same change brings
+the screen under `ui/no-database`. Adding a bare exception would leave it
+unprotected. Keep a test of the folder decision in `policy.test.ts`.
+
+```ts
+import { testRule } from "bretelles/testing";
+import project, { rules } from "./bretelles.config.ts";
+
+const file = "src/unassigned/orders.ts";
+testRule(rules, {
+  project,
+  id: "layout/unclassified",
+  valid: [{ "src/ui/orders.ts": "" }],
+  invalid: [{ files: { [file]: "" }, at: [{ file, line: 1 }] }],
+});
+```
+
+This covers scanned implementation files under `src`. It cannot infer that
+a file in an approved folder such as `src/services` actually renders a screen.
+Keep a test of the real screen's use of the injected client.
 
 ### Verify how an import resolves
 

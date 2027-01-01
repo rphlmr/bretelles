@@ -1,7 +1,7 @@
 import type {
+  FileRule,
   GlobalRule,
   ImportRule,
-  PrivateEntryRule,
   ReachableImportRule,
   RegistryRule,
 } from "../engine/rules/contract.ts";
@@ -30,7 +30,8 @@ export function compileRules(
   const imports: ImportRule[] = [];
   const reachableImports: ReachableImportRule[] = [];
   const globals: GlobalRule[] = [];
-  const privateEntries: PrivateEntryRule[] = [];
+  const forbiddenFiles: FileRule[] = [];
+  const privateEntries: FileRule[] = [];
   const registries: RegistryRule[] = [];
 
   if (!Array.isArray(groups)) {
@@ -85,6 +86,9 @@ export function compileRules(
         case "forbid-global":
           globals.push(identify(id, rule));
           break;
+        case "forbid-file":
+          forbiddenFiles.push(identify(id, rule));
+          break;
         case "keep-private":
           privateEntries.push(identify(id, rule));
           break;
@@ -97,5 +101,5 @@ export function compileRules(
     }
   }
 
-  return { imports, globals, privateEntries, registries, reachableImports };
+  return { imports, globals, forbiddenFiles, privateEntries, registries, reachableImports };
 }

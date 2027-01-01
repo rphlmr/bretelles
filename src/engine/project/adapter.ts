@@ -82,6 +82,7 @@ export interface ModuleInput {
   readonly source: ts.SourceFile;
   readonly checker: Checker;
   readonly syntax: SyntaxRequest | undefined;
+  readonly collectSideEffects: boolean;
   readonly resolve: (requests: readonly ImportRequest[]) => readonly ResolvePhase[];
 }
 

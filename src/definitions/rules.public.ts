@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 import type {
+  FileRule,
   GlobalRule,
   ImportRule,
-  PrivateEntryRule,
   ReachableImportRule,
   RegistryRule,
 } from "../engine/rules/contract.ts";
@@ -24,7 +24,8 @@ export type Rule =
   | Named<"forbid-import", ImportRule>
   | Named<"forbid-reachable-import", ReachableImportRule>
   | Named<"forbid-global", GlobalRule>
-  | Named<"keep-private", PrivateEntryRule>
+  | Named<"forbid-file", FileRule>
+  | Named<"keep-private", FileRule>
   | Named<"require-registration", RegistryRule>;
 
 /** Keys identify rules in diagnostics, tests and errors. Keep groups in declaration order. */
@@ -48,6 +49,7 @@ const kinds: readonly Rule["kind"][] = [
   "forbid-import",
   "forbid-reachable-import",
   "forbid-global",
+  "forbid-file",
   "keep-private",
   "require-registration",
 ];

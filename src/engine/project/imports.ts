@@ -18,6 +18,27 @@ interface LiteralSite extends ImportRequest {
   readonly node: ts.Node;
 }
 
+function parentOutsideParens(expression: ts.Node) {
+  let parent = expression.parent;
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  return parent;
+}
+
+/** Only explicit, standalone loads count. A binding can disappear during emit. */
+function isSideEffectImport({ node, mode }: LiteralSite) {
+  if (ts.isImportDeclaration(node)) {
+    return !node.importClause && ts.isSourceFile(node.parent);
+  }
+  if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
+
+  let parent = parentOutsideParens(node);
+  if (mode === "module") {
+    if (!ts.isAwaitExpression(parent)) return false;
+    parent = parentOutsideParens(parent);
+  }
+  return ts.isExpressionStatement(parent) && ts.isSourceFile(parent.parent);
+}
+
 export function createImportReader(source: ts.SourceFile, checker: Checker) {
   const readLoader = createLoaderReader(source, checker);
   return function getImportSite(node: ts.Node): ImportSite | null {
@@ -241,8 +262,10 @@ export function readModule({
   resolve,
   syntax,
   tsconfig,
+  collectSideEffects,
 }: ModuleInput): CheckedModule {
   const edges = new Map<ts.Node, CollectedEdge>();
+  const sideEffectImports = collectSideEffects ? new Set<string>() : undefined;
   const namespaces = new Map<string, Namespace>();
   const bindings: Bindings = new Map();
   const computed: CheckedModule["computed"][number][] = [];
@@ -265,7 +288,8 @@ export function readModule({
     sites.push({ node, literal: argument, ...site });
   }
 
-  function record({ node, literal, phase }: LiteralSite, destination: ResolvePhase) {
+  function record(request: LiteralSite, destination: ResolvePhase) {
+    const { node, literal, phase } = request;
     const site = {
       ...locate(node),
       ...(tsconfig && { tsconfig }),
@@ -273,6 +297,14 @@ export function readModule({
     };
     const dependency: CollectedEdge = { ...site, ...destination(phase), phase, selections: [] };
     edges.set(node, dependency);
+    if (
+      sideEffectImports &&
+      dependency.target &&
+      phase === "runtime" &&
+      isSideEffectImport(request)
+    ) {
+      sideEffectImports.add(dependency.target);
+    }
 
     // Inline types can use a separate package entry while the statement still runs for side effects.
     const clause = getNamedClause(node);
@@ -359,6 +391,7 @@ export function readModule({
   return {
     file,
     dependencies,
+    ...(sideEffectImports && { sideEffectImports }),
     computed,
     ...exports,
     ...(reader ? { syntax: reader.finish() } : {}),

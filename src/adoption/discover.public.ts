@@ -120,6 +120,7 @@ function describe({ entry, issue }: Observation, from: Source | undefined) {
     case "restricted_jsx":
     case "missing_registration":
     case "policy":
+    case "restricted_file":
     case "private_entry":
     case "restricted_global":
     case "restricted_import":
