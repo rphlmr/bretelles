@@ -374,7 +374,14 @@ function readSelections({
 }
 
 /** Collect syntax and resolve in the importing file's compiler context without evaluating the module. */
-export function readModule({ file, source, checker, resolve, syntax }: ModuleInput): CheckedModule {
+export function readModule({
+  file,
+  source,
+  checker,
+  resolve,
+  syntax,
+  tsconfig,
+}: ModuleInput): CheckedModule {
   const edges = new Map<ts.Node, Dependency>();
   const namespaces = new Map<string, Namespace>();
   const bindings: Bindings = new Map();
@@ -402,6 +409,7 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     const dependency: CollectedEdge = {
       ...locate(node),
       ...destination(phase),
+      ...(tsconfig && { tsconfig }),
       specifier: literal.text,
       phase,
       selections: [],
@@ -469,6 +477,7 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
       Object.freeze(selection);
     }
 
+    if (dependency.external) Object.freeze(dependency.external);
     Object.freeze(dependency.selections);
     Object.freeze(dependency);
   }

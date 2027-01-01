@@ -18,7 +18,7 @@ import type { BoundaryIssue, Issue, Review } from "../engine/model/contract.ts";
 import type { Binding } from "./inspection.ts";
 import type { Rule, RuleSet } from "./rules.public.ts";
 import { parseDefinition } from "../engine/config/validation.public.ts";
-import { issueCodes } from "../engine/model/contract.ts";
+import { externalStatuses, issueCodes } from "../engine/model/contract.ts";
 import { AdoptionSchema, checkChange, sourceEdit } from "./adoption.ts";
 import {
   PackageNameSchema,
@@ -293,6 +293,15 @@ const ExpectedImportSchema = z.strictObject({
   phase: z.enum(["runtime", "type"]),
   resolution: ResolutionSchema,
   target: z.string().min(1).nullable(),
+  tsconfig: ProjectPathSchema.nullable().exactOptional(),
+  external: z
+    .strictObject({
+      status: z.enum(externalStatuses),
+      package: z.string().min(1).exactOptional(),
+      declarationPackage: z.string().min(1).exactOptional(),
+      subpath: z.string().exactOptional(),
+    })
+    .exactOptional(),
 });
 
 type ExpectedImport = z.output<typeof ExpectedImportSchema>;
@@ -300,10 +309,19 @@ type ExpectedImport = z.output<typeof ExpectedImportSchema>;
 function checkImports(actual: readonly ExpectedImport[], expected: readonly ExpectedImport[]) {
   const key = ({ file, specifier }: ExpectedImport) => JSON.stringify([file, specifier]);
   const observed = Map.groupBy(actual, key);
-  const describeImport = ({ phase, resolution, target }: ExpectedImport) =>
-    `${phase}/${resolution} -> ${JSON.stringify(target)}`;
-
   for (const [source, imports] of Map.groupBy(expected, key)) {
+    // Compare each requested field on every occurrence of this file/specifier pair.
+    const config = imports.some((edge) => "tsconfig" in edge);
+    const fields = ExpectedImportSchema.shape.external
+      .unwrap()
+      .keyof()
+      .options.filter((field) => imports.some((edge) => edge.external && field in edge.external));
+    const describeImport = ({ phase, resolution, target, tsconfig, external }: ExpectedImport) =>
+      [
+        `${phase}/${resolution} -> ${JSON.stringify(target)}`,
+        ...(config ? [`config ${tsconfig ?? "default"}`] : []),
+        ...fields.map((field) => `${field} ${JSON.stringify(external?.[field])}`),
+      ].join(" | ");
     const found = (observed.get(source) ?? []).map(describeImport).toSorted();
     const required = imports.map(describeImport).toSorted();
 

@@ -10,6 +10,7 @@ import {
   DirectoriesSchema,
   EndpointSchema,
   FileListSchema,
+  PackageNameSchema,
   ProjectPathSchema,
   ResolutionSchema,
   matchesFile,
@@ -35,6 +36,7 @@ const ClauseSchema = z.strictObject({
   specifier: TextSchema.exactOptional(),
   specifierUnder: ProjectPathSchema.exactOptional(),
   packages: z.array(ProjectPathSchema).min(1).readonly().exactOptional(),
+  resolvedPackages: z.array(PackageNameSchema).min(1).readonly().exactOptional(),
   builtin: z.literal(true).exactOptional(),
   relativeUnder: ProjectPathSchema.exactOptional(),
   targetPath: PathSchema.exactOptional(),
@@ -144,6 +146,9 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
       (!filter.specifier || specifier === filter.specifier) &&
       (!filter.specifierUnder || specifier.startsWith(`${filter.specifierUnder}/`)) &&
       (!inPackage || inPackage(specifier) || filter.packages?.includes(specifier) === true) &&
+      (!filter.resolvedPackages ||
+        (dependency.external?.package !== undefined &&
+          filter.resolvedPackages.includes(dependency.external.package))) &&
       (!filter.builtin || isBuiltin(specifier)) &&
       (!matchPath || matchPath(target ?? specifier)) &&
       (!relative || relative(context))

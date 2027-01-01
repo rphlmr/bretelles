@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { makeProject, makeWorkspace } from "../../test/project/fixture.ts";
+import { defineProject, defineRules, files, imports } from "../index.ts";
+import { testLayout } from "../testing.ts";
+
+const app = "src/ui/orders.ts";
+const manifest = JSON.stringify({
+  type: "module",
+  imports: {
+    "#db": "pg",
+    "#state": "state",
+    "#types": "ghost",
+    "#client": "pg/client",
+    "#split": { types: "state", import: "pg", require: "state" },
+  },
+});
+function installed(directory: string, name = directory) {
+  const root = `node_modules/${directory}`;
+  return {
+    [`${root}/package.json`]: JSON.stringify({
+      name,
+      version: "1.0.0",
+      type: "module",
+      exports: { ".": { import: "./db.mjs", require: "./db.cjs" }, "./client": "./client.js" },
+    }),
+    [`${root}/db.mjs`]: "export const id=1;",
+    [`${root}/db.cjs`]: "exports.id=1;",
+    [`${root}/client.js`]: "export const id=2;",
+  };
+}
+function types(name: string) {
+  return {
+    [`node_modules/@types/${name}/package.json`]: JSON.stringify({
+      name: `@types/${name}`,
+      version: "1.0.0",
+      types: "index.d.ts",
+    }),
+    [`node_modules/@types/${name}/index.d.ts`]: "export declare const id:number;",
+  };
+}
+const packages = {
+  "package.json": manifest,
+  ...installed("pg"),
+  ...installed("pg-old"),
+  ...installed("state"),
+  ...installed("sql", "pg"),
+  ...types("pg"),
+  ...types("ghost"),
+};
+function forbid(target: ReturnType<typeof imports>) {
+  return defineProject({
+    rules: [
+      defineRules({
+        "ui/no-driver": {
+          kind: "forbid-import",
+          from: files({ under: "src/ui" }),
+          target,
+          message: "Inject storage.",
+        },
+      }),
+    ],
+  });
+}
+
+testLayout(defineProject({}), {
+  name: "the installed alias resolves under the caller's nearest config",
+  files: {
+    ...packages,
+    [app]: 'import "#db";',
+    "src/ui/tsconfig.json": '{"compilerOptions":{"module":"nodenext"}}',
+  },
+  expect: { [app]: { owner: "src/ui" } },
+  imports: [
+    {
+      file: app,
+      specifier: "#db",
+      phase: "runtime",
+      resolution: "external",
+      target: null,
+      tsconfig: "src/ui/tsconfig.json",
+      external: { status: "resolved", package: "pg", declarationPackage: "@types/pg" },
+    },
+  ],
+});
+
+await describe("resolved package identity", async () => {
+  await it("keeps textual names stable while following verified import maps, npm aliases and subpaths", () => {
+    using fixture = makeProject({
+      ...packages,
+      [app]: [
+        'import "#db";',
+        'import "pg";',
+        'import "#client";',
+        'import "sql";',
+        'import "pg-old";',
+        'import "#types";',
+        'import "no-library";',
+        'import "node:fs";',
+        'import "#state";',
+      ].join("\n"),
+    });
+    const options = { root: fixture.root };
+    const written = forbid(imports({ packages: ["pg"] })).inspect(options);
+    assert.deepEqual(
+      written.issues.map((i) => i.line),
+      [2],
+    );
+    const proof = forbid(imports({ resolvedPackages: ["pg"] })).inspect(options);
+    assert.deepEqual(
+      proof.issues.map((i) => i.line),
+      [1, 2, 3, 4],
+    );
+    assert.deepEqual(
+      proof.dependencies.map((d) => [d.specifier, d.external?.status, d.external?.package]),
+      [
+        ["#db", "resolved", "pg"],
+        ["pg", "resolved", "pg"],
+        ["#client", "resolved", "pg"],
+        ["sql", "resolved", "pg"],
+        ["pg-old", "resolved", "pg-old"],
+        ["#types", "declaration", undefined],
+        ["no-library", "unresolved", undefined],
+        ["node:fs", "builtin", undefined],
+        ["#state", "resolved", "state"],
+      ],
+    );
+    assert.equal(proof.dependencies[0]?.external?.declarationPackage, "@types/pg");
+    assert.equal(proof.dependencies[5]?.external?.declarationPackage, "@types/ghost");
+    assert.equal(proof.dependencies[2]?.external?.subpath, "client.js");
+    assert.ok(Object.isFrozen(proof.dependencies[0]?.external));
+    assert.deepEqual(proof.dependencies, written.dependencies);
+    assert.throws(() => imports({ resolvedPackages: ["pg/lib"] }), /package name/);
+  });
+  await it("deduplicates equivalent package aliases and keeps different entries and their specifiers", () => {
+    const service = "src/service/read.public.ts";
+    using fixture = makeProject({
+      ...packages,
+      [app]: 'import "../service/read.public.ts";',
+      [service]: 'import "#db"; import "sql"; import "#client"; import "pg"; import "pg-old";',
+    });
+    const project = defineProject({
+      rules: [
+        defineRules({
+          "ui/no-driver": {
+            kind: "forbid-reachable-import",
+            from: files({ under: "src/ui" }),
+            target: imports({ resolvedPackages: ["pg"] }),
+            traversal: "runtime",
+            message: "Use IPC.",
+          },
+        }),
+      ],
+    });
+    const read = () => project.discover({ root: fixture.root });
+    const { report, baseline } = read();
+    assert.deepEqual(
+      report.issues.map((i) => i.route),
+      [
+        [app, service, "pg/client.js"],
+        [app, service, "pg/db.mjs"],
+      ],
+    );
+    const edge = report.issues.at(-1);
+    assert.ok(edge?.code === "restricted_path");
+    assert.equal(edge.steps.at(-1)?.specifier, "#db");
+    assert.equal(edge.steps.at(-1)?.external?.package, "pg");
+    fixture.write(service, 'import "pg"; import "pg/client";');
+    assert.deepEqual(read().baseline, baseline);
+  });
+
+  await it("uses the importer's own runtime condition and keeps type-only targets distinct", () => {
+    using fixture = makeProject({
+      ...packages,
+      [app]: [
+        'import "#split";',
+        'import type {id} from "#split";',
+        'require("#split");',
+        'require("#db");',
+      ].join("\n"),
+    });
+    const report = forbid(imports({ resolvedPackages: ["pg"] })).inspect({ root: fixture.root });
+    assert.deepEqual(
+      report.issues.map((i) => i.line),
+      [1, 4],
+    );
+    assert.deepEqual(
+      report.dependencies.map((d) => [d.phase, d.external?.package, d.external?.subpath]),
+      [
+        ["runtime", "pg", "db.mjs"],
+        ["type", "state", "db.mjs"],
+        ["runtime", "state", "db.cjs"],
+        ["runtime", "pg", "db.cjs"],
+      ],
+    );
+  });
+  await it("does not mistake workspace exports, a local alias or unknown bare names for an installed driver", () => {
+    using fixture = makeProject({
+      ...makeWorkspace(),
+      [app]: 'import "~db";',
+      "src/database/client.public.ts": "export const id=1;",
+      "tsconfig.json": JSON.stringify({ files: [], references: [{ path: "./tsconfig.app.json" }] }),
+      "tsconfig.app.json": JSON.stringify({
+        compilerOptions: { paths: { "~db": ["./src/database/client.public.ts"] } },
+      }),
+    });
+    const check = () =>
+      forbid(imports({ resolvedPackages: ["@studio/labels", "pg"] })).inspect({
+        root: fixture.root,
+      });
+    const first = check();
+    const local = first.dependencies.find((d) => d.file === app);
+    assert.equal(local?.tsconfig, "tsconfig.json");
+    assert.equal(local?.external?.status, "unresolved");
+    assert.ok(first.dependencies.some((d) => d.resolution === "package_export" && !d.external));
+    fixture.write("tsconfig.json", JSON.stringify({ extends: "./tsconfig.app.json" }));
+    const { dependencies, issues } = check();
+    const resolved = dependencies.find((d) => d.file === app);
+    assert.equal(resolved?.target, "src/database/client.public.ts");
+    assert.equal(resolved?.external, undefined);
+    assert.deepEqual(issues, []);
+  });
+});

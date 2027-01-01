@@ -162,6 +162,12 @@ and marked owners. `--explain` adds the status of each selected file. A rule
 with zero eligible files may have a typo or describe future code. Use
 [a policy test](PRESETS.md#turn-a-team-decision-into-a-check) to require a real caller.
 
+Use `--trace-imports` to compare an import's written name, selected tsconfig,
+project target and [external package identity](PRESETS.md#verify-how-an-import-resolves).
+An external name can be unresolved. Use `imports({ resolvedPackages: ["pg"] })`
+to cover a verified alias such as `#db`. Existing `packages` filters still read
+the written name.
+
 ### Map your folders
 
 For a project without `headlessFeatures()`, suppose features live in

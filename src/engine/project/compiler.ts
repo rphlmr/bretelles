@@ -1,5 +1,5 @@
 import type { API, Diagnostic, RawCompilerOptions } from "typescript/sync";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { createFileSystemLayer } from "typescript/fs";
 import { JsxEmit, ModuleKind } from "typescript/sync";
 
@@ -7,7 +7,7 @@ import type { Evidence, Source } from "../model/contract.ts";
 import type { CheckedModule, Policy } from "../rules/contract.ts";
 import type { Project } from "./adapter.ts";
 import { getSyntaxRequest } from "../rules/check.public.ts";
-import { createExportLookup, createResolver } from "./resolution.ts";
+import { createModuleLookup, createResolver } from "./resolution.ts";
 import { collectEvidence } from "./evidence.ts";
 import { readModule } from "./imports.ts";
 
@@ -81,6 +81,10 @@ export function readModules({
     const roots = files.map((file) => join(project.root, file));
     using program = api.createProgram(roots, options);
     using resolver = api.createModuleResolver(options);
+    // The pinned TS resolver supports a declaration-free view of the same compiler options.
+    // Always check the returned extension before trusting it as an implementation.
+    const implementationOptions = { ...options, noDtsResolution: true };
+    using implementationResolver = api.createModuleResolver(implementationOptions);
     using packageResolver = api.createModuleResolver({
       ...options,
       paths: undefined,
@@ -99,11 +103,13 @@ export function readModules({
       sources,
       resolver,
       packageResolver,
-      lookupExport: createExportLookup(packageResolver),
+      lookupExport: createModuleLookup(packageResolver),
+      lookupImplementation: createModuleLookup(implementationResolver),
       options,
       runtime,
     };
     const checker = program.getProject().checker;
+    const tsconfig = config && relative(project.root, config).split(sep).join("/");
 
     for (const file of files) {
       signal?.throwIfAborted();
@@ -119,7 +125,7 @@ export function readModules({
       const info = sources.get(file);
       const rules = selected.has(file) ? rulesFor(file) : undefined;
       const syntax = rules && info ? getSyntaxRequest(info, rules) : undefined;
-      const facts = readModule({ file, source, checker, resolve, syntax });
+      const facts = readModule({ file, source, checker, resolve, syntax, tsconfig });
       modules.set(file, facts);
 
       if (evidence) {

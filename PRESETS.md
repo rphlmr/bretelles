@@ -438,6 +438,36 @@ A dynamic message appears as `null` until a real diagnostic supplies advice.
 `--discover` summarizes all named rules, including scopes with zero matches,
 without changing the verdict or adding constraints to a baseline.
 
+### Verify how an import resolves
+
+Run `bretelles check --trace-imports --json src/ui/orders.ts`. Look for
+`specifier` and `target` first. The nearest `tsconfig.json` or `jsconfig.json`
+is listed as `tsconfig`. Its absence means default compiler options.
+An app config referenced by the root config can supply different aliases.
+Share the mapping with `extends` and verify the actual target with `testLayout`.
+TypeScript may resolve an explicit `./client.js` to `./client.ts` even when
+both exist. Protect the directory if either implementation would be forbidden.
+
+For `resolution: "external"`, inspect `external.status`. It distinguishes a
+builtin, an unresolved name, a declaration alone and a resolved dependency.
+With `"imports": { "#db": "pg" }`, a runtime import can show `specifier: "#db"`,
+`external.package: "pg"` and `external.declarationPackage: "@types/pg"`.
+
+| What the team wants to restrict | Selector |
+| --- | --- |
+| Written name and its subpaths, regardless of installation | `imports({ packages: ["pg"] })` |
+| Exact installed package, including aliases and exported subpaths | `imports({ resolvedPackages: ["pg"] })` |
+| Either form, including literal imports before installation | `imports({ anyOf: [{ packages: ["pg"] }, { resolvedPackages: ["pg"] }] })` |
+| A local module reached via an alias or workspace export | `imports({ to: files({ under: "packages/data" }) })` |
+| Node builtins, including `fs` and `node:fs/promises` | `imports({ builtin: true })` |
+
+`resolvedPackages` needs a package ID for the requested phase. Runtime checks
+require an implementation. A type-only import can resolve to the declaration
+package itself, such as `@types/pg`. List that name too when it matters.
+`testLayout` accepts `tsconfig` and `external` in expected imports. For example,
+add `external: { status: "resolved", package: "pg" }` and include the package
+in the fixture. The assertion checks only the requested provenance fields.
+
 ### Restrict a dependency path
 
 The direct rule above allows `UI → service → database`. If a browser bundle
@@ -466,6 +496,9 @@ export default defineProject({
   including direct imports, barrels, literal dynamic imports and workspace exports.
   Wiring exceptions do not cut paths. External imports are leaves. For example,
   use `target: imports({ packages: ["pg"] })` to include `pg` and its subpaths.
+  When TypeScript identifies the installed package and entry, aliases of that
+  entry share a destination such as `pg/esm/index.mjs`. Builtins use `node:`.
+  Other external names retain the specifier. Each step retains the written name.
 - Choose `"runtime"` to skip type-only edges at every step. Inline type specifiers
   can leave a side effect. Choose `"all"` to include types and mixed paths.
   A module path proves neither execution nor use of a particular member.

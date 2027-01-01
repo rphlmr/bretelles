@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import type { RuleCoverage } from "../adoption/contract.ts";
 import type { CoverageRequest } from "./coverage.ts";
 import type { Architecture } from "../engine/config/contract.ts";
-import type { Issue, Review, Source } from "../engine/model/contract.ts";
+import type { Dependency, Issue, Review, Source } from "../engine/model/contract.ts";
 import type { Project } from "./project.public.ts";
 import type { Messages } from "./messages.public.ts";
 
@@ -127,6 +127,27 @@ function formatCoverage(row: RuleCoverage) {
       lines.push(`  ${row.message ?? "Advice depends on a matching violation."}`);
   }
   return lines.join("\n");
+}
+
+function formatImport({
+  file,
+  line,
+  column,
+  phase,
+  resolution,
+  specifier,
+  target,
+  external,
+  tsconfig,
+}: Dependency) {
+  const context = [tsconfig ?? "default compiler options"];
+  if (external) {
+    context.push(external.status);
+    if (external.package) context.push(`package ${external.package}`);
+    if (external.subpath) context.push(`entry ${external.subpath}`);
+    if (external.declarationPackage) context.push(`declarations ${external.declarationPackage}`);
+  }
+  return `${file}:${line}:${column} [${phase}/${resolution}] ${JSON.stringify(specifier)} -> ${target ?? "(no project file)"} | ${context.join(" | ")}`;
 }
 
 function formatCount(amount: number, name: string) {
@@ -340,13 +361,7 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
       for (const row of coverage.rules) console.log(formatCoverage(row));
     }
 
-    for (const { file, line, column, phase, resolution, specifier, target } of traced ?? []) {
-      const location = `${file}:${line}:${column}`;
-      const name = JSON.stringify(specifier);
-      console.log(
-        `${location} [${phase}/${resolution}] ${name} -> ${target ?? "(no project file)"}`,
-      );
-    }
+    for (const dependency of traced ?? []) console.log(formatImport(dependency));
 
     if (adoption) {
       console.log(adoption.text(messages).join("\n"));

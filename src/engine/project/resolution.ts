@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createFileSystemLayer } from "typescript/fs";
 import { ModuleKind } from "typescript/sync";
 
-import type { Dependency, Phase, Source } from "../model/contract.ts";
+import type { Phase, Source } from "../model/contract.ts";
 import type { ImportRequest, Project, ResolvePhase, Workspace } from "./adapter.ts";
 import { isDeclaration, isSource } from "../ownership/contract.ts";
 
@@ -45,11 +45,12 @@ interface Compiler {
   readonly sources: ReadonlyMap<string, Source>;
   readonly resolver: ModuleResolver;
   readonly packageResolver: ModuleResolver;
-  readonly lookupExport: ReturnType<typeof createExportLookup>;
+  readonly lookupExport: ReturnType<typeof createModuleLookup>;
+  readonly lookupImplementation: ReturnType<typeof createModuleLookup>;
 }
 
 type Condition = ModuleKind.CommonJS | ModuleKind.ESNext;
-type Destination = Pick<Dependency, "target" | "resolution">;
+type Destination = ReturnType<ResolvePhase>;
 
 interface ModuleLookup {
   readonly directory: string;
@@ -63,8 +64,8 @@ interface Lookup extends ModuleLookup {
   readonly resolver: ModuleResolver;
 }
 
-/** All importers in one program share a package's self-resolution, never their actual target. */
-export function createExportLookup(resolver: ModuleResolver) {
+/** Cache each compiler view, importer directory and condition independently for this scan. */
+export function createModuleLookup(resolver: ModuleResolver) {
   const views = new Map<Snapshot | undefined, Map<string, ResolvedModule | undefined>>();
 
   return function lookupExport({ name, directory, condition, snapshot }: ModuleLookup) {
@@ -124,6 +125,37 @@ function createSourceLookup({ api, project }: Compiler) {
     }
 
     return null;
+  };
+}
+
+function externalDestination(
+  compiler: Compiler,
+  lookup: ModuleLookup & {
+    readonly resolved: ResolvedModule | undefined;
+    readonly phase: Phase;
+  },
+): Destination {
+  const { name, resolved, phase } = lookup;
+  const base = { resolution: "external", target: null } as const;
+  if (isBuiltin(name)) return { ...base, external: { status: "builtin" } };
+  if (!resolved) return { ...base, external: { status: "unresolved" } };
+
+  const declaration = isDeclaration(resolved.resolvedFileName);
+  const types = declaration && resolved.packageId?.name;
+  const evidence = types ? { declarationPackage: types } : {};
+  const active =
+    phase === "runtime" && declaration ? compiler.lookupImplementation(lookup) : resolved;
+  if (!active || (phase === "runtime" && isDeclaration(active.resolvedFileName))) {
+    return { ...base, external: { status: "declaration", ...evidence } };
+  }
+  const id = active.isExternalLibraryImport && active.packageId;
+  return {
+    ...base,
+    external: {
+      status: "resolved",
+      ...evidence,
+      ...(id && id.name && { package: id.name, subpath: id.subModuleName }),
+    },
   };
 }
 
@@ -277,9 +309,18 @@ export function createResolver(compiler: Compiler, file: string) {
         return { resolution: "source", target };
       }
 
+      const external = () =>
+        externalDestination(compiler, {
+          resolved,
+          name,
+          directory,
+          condition,
+          snapshot: view,
+          phase: requested,
+        });
       if (target) {
         if (target.split("/").includes("node_modules")) {
-          return { resolution: "external", target: null };
+          return external();
         }
 
         if (requested === "runtime" && isDeclaration(target)) {
@@ -287,17 +328,15 @@ export function createResolver(compiler: Compiler, file: string) {
         }
 
         if (!isSource(target)) {
-          return { resolution: "external", target: null };
+          return external();
         }
 
         return { resolution: "outside", target };
       }
 
       return (
-        resolveAsset(name, directory) ?? {
-          resolution: isLocal(name, options) ? "missing" : "external",
-          target: null,
-        }
+        resolveAsset(name, directory) ??
+        (isLocal(name, options) ? { resolution: "missing", target: null } : external())
       );
     };
   }

@@ -10,6 +10,7 @@ export type Phase = "runtime" | "type";
 
 export const traversalModes = ["runtime", "all"] as const;
 export type Traversal = (typeof traversalModes)[number];
+export const externalStatuses = ["resolved", "declaration", "unresolved", "builtin"] as const;
 
 /** A member requested from a module. A null name means the whole namespace escapes. */
 export interface Selection {
@@ -20,6 +21,15 @@ export interface Selection {
 /** Facts about an import before applying the project's boundary rules. */
 export interface Dependency extends Location {
   readonly specifier: string;
+  /** Nearest project-relative tsconfig.json or jsconfig.json, when one supplies the options. */
+  readonly tsconfig?: string;
+  /** Provenance for an external leaf. A declaration alone cannot identify a runtime package. */
+  readonly external?: {
+    readonly status: (typeof externalStatuses)[number];
+    readonly package?: string;
+    readonly subpath?: string;
+    readonly declarationPackage?: string;
+  };
   /** A known Node loader has a base that cannot be established statically. */
   readonly unknownRequireBase?: true;
   readonly target: string | null;
@@ -123,7 +133,7 @@ export type Issue =
       /** steps[i] describes the import from route[i] to route[i + 1]. */
       readonly steps: readonly Pick<
         Dependency,
-        "line" | "column" | "specifier" | "phase" | "resolution"
+        "line" | "column" | "specifier" | "phase" | "resolution" | "external"
       >[];
       readonly message: string;
     })

@@ -5,10 +5,20 @@ function compare(a: string, b: string) {
   return a < b ? -1 : a === b ? 0 : 1;
 }
 
+// Two aliases of the same installed entry share one destination. Keep the written
+// specifier on the step, including when a package offers several public subpaths.
+function destination({ target, specifier, external }: Dependency) {
+  if (target) return target;
+  if (external?.status === "builtin")
+    return specifier.startsWith("node:") ? specifier : `node:${specifier}`;
+  if (!external?.package) return specifier;
+  return external.subpath ? `${external.package}/${external.subpath}` : external.package;
+}
+
 // Break equal-length ties without depending on directory enumeration, import order or locale.
 function compareImports(a: Dependency, b: Dependency) {
   return (
-    compare(a.target ?? a.specifier, b.target ?? b.specifier) ||
+    compare(destination(a), destination(b)) ||
     a.line - b.line ||
     a.column - b.column ||
     compare(a.phase, b.phase) ||
@@ -45,7 +55,7 @@ function witness({
   }
 
   edges.reverse();
-  const target = last.target ?? last.specifier;
+  const target = destination(last);
   return {
     code: "restricted_path",
     ruleId: rule.ruleId,
@@ -56,12 +66,13 @@ function witness({
     traversal: rule.traversal,
     message: rule.message,
     route: [...edges.map((edge) => edge.file), target],
-    steps: edges.map(({ line, column, specifier, phase, resolution }) => ({
+    steps: edges.map(({ line, column, specifier, phase, resolution, external }) => ({
       line,
       column,
       specifier,
       phase,
       resolution,
+      ...(external && { external }),
     })),
   };
 }
@@ -115,7 +126,7 @@ export function* checkReachableImports(graph: ProjectGraph, rules: readonly Reac
 
           // Another edge to a visited target may have a different terminal exception.
           if (matches(edge)) {
-            const key = edge.target ? `file:${edge.target}` : `external:${edge.specifier}`;
+            const key = edge.target ? `file:${edge.target}` : `external:${destination(edge)}`;
             if (!reported.has(key)) {
               reported.add(key);
               const issue = witness({ rule, previous, last: edge, selected: graph.selected });

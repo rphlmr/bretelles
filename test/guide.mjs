@@ -290,6 +290,37 @@ export default defineProject({
     },
   );
 
+  await t.test("traces the compiler config and installed package behind an alias", () => {
+    const { put, run, issues } = application(cwd, "aliases");
+    const file = "src/ui/run.ts";
+    put(
+      "package.json",
+      JSON.stringify({ type: "module", private: true, imports: { "#machine": "xstate" } }),
+    );
+    put("tsconfig.json", JSON.stringify({ compilerOptions: { module: "nodenext" } }));
+    put(
+      "bretelles.config.ts",
+      `import {defineProject, defineRules, imports} from "bretelles";
+export default defineProject({rules:[defineRules({
+  "app/no-machine":{kind:"forbid-import",target:imports({resolvedPackages:["xstate"]}),message:"Use the workflow API."},
+})]});`,
+    );
+    put(file, 'import "#machine"; import "not-a-package";');
+    const { dependencies } = JSON.parse(run(1, "check", file, "--trace-imports", "--json"));
+    assert.equal(dependencies[0].tsconfig, "tsconfig.json");
+    assert.equal(dependencies[0].external.package, "xstate");
+    assert.equal(dependencies[1].external.status, "unresolved");
+    const trace = run(1, "check", file, "--trace-imports");
+    assert.match(trace, /"#machine".*tsconfig\.json.*package xstate/u);
+    assert.match(trace, /"not-a-package".*unresolved/u);
+    assert.deepEqual(
+      issues(1).map((item) => item.ruleId),
+      ["app/no-machine"],
+    );
+    put(file, 'import "xstate-neighbor";');
+    assert.deepEqual(issues(0), []);
+  });
+
   await t.test("the path example guides an edit and ratchets by origin and destination", () => {
     const { root, put, run, issues } = application(cwd, "paths");
     const [, , , policy, proof] = snippets(guides.extend.markdown);

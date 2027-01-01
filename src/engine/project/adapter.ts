@@ -70,11 +70,14 @@ export interface ImportRequest {
 }
 
 /** A mixed import can use different type and runtime exports at the same site. */
-export type ResolvePhase = (phase: Phase) => Pick<Dependency, "target" | "resolution">;
+export type ResolvePhase = (
+  phase: Phase,
+) => Pick<Dependency, "target" | "resolution" | "external" | "unknownRequireBase">;
 
 /** Resolve each import against the configuration of its own file. */
 export interface ModuleInput {
   readonly file: string;
+  readonly tsconfig: string | null;
   readonly source: ts.SourceFile;
   readonly checker: Checker;
   readonly syntax: SyntaxRequest | undefined;
