@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 function snippets(text) {
@@ -164,6 +164,70 @@ export async function checkGuide(t, cwd) {
         .toSorted(),
       ["named_options", "shop/orders-network"],
     );
+  });
+
+  await t.test("a team can test its installed rule and the real file it protects", () => {
+    const { root, config, put, issues } = application(cwd, "team");
+    const [, policy, proof] = snippets(guides.extend.markdown);
+    assert.ok(policy && proof, "Ship a config and its executable policy test.");
+    put("bretelles.config.ts", policy);
+    put("policy.test.ts", proof);
+    const file = "src/ui/orders.ts";
+    const caller = "export const show = (client: {list(): number}) => client.list();";
+    put(file, caller);
+    put("src/database/client.public.ts", "export const query = () => 42;");
+    const read =
+      'import { query } from "../database/client.public.ts"; export const list = () => query();';
+    put("src/services/orders.public.ts", read);
+    execFileSync(
+      join(cwd, "node_modules/.bin/tsc"),
+      [
+        "--strict",
+        "--module",
+        "nodenext",
+        "--noEmit",
+        "--types",
+        "node",
+        "--allowImportingTsExtensions",
+        "policy.test.ts",
+      ],
+      { cwd: root },
+    );
+    function verify(status, match) {
+      const {
+        status: actual,
+        stdout,
+        stderr,
+      } = spawnSync(process.execPath, ["--test", "policy.test.ts"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      });
+      assert.equal(actual, status, stdout + stderr);
+      if (match) assert.match(stdout + stderr, match);
+    }
+
+    assert.deepEqual(issues(0), []);
+    verify(0);
+    assert.equal(readFileSync(join(root, file), "utf8"), caller);
+    put(file, read);
+    assert.deepEqual(
+      issues(1).map((item) => item.ruleId),
+      ["ui/no-database"],
+    );
+    put(file, caller);
+    for (const broken of [
+      policy.replace('"src/ui"', '"src/uis"'),
+      'import { defineProject } from "bretelles"; export default defineProject({});',
+    ]) {
+      put("bretelles.config.ts", broken);
+      assert.deepEqual(issues(0), []);
+      verify(1, /ui\/no-database/u);
+    }
+    put("bretelles.config.ts", policy);
+    renameSync(join(root, file), join(root, "src/ui/moved.ts"));
+    verify(1, /src\/ui\/orders\.ts/u);
+    assert.equal(readFileSync(config, "utf8"), policy);
   });
 
   await t.test("the same registration in rules and a preset returns identical diagnostics", () => {

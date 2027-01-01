@@ -202,6 +202,12 @@ the message above. Change the function to receive a loader or move the HTTP
 call to an adapter outside the domain. Run the check again. Adjust `from`
 to match your actual domain path.
 
+Run `bretelles presets extend` for a [tested local import rule](PRESETS.md#turn-a-team-decision-into-a-check).
+It pairs `testProject` with `testAdoption` from `bretelles/testing` to catch a
+removed rule, a misspelled selector or a moved caller on otherwise clean code.
+Include the policy test in the same check as `bretelles check`. Discovery can
+return success while listing violations.
+
 ## Choose where a check belongs
 
 - Keep syntax, formatting and general lint rules in your existing tools.

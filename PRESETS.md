@@ -351,6 +351,72 @@ To change an individual setting, configure the parent before extending it.
 Register each rule ID and source check once. For independent local decisions,
 use `defineProject({ presets: [...], rules: [...] })` directly.
 
+### Turn a team decision into a check
+
+Start with one caller. Run `bretelles check --explain --trace-imports src/ui/orders.ts`.
+Read the config and agree on the closest allowed change. Can a service import the
+database? Can the screen import that service? The following decision forbids **direct**
+database imports from the UI and keeps the service free to use the database.
+Keep existing presets and add this group to `rules` in `bretelles.config.ts`.
+
+```ts
+import { defineProject, defineRules, files, imports } from "bretelles";
+
+export default defineProject({
+  rules: [
+    defineRules({
+      "ui/no-database": {
+        kind: "forbid-import",
+        from: files({ under: "src/ui" }),
+        target: imports({ to: files({ under: "src/database" }) }),
+        message: "Use the injected orders client. Only the service reads the database.",
+      },
+    }),
+  ],
+});
+```
+
+Save `policy.test.ts` beside the config. Adapt the two existing file paths and
+the import to your project. `testProject` checks the decision with a pair of
+fixtures. `testAdoption` tries the import in the actual screen in memory,
+including the project's aliases and ownership. It needs no saved baseline.
+
+```ts
+import { testAdoption, testProject } from "bretelles/testing";
+import project from "./bretelles.config.ts";
+
+const file = "src/ui/orders.ts";
+const target = "src/database/client.public.ts";
+const database = { [target]: "export const query = () => 42;" };
+const read = 'import "../database/client.public.ts";';
+const rejection = { code: "restricted_import", ruleId: "ui/no-database" } as const;
+
+testProject(project, {
+  name: "Only the service can read the database directly",
+  valid: [{ ...database, "src/services/orders.public.ts": read }],
+  invalid: [{ files: { ...database, [file]: read }, at: [{ file, line: 1, ...rejection }] }],
+});
+
+testAdoption(project, {
+  name: "The current orders screen is covered",
+  cases: [{ file, append: read, expect: { reject: { target, phase: "runtime", ...rejection } } }],
+});
+```
+
+Run `bretelles check && node --test policy.test.ts` as part of the project's normal check.
+Remove the rule in a disposable copy. The test should fail with `ui/no-database`.
+Try moving the caller. A fixture alone still passes when its original path disappears.
+Test the caller's use of the injected client separately if the call itself matters.
+
+| Decision | Tool |
+| --- | --- |
+| Choose files, roles or exceptions | `files({ under, role, except })`. Every condition must match. Prefer an exact exception path |
+| Choose an import | `imports({ to })` for an indexed file, `specifier` for the written name, `packages` for names and subpaths, `builtin: true` for Node builtins |
+| Keep a file private, block a global, require a registry import | `keep-private`, `forbid-global`, `require-registration` |
+| Verify an alias, owner or workspace | `testLayout` checks the expected role and resolved imports in a fixture |
+| Test one rule in its real order | Pass `project` to `testRule`. An isolated rule can still pass after removal from the config |
+| Check public types or portability | Run `testDeclarations` or `testConsumer` in the normal check |
+
 ## Adopting a preset
 
 1. Compare the old and new configs on the same clean sources with
