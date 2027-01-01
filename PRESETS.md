@@ -264,6 +264,32 @@ from `bretelles` as `target`. Set `when: "registry-exists"` only when a
 checkout can legitimately omit the registry. The check proves an import
 exists. Exercise the registered handler through a real caller as well.
 
+### Check the built startup module
+
+Prefer `import "../features/orders/operations.public.js"` for registration.
+A lazy `() => import(...)` can be present without running. An inline
+`import { type orders }` can disappear from emitted JavaScript with
+`verbatimModuleSyntax: false`. Check the actual build after compilation.
+
+For example, put this test in `src/registration.test.ts` when the registry
+exposes `registered()` to list the registered operation names. Adapt the
+assertion to your runtime. Run `node --test dist/registration.test.js` in a
+fresh process so a previous import cannot pre-register a feature.
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { registered } from "./composition/operations.js";
+
+test("startup registers orders once", () => {
+  assert.deepEqual(registered(), ["orders"]);
+});
+```
+
+If a local adapter calls `operationsFor`, include that adapter in the
+declaration selector too. Scope a check to the registry to see all missing
+registrations. Use the full check in CI.
+
 ## layers()
 
 Keep the domain and application independent of technical adapters.
@@ -608,6 +634,55 @@ it to check only external dependencies against `allowPackages`. An inferred
 `Row` reference can expose the private SQL file. An explicit return type can
 hide that reference while still returning the extra field at runtime. Project
 the result with `return { id: query().id }` to satisfy both checks.
+
+### Test import priority without writing a baseline
+
+The strict check explains one import with the first matching rule. The
+ratchet can track separate bindings when member rules come first. A broad
+restriction can stop that search. Use `--explain` to see declaration order
+and `baselineUnit`, then test a change to an already restricted import.
+
+```ts
+import { defineProject, defineRules } from "bretelles";
+
+const target = "electron";
+export default defineProject({
+  rules: [
+    defineRules("forbid-import", {
+      "app/shell": { target, members: ["shell"], message: "Use the shell client." },
+      "app/ipc": { target, members: ["ipcRenderer"], message: "Call the transport." },
+      "app/platform": { target, message: "Use a host API." },
+    }),
+  ],
+});
+```
+
+Keep the following test beside the config. Both versions already fail the
+strict check. The assertion asks whether the **new** capability is visible.
+Moving `app/platform` to the front makes it track the whole statement. It
+then counts as the same debt after the edit, and this test fails.
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compareBaseline } from "bretelles/adoption";
+import { createFixture } from "bretelles/testing";
+import project from "./bretelles.config.ts";
+
+function scan(names: string) {
+  using app = createFixture({
+    files: { "src/renderer.ts": `import { ${names} } from "electron";` },
+  });
+  return project.discover({ root: app.root });
+}
+
+test("a known shell import cannot gain raw IPC", () => {
+  const { baseline } = scan("shell");
+  const current = scan("shell, ipcRenderer");
+  const { added } = compareBaseline({ baseline, current });
+  assert.deepEqual(added.map(({ entry }) => "ruleId" in entry && entry.ruleId), ["app/ipc"]);
+});
+```
 
 ## Adopting a preset
 

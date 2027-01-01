@@ -103,6 +103,7 @@ function formatCoverage(row: RuleCoverage) {
     markedOwners,
   } = row;
   const fields = [`${eligible} eligible`, formatCount(findings, "finding")];
+  if (row.baselineUnit) fields.push(`baseline per ${row.baselineUnit}`);
   if (unknown) fields.push(`${unknown} unknown`);
   if (excluded) fields.push(`${excluded} excluded`);
   if (exceptedImports) fields.push(formatCount(exceptedImports, "excepted import"));

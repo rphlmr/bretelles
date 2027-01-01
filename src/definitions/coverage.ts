@@ -95,6 +95,8 @@ function watch(registration: Registration) {
       origin,
       criteria: describeCriteria(criteria),
       message: typeof message === "string" ? message : null,
+      ...(rule.kind === "forbid-import" && { baselineUnit: rule.members ? "member" : "import" }),
+      ...(rule.kind === "forbid-reachable-import" && { baselineUnit: "path" }),
       eligible,
       excluded,
       unknown,

@@ -21,8 +21,28 @@ function application(cwd, name) {
     return result.stdout;
   };
   const issues = (status) => JSON.parse(run(status, "check", "--json")).issues;
+  const compile = (...flags) =>
+    execFileSync(
+      join(bin, "tsc"),
+      ["--strict", "--module", "nodenext", "--types", "node", ...flags],
+      { cwd: root },
+    );
+  const typecheck = (...files) => compile("--noEmit", "--allowImportingTsExtensions", ...files);
+  const test = (file, expected = 0) => {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--test", "--test-reporter=tap", file],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      },
+    );
+    assert.equal(status, expected, stdout + stderr);
+    return stdout + stderr;
+  };
   put("package.json", '{"private":true,"type":"module"}');
-  return { root, config, put, run, issues };
+  return { root, config, put, run, issues, compile, typecheck, test };
 }
 
 export async function checkGuide(t, cwd) {
@@ -167,7 +187,7 @@ export async function checkGuide(t, cwd) {
   });
 
   await t.test("a team can test its installed rule and the real file it protects", () => {
-    const { root, config, put, issues } = application(cwd, "team");
+    const { root, config, put, issues, test, typecheck } = application(cwd, "team");
     const [, policy, proof] = snippets(guides.extend.markdown);
     assert.ok(policy && proof, "Ship a config and its executable policy test.");
     put("bretelles.config.ts", policy);
@@ -179,34 +199,11 @@ export async function checkGuide(t, cwd) {
     const read =
       'import { query } from "../database/client.public.ts"; export const list = () => query();';
     put("src/services/orders.public.ts", read);
-    execFileSync(
-      join(cwd, "node_modules/.bin/tsc"),
-      [
-        "--strict",
-        "--module",
-        "nodenext",
-        "--noEmit",
-        "--types",
-        "node",
-        "--allowImportingTsExtensions",
-        "policy.test.ts",
-      ],
-      { cwd: root },
-    );
+    typecheck("policy.test.ts");
     function verify(status, match) {
-      const {
-        status: actual,
-        stdout,
-        stderr,
-      } = spawnSync(process.execPath, ["--test", "policy.test.ts"], {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-      });
-      assert.equal(actual, status, stdout + stderr);
-      if (match) assert.match(stdout + stderr, match);
+      const output = test("policy.test.ts", status);
+      if (match) assert.match(output, match);
     }
-
     assert.deepEqual(issues(0), []);
     verify(0);
     assert.equal(readFileSync(join(root, file), "utf8"), caller);
@@ -322,7 +319,7 @@ export default defineProject({rules:[defineRules({
   });
 
   await t.test("the path example guides an edit and ratchets by origin and destination", () => {
-    const { root, put, run, issues } = application(cwd, "paths");
+    const { test, typecheck, put, run, issues } = application(cwd, "paths");
     const [, , , policy, proof] = snippets(guides.extend.markdown);
     put("bretelles.config.ts", policy);
     put("policy.test.ts", proof);
@@ -336,24 +333,8 @@ export default defineProject({rules:[defineRules({
     put(main, via);
     put(service, read);
     put(db, "export const total = 42;");
-    execFileSync(
-      join(cwd, "node_modules/.bin/tsc"),
-      [
-        "--strict",
-        "--module",
-        "nodenext",
-        "--noEmit",
-        "--types",
-        "node",
-        "--allowImportingTsExtensions",
-        "policy.test.ts",
-      ],
-      { cwd: root },
-    );
-    execFileSync(process.execPath, ["--test", "policy.test.ts"], {
-      cwd: root,
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-    });
+    typecheck("policy.test.ts");
+    test("policy.test.ts");
     assert.deepEqual(issues(0), []);
     run(0, "check", "--baseline", "init");
     put(ui, via);
@@ -384,7 +365,7 @@ export default defineProject({rules:[defineRules({
   await t.test(
     "the declaration and caller tests catch different leaks in the public result",
     () => {
-      const { root, put, issues } = application(cwd, "facade");
+      const { test, typecheck, put, issues } = application(cwd, "facade");
       const [contract] = snippets(guides.extend.markdown.split("### Test a public result")[1]);
       put("policy.test.ts", contract);
       put(
@@ -401,17 +382,8 @@ export default defineProject({rules:[defineRules({
           `import {query} from "./sql.ts"; export function ${method}`,
         );
         assert.deepEqual(issues(0), []);
-        const { stdout, stderr, status } = spawnSync(
-          process.execPath,
-          ["--test", "--test-reporter=tap", "policy.test.ts"],
-          {
-            cwd: root,
-            encoding: "utf8",
-            env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-          },
-        );
-        assert.equal(status, expected ? 1 : 0, stdout + stderr);
-        assert.ok(stdout.includes(`# fail ${expected}`), stdout + stderr);
+        const stdout = test("policy.test.ts", expected ? 1 : 0);
+        assert.ok(stdout.includes(`# fail ${expected}`), stdout);
         return stdout;
       };
       assert.match(
@@ -420,34 +392,17 @@ export default defineProject({rules:[defineRules({
       );
       assert.match(verify("list():{id:string}{return query();}", 1), /dbRevision/u);
       verify("list(){return {id:query().id};}", 0);
-      execFileSync(
-        join(cwd, "node_modules/.bin/tsc"),
-        [
-          "--strict",
-          "--module",
-          "nodenext",
-          "--noEmit",
-          "--types",
-          "node",
-          "--allowImportingTsExtensions",
-          "policy.test.ts",
-        ],
-        { cwd: root },
-      );
+      typecheck("policy.test.ts");
     },
   );
 
   await t.test("the transport policy keeps a renamed capability in its owner", () => {
-    const { put, issues, run, root } = application(cwd, "transport");
+    const { put, issues, run, typecheck } = application(cwd, "transport");
     const [policy] = snippets(
       guides.extend.markdown.split("### Keep a capability in an adapter")[1],
     );
     put("bretelles.config.ts", policy);
-    execFileSync(
-      join(cwd, "node_modules/.bin/tsc"),
-      ["--strict", "--module", "nodenext", "--noEmit", "--types", "node", "bretelles.config.ts"],
-      { cwd: root },
-    );
+    typecheck("bretelles.config.ts");
     const transport = "src/desktop/transport.ts";
     put(
       transport,
@@ -461,6 +416,86 @@ export default defineProject({rules:[defineRules({
     );
     assert.match(run(1, "check", "--trace-imports", transport), /forwards ipcRenderer/u);
   });
+
+  await t.test("the built startup test catches deferred and erased registrations", () => {
+    const { put, issues, compile, test } = application(cwd, "startup");
+    const [policy, , proof] = snippets(guides.operationRegistry.markdown);
+    put(
+      "bretelles.config.ts",
+      policy.replace('"@shop/operations"', '"src/runtime/bind.public.ts"'),
+    );
+    put("src/registration.test.ts", proof);
+    put(
+      "src/runtime/bind.public.ts",
+      [
+        "export const names:string[]=[];",
+        "export function operationsFor(name:string){names.push(name);return name;}",
+      ].join("\n"),
+    );
+    put(
+      "src/features/orders/operations.public.ts",
+      [
+        'import {operationsFor} from "../../runtime/bind.public.js";',
+        'export const orders=operationsFor("orders");',
+      ].join("\n"),
+    );
+    function verify({ statement, verbatim, fails }) {
+      put(
+        "src/composition/operations.ts",
+        [
+          statement,
+          'import {names} from "../runtime/bind.public.js";',
+          "export function registered(){return names;}",
+        ].join("\n"),
+      );
+      assert.deepEqual(issues(0), []);
+      compile(
+        "--verbatimModuleSyntax",
+        String(verbatim),
+        "--rootDir",
+        "src",
+        "--outDir",
+        "dist",
+        "src/registration.test.ts",
+      );
+      const log = test("dist/registration.test.js", fails ? 1 : 0);
+      if (fails) assert.match(log, /startup registers orders once[\s\S]+deep-equal/u);
+    }
+    const file = '"../features/orders/operations.public.js"';
+    for (const verbatim of [false, true]) {
+      verify({ statement: `import ${file};`, verbatim, fails: false });
+      verify({ statement: `import {type orders} from ${file};`, verbatim, fails: !verbatim });
+    }
+    verify({ statement: `export const load=()=>import(${file});`, verbatim: true, fails: true });
+  });
+
+  await t.test(
+    "a fixture detects member-level baseline regressions without writing a baseline",
+    () => {
+      const { put, test, root, typecheck, run } = application(cwd, "priority");
+      const [config, proof] = snippets(guides.extend.markdown.split("### Test import priority")[1]);
+      put("bretelles.config.ts", config);
+      put("policy.test.ts", proof);
+      put("src/renderer.ts", 'import {shell, ipcRenderer} from "electron";');
+      typecheck("policy.test.ts");
+      test("policy.test.ts");
+      const explain = () => JSON.parse(run(1, "check", "--explain", "--json", "src/renderer.ts"));
+      const specific = explain();
+      assert.deepEqual(
+        specific.coverage.map((r) => r.baselineUnit),
+        ["member", "member", "import"],
+      );
+      assert.equal(specific.issues[0].ruleId, "app/shell");
+      const broad = config.split("\n").find((line) => line.includes('"app/platform"'));
+      put(
+        "bretelles.config.ts",
+        config.replace(broad, "").replace('      "app/shell"', `${broad}\n      "app/shell"`),
+      );
+      assert.equal(explain().issues[0].ruleId, "app/platform");
+      assert.match(test("policy.test.ts", 1), /app\/ipc/u);
+      assert.equal(existsSync(join(root, "architecture.baseline.json")), false);
+    },
+  );
 
   await t.test("the same registration in rules and a preset returns identical diagnostics", () => {
     const { put, issues } = application(cwd, "registration");

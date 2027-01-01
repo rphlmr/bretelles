@@ -172,6 +172,8 @@ export interface RuleCoverage {
   readonly origin: "project" | "preset";
   readonly criteria: Readonly<Record<string, unknown>>;
   readonly message: string | null;
+  /** Unit tracked by a winning import restriction. Order matters for member-level debt. */
+  readonly baselineUnit?: "import" | "member" | "path";
   readonly eligible: number;
   readonly excluded: number;
   readonly unknown: number;
