@@ -14,6 +14,14 @@ await test("literal inventories recognize renamed Node loaders without inferring
   );
 });
 
+await test("records require on the CommonJS module that owns the exports", () => {
+  const text = 'module.exports = () => module.require("driver")();';
+  assert.deepEqual(
+    readImportSpecifiers([{ file: "entry.cjs", text }]).map((site) => site.specifier),
+    ["driver"],
+  );
+});
+
 await test("inspect literal sites including tests and declarations without resolving imports", () => {
   const files = [
     {

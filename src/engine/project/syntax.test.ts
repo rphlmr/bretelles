@@ -52,6 +52,27 @@ await describe("loader and interface bindings", async () => {
     assert.ok(!report.dependencies.some((d) => d.specifier.includes("fake")));
   });
 
+  await it("recognizes the CommonJS module symbol in an exported function and respects local bindings", () => {
+    const file = "src/ui/load.cjs";
+    using project = makeProject({
+      "src/database/client.cjs": "module.exports = () => 42;",
+      [file]: [
+        'module.exports = () => module.require("../database/client.cjs")();',
+        'function local(module) { return module.require("fake"); }',
+      ].join("\n"),
+      "src/ui/local.cjs": 'const module = {require: value => value}; module.require("ignore");',
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies.map((edge) => [edge.file, edge.target]),
+      [[file, "src/database/client.cjs"]],
+    );
+    assert.deepEqual(
+      report.issues.map((issue) => issue.code),
+      ["private_import"],
+    );
+  });
+
   await it("should distinguish CommonJS loaders from shadowed functions", () => {
     using project = makeProject({
       "src/cart/main.cjs": [

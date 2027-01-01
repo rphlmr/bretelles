@@ -96,6 +96,9 @@ function localBinding(callee: ts.Identifier, checker: Checker) {
       continue;
     }
     const local = item.resolve();
+    // In a CommonJS module with exports, TypeScript declares the implicit module on
+    // the SourceFile itself. A shadowing parameter or variable has its own declaration.
+    if (local && callee.text === "module" && ts.isSourceFile(local)) continue;
     if (
       !local ||
       ts.isTypeOnlyImportDeclaration(local) ||
