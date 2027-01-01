@@ -539,6 +539,36 @@ testAdoption(project, {
 });
 ```
 
+### Test a public result
+
+Suppose `list()` reads a private SQL row with `id` and `dbRevision`. Consumers
+should see only `id`. Keep two assertions in the project's normal check.
+Use a fixture with a deterministic result for the caller test.
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { testDeclarations } from "bretelles/testing";
+import { list } from "./src/features/orders/list.public.ts";
+
+testDeclarations({
+  entries: ["src/features/orders/list.public.ts"],
+  allowFiles: [],
+});
+
+test("the public response contains only the order ID", () => {
+  assert.deepEqual(list(), { id: "a" });
+});
+```
+
+`testDeclarations` checks the declarations emitted in memory. `allowFiles`
+lists additional project-relative source files that may appear anywhere in
+the public declaration graph. Use `[]` for the selected entries alone. Omit
+it to check only external dependencies against `allowPackages`. An inferred
+`Row` reference can expose the private SQL file. An explicit return type can
+hide that reference while still returning the extra field at runtime. Project
+the result with `return { id: query().id }` to satisfy both checks.
+
 ## Adopting a preset
 
 1. Compare the old and new configs on the same clean sources with

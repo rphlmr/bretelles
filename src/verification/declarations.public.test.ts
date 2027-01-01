@@ -25,6 +25,43 @@ const alias = {
 };
 
 await describe("portable TypeScript declarations", async () => {
+  await it("separates a private return type from a genuine projection and permits explicit DTOs", () => {
+    const api = "src/orders/list.public.ts";
+    const storage = "src/orders/sql.ts";
+    const files = {
+      [storage]:
+        'export interface Row {id:string; dbRevision:number} export function query():Row {return {id:"a", dbRevision:7};}',
+    };
+    const use = 'import {query} from "./sql.ts";';
+    function inspect(body: string) {
+      using fixture = createFixture({ files: { ...files, [api]: `${use}${body}` } });
+      const options = { root: fixture.root, entries: [api] };
+      assert.deepEqual(inspectDeclarations(options), []);
+      assert.deepEqual(inspectDeclarations({ ...options, allowFiles: [storage] }), []);
+      return inspectDeclarations({ ...options, allowFiles: [] });
+    }
+    const leak = { entry: api, route: [api], specifier: "./sql.ts", target: storage };
+    assert.deepEqual(inspect("export function list(){return query();}"), [leak]);
+    assert.deepEqual(
+      inspect('import type {Row} from "./sql.ts"; export interface Order extends Row {}'),
+      [leak],
+    );
+    assert.deepEqual(inspect("export function list(){return {id:query().id};}"), []);
+  });
+
+  await it("checks the declaration closure beyond an approved local edge", () => {
+    using fixture = createFixture({
+      files: {
+        [entry]: 'export type {Ink} from "./view.js";',
+        [view]: 'export type {Ink} from "./brush.js";',
+        [machine]: "export interface Ink {privateHandle:string}",
+      },
+    });
+    assert.deepEqual(inspectDeclarations({ root: fixture.root, entries, allowFiles: [view] }), [
+      { entry, route: [entry, view], specifier: "./brush.js", target: machine },
+    ]);
+  });
+
   await it("finds a dependency inferred through a private declaration and a public alias without touching the checkout", () => {
     using app = createFixture({
       files: {

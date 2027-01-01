@@ -381,6 +381,62 @@ export default defineProject({rules:[defineRules({
     run(0, "check", "--ratchet");
   });
 
+  await t.test(
+    "the declaration and caller tests catch different leaks in the public result",
+    () => {
+      const { root, put, issues } = application(cwd, "facade");
+      const [contract] = snippets(guides.extend.markdown.split("### Test a public result")[1]);
+      put("policy.test.ts", contract);
+      put(
+        "bretelles.config.ts",
+        'import {defineProject} from "bretelles"; export default defineProject({});',
+      );
+      put(
+        "src/features/orders/sql.ts",
+        'export interface Row {id:string; dbRevision:number} export function query():Row {return {id:"a", dbRevision:7};}',
+      );
+      const verify = (method, expected) => {
+        put(
+          "src/features/orders/list.public.ts",
+          `import {query} from "./sql.ts"; export function ${method}`,
+        );
+        assert.deepEqual(issues(0), []);
+        const { stdout, stderr, status } = spawnSync(
+          process.execPath,
+          ["--test", "--test-reporter=tap", "policy.test.ts"],
+          {
+            cwd: root,
+            encoding: "utf8",
+            env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          },
+        );
+        assert.equal(status, expected ? 1 : 0, stdout + stderr);
+        assert.ok(stdout.includes(`# fail ${expected}`), stdout + stderr);
+        return stdout;
+      };
+      assert.match(
+        verify("list(){return query();}", 2),
+        /list\.public\.ts → src\/features\/orders\/sql\.ts/u,
+      );
+      assert.match(verify("list():{id:string}{return query();}", 1), /dbRevision/u);
+      verify("list(){return {id:query().id};}", 0);
+      execFileSync(
+        join(cwd, "node_modules/.bin/tsc"),
+        [
+          "--strict",
+          "--module",
+          "nodenext",
+          "--noEmit",
+          "--types",
+          "node",
+          "--allowImportingTsExtensions",
+          "policy.test.ts",
+        ],
+        { cwd: root },
+      );
+    },
+  );
+
   await t.test("the same registration in rules and a preset returns identical diagnostics", () => {
     const { put, issues } = application(cwd, "registration");
     const [registry, rules] = snippets(guides.operationRegistry.markdown);
