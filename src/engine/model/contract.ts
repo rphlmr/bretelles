@@ -8,6 +8,9 @@ export interface Location {
 /** Runtime edges include empty imports and inline type specifiers that can leave a side effect. */
 export type Phase = "runtime" | "type";
 
+export const traversalModes = ["runtime", "all"] as const;
+export type Traversal = (typeof traversalModes)[number];
+
 /** A member requested from a module. A null name means the whole namespace escapes. */
 export interface Selection {
   readonly name: string | null;
@@ -111,6 +114,20 @@ export type BoundaryIssue = Location & { readonly message: string } & (
 export type Issue =
   | BoundaryIssue
   | (Location & {
+      readonly code: "restricted_path";
+      readonly ruleId: string;
+      readonly target: string;
+      readonly traversal: Traversal;
+      readonly phase?: never;
+      readonly route: readonly string[];
+      /** steps[i] describes the import from route[i] to route[i + 1]. */
+      readonly steps: readonly Pick<
+        Dependency,
+        "line" | "column" | "specifier" | "phase" | "resolution"
+      >[];
+      readonly message: string;
+    })
+  | (Location & {
       readonly code:
         | "restricted_import"
         | "restricted_global"
@@ -157,6 +174,7 @@ export const issueCodes = {
   file_cycle: "file_cycle",
   owner_cycle: "owner_cycle",
   restricted_import: "restricted_import",
+  restricted_path: "restricted_path",
   restricted_global: "restricted_global",
   private_entry: "private_entry",
   missing_registration: "missing_registration",
@@ -268,7 +286,7 @@ export interface Evidence {
     Dependency,
     readonly {
       readonly selection: Selection;
-      readonly issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" }>;
+      readonly issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" | "restricted_path" }>;
     }[]
   >;
   readonly subjects: Map<string, string>;

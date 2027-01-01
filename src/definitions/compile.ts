@@ -2,6 +2,7 @@ import type {
   GlobalRule,
   ImportRule,
   PrivateEntryRule,
+  ReachableImportRule,
   RegistryRule,
 } from "../engine/rules/contract.ts";
 import type { Rule, RuleSet } from "./rules.public.ts";
@@ -18,6 +19,7 @@ function identify<Definition extends Rule>(ruleId: string, definition: Definitio
 export function compileRules(groups: readonly RuleSet[]) {
   const seen = new Set<string>();
   const imports: ImportRule[] = [];
+  const reachableImports: ReachableImportRule[] = [];
   const globals: GlobalRule[] = [];
   const privateEntries: PrivateEntryRule[] = [];
   const registries: RegistryRule[] = [];
@@ -54,6 +56,9 @@ export function compileRules(groups: readonly RuleSet[]) {
         case "forbid-import":
           imports.push(identify(id, rule));
           break;
+        case "forbid-reachable-import":
+          reachableImports.push(identify(id, rule));
+          break;
         case "forbid-global":
           globals.push(identify(id, rule));
           break;
@@ -69,5 +74,5 @@ export function compileRules(groups: readonly RuleSet[]) {
     }
   }
 
-  return { imports, globals, privateEntries, registries };
+  return { imports, globals, privateEntries, registries, reachableImports };
 }

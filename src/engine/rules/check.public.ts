@@ -1,3 +1,4 @@
+import { matchesTarget } from "./contract.ts";
 import type {
   BoundaryIssue,
   Evidence,
@@ -95,12 +96,7 @@ function matchesImport({
     return false;
   }
 
-  const matches =
-    typeof rule.target === "string"
-      ? rule.target === dependency.target || rule.target === dependency.specifier
-      : rule.target(context);
-
-  if (!matches) {
+  if (!matchesTarget(rule.target, context)) {
     return false;
   }
 

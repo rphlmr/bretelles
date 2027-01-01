@@ -77,6 +77,7 @@ const FailureSiteSchema = ExampleSiteSchema.extend({
     .enum(issueCodes)
     .exclude([
       "restricted_import",
+      "restricted_path",
       "restricted_global",
       "private_entry",
       "missing_registration",
@@ -125,6 +126,7 @@ const ProjectCasesSchema = ExamplesSchema.extend({
 
 const codes = {
   "forbid-import": "restricted_import",
+  "forbid-reachable-import": "restricted_path",
   "forbid-global": "restricted_global",
   "keep-private": "private_entry",
   "require-registration": "missing_registration",

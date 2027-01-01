@@ -123,6 +123,7 @@ function describe({ entry, issue }: Observation, from: Source | undefined) {
     case "private_entry":
     case "restricted_global":
     case "restricted_import":
+    case "restricted_path":
     case "source_path":
     case "test_import":
       return {

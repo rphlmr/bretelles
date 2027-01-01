@@ -208,6 +208,11 @@ removed rule, a misspelled selector or a moved caller on otherwise clean code.
 Include the policy test in the same check as `bretelles check`. Discovery can
 return success while listing violations.
 
+Use [`forbid-reachable-import`](PRESETS.md#restrict-a-dependency-path) when the same
+service can read a database for one caller but must never bring it into another
+caller's graph. The check reports a shortest path and the rule's advice.
+`forbid-import` continues to check direct imports only.
+
 ## Choose where a check belongs
 
 - Keep syntax, formatting and general lint rules in your existing tools.

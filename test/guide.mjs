@@ -230,6 +230,66 @@ export async function checkGuide(t, cwd) {
     assert.equal(readFileSync(config, "utf8"), policy);
   });
 
+  await t.test("the path example guides an edit and ratchets by origin and destination", () => {
+    const { root, put, run, issues } = application(cwd, "paths");
+    const [, , , policy, proof] = snippets(guides.extend.markdown);
+    put("bretelles.config.ts", policy);
+    put("policy.test.ts", proof);
+    const ui = "src/ui/orders.ts";
+    const main = "src/main/process.ts";
+    const service = "src/services/orders.public.ts";
+    const db = "src/database/client.public.ts";
+    const via = 'import "../services/orders.public.ts";';
+    const read = 'import "../database/client.public.ts";';
+    put(ui, "");
+    put(main, via);
+    put(service, read);
+    put(db, "export const total = 42;");
+    execFileSync(
+      join(cwd, "node_modules/.bin/tsc"),
+      [
+        "--strict",
+        "--module",
+        "nodenext",
+        "--noEmit",
+        "--types",
+        "node",
+        "--allowImportingTsExtensions",
+        "policy.test.ts",
+      ],
+      { cwd: root },
+    );
+    execFileSync(process.execPath, ["--test", "policy.test.ts"], {
+      cwd: root,
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+    });
+    assert.deepEqual(issues(0), []);
+    run(0, "check", "--baseline", "init");
+    put(ui, via);
+    const [issue] = issues(1);
+    const route = [ui, service, db];
+    assert.deepEqual(issue.route, route);
+    assert.equal(issue.message, "Use the injected orders client.");
+    assert.equal(issue.steps.length, 2);
+    assert.deepEqual(JSON.parse(run(1, "check", "--json", service)).issues, [issue]);
+    run(0, "check", main);
+    const text = run(1, "check", ui);
+    assert.ok(
+      text.includes("[restricted_path] [ui/no-database]") && text.includes(route.join(" → ")),
+      text,
+    );
+    const ratchet = run(1, "check", "--ratchet");
+    assert.ok(ratchet.includes(route.join(" → ")), ratchet);
+    const { adoption } = JSON.parse(run(1, "check", "--ratchet", "--json"));
+    assert.deepEqual(
+      adoption.comparison.added.map((item) => item.issue),
+      [issue],
+    );
+    assert.equal(adoption.status, "regression");
+    put(ui, "");
+    run(0, "check", "--ratchet");
+  });
+
   await t.test("the same registration in rules and a preset returns identical diagnostics", () => {
     const { put, issues } = application(cwd, "registration");
     const [registry, rules] = snippets(guides.operationRegistry.markdown);

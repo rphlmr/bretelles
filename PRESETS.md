@@ -417,6 +417,74 @@ Test the caller's use of the injected client separately if the call itself matte
 | Test one rule in its real order | Pass `project` to `testRule`. An isolated rule can still pass after removal from the config |
 | Check public types or portability | Run `testDeclarations` or `testConsumer` in the normal check |
 
+### Restrict a dependency path
+
+The direct rule above allows `UI → service → database`. If a browser bundle
+must never depend on the database, replace that rule with this one. The service
+can still read the database when used from the main process.
+
+```ts
+import { defineProject, defineRules, files, imports } from "bretelles";
+
+export default defineProject({
+  rules: [
+    defineRules({
+      "ui/no-database": {
+        kind: "forbid-reachable-import",
+        from: files({ under: "src/ui" }),
+        target: imports({ to: files({ under: "src/database" }) }),
+        traversal: "runtime",
+        message: "Use the injected orders client.",
+      },
+    }),
+  ],
+});
+```
+
+- `from` selects the origins. Traversal follows the project's existing graph,
+  including direct imports, barrels, literal dynamic imports and workspace exports.
+  Wiring exceptions do not cut paths. External imports are leaves. For example,
+  use `target: imports({ packages: ["pg"] })` to include `pg` and its subpaths.
+- Choose `"runtime"` to skip type-only edges at every step. Inline type specifiers
+  can leave a side effect. Choose `"all"` to include types and mixed paths.
+  A module path proves neither execution nor use of a particular member.
+- `target` sees the **last import**. Its `from`, phase and exceptions apply to
+  that edge. Exempting one final import leaves other paths eligible. Use a
+  text message and put any terminal phase in `imports(...)`. A string target
+  matches the written specifier or resolved project path. Unresolved local
+  imports and computed loads keep their existing diagnostics or reviews.
+- Each rule reports one shortest path per origin and destination. Ties use
+  target path, position, phase and specifier in that order. A file filter shows
+  the finding only for files on the chosen route. Run the full check in CI.
+  In JSON, `steps[i]` describes the import from `route[i]` to `route[i + 1]`.
+  The location points to the first hop. A baseline tracks the rule, origin,
+  destination, external status and traversal even if the intermediate changes.
+
+Try a service import in the real screen. For an edit in the service, set
+`origin` to the screen in the expected finding. Use `external: true` for a
+package destination. Use the same finding with `repair` to prove a fix.
+
+```ts
+import { testAdoption } from "bretelles/testing";
+import project from "./bretelles.config.ts";
+
+testAdoption(project, {
+  name: "The screen cannot bring in the database through the service",
+  cases: [{
+    file: "src/ui/orders.ts",
+    append: 'import "../services/orders.public.ts";',
+    expect: {
+      reject: {
+        code: "restricted_path",
+        ruleId: "ui/no-database",
+        target: "src/database/client.public.ts",
+        traversal: "runtime",
+      },
+    },
+  }],
+});
+```
+
 ## Adopting a preset
 
 1. Compare the old and new configs on the same clean sources with

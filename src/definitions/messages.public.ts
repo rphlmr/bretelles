@@ -9,7 +9,7 @@ export interface MessageContext<Code extends IssueCode = IssueCode> {
   readonly issue: Finding<Code>;
   readonly from: Source | undefined;
   readonly to: Source | undefined;
-  /** A unique dependency at the reported site, including the first hop of a cycle. */
+  /** A unique dependency at the reported site, including the first hop of a cycle or path. */
   readonly dependency: Dependency | undefined;
   /** The unique dependency only when its destination is the target of this finding. */
   readonly direct: Dependency | undefined;
@@ -64,12 +64,14 @@ export function createMessageFormatter(report: Report, input: Messages): (issue:
 
     const choices = edges.get(getSiteKey(issue)) ?? [];
     const dependency = choices.length === 1 ? choices[0] : undefined;
+    const external = "steps" in issue && issue.steps.at(-1)?.resolution === "external";
     const context: MessageContext<Code> = {
       issue,
       from: sources.get(issue.file),
-      to: issue.target ? sources.get(issue.target) : undefined,
+      to: issue.target && !external ? sources.get(issue.target) : undefined,
       dependency,
-      direct: issue.target && dependency?.target === issue.target ? dependency : undefined,
+      direct:
+        issue.target && dependency?.target === issue.target && !external ? dependency : undefined,
       ambiguous: choices.length > 1,
     };
     const result = advice(structuredClone(context));

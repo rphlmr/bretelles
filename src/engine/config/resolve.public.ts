@@ -55,6 +55,7 @@ function mergeRules(base: Rules | undefined, local: Rules): Rules {
       ...new Set([...(base.explicitMembers ?? []), ...(local.explicitMembers ?? [])]),
     ],
     registries: [...(base.registries ?? []), ...(local.registries ?? [])],
+    reachableImports: [...(local.reachableImports ?? []), ...(base.reachableImports ?? [])],
   };
 }
 
@@ -121,6 +122,7 @@ function resolveConfig(layers: ReturnType<typeof orderedLayers>): Policy {
     moduleChecks,
     rulesFor: createRuleLookup(rules, overrides),
     registries: rules?.registries,
+    reachableImports: rules?.reachableImports,
     restrictions,
   };
 }

@@ -8,7 +8,7 @@ import type {
   Report,
   Source,
 } from "../engine/model/contract.ts";
-import { issueCodes } from "../engine/model/contract.ts";
+import { issueCodes, traversalModes } from "../engine/model/contract.ts";
 
 const PathSchema = z.string().min(1);
 const PhaseSchema = z.enum(["runtime", "type"]);
@@ -28,7 +28,7 @@ const ImportSchema = z
 const FindingSchema = z
   .strictObject({
     code: z.union([
-      CodeSchema.exclude(["file_cycle", "owner_cycle"]),
+      CodeSchema.exclude(["file_cycle", "owner_cycle", "restricted_path"]),
       z.literal("generated_import"),
     ]),
     file: PathSchema,
@@ -58,7 +58,18 @@ const OwnerCycleSchema = FileCycleSchema.extend({
   via: z.array(PathSchema).readonly().exactOptional(),
 });
 
+// A change of witness alone neither grants nor retires a path allowance.
+const ReachablePathSchema = z.strictObject({
+  code: z.literal("restricted_path"),
+  file: PathSchema,
+  ruleId: z.string().regex(/\S/),
+  target: PathSchema,
+  traversal: z.enum(traversalModes),
+  external: z.boolean(),
+});
+
 const EntrySchema = z.union([
+  ReachablePathSchema.readonly(),
   FileCycleSchema.readonly(),
   OwnerCycleSchema.readonly(),
   FindingSchema,

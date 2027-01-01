@@ -3,6 +3,7 @@ import type { CheckedModule, Policy } from "./rules/contract.ts";
 import { checkCycles } from "./cycles/check.public.ts";
 import { checkImport, checkModule } from "./ownership/check.public.ts";
 import { checkRegistries, checkRestriction, checkSource } from "./rules/check.public.ts";
+import { checkReachableImports } from "./rules/reachability.public.ts";
 
 interface Analysis extends ProjectGraph {
   readonly modules: ReadonlyMap<string, CheckedModule>;
@@ -104,6 +105,10 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
   }
 
   const graph = { sources, modules, selected, ...capture };
+  if (conventions.reachableImports?.length) {
+    for (const issue of checkReachableImports(graph, conventions.reachableImports))
+      issues.push(issue);
+  }
 
   if (conventions.registries) {
     issues.push(...checkRegistries(graph, conventions.registries));

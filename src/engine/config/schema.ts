@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ImportContext } from "../model/contract.ts";
-import { dynamicImportKinds, publicTypeAliasPolicies } from "../model/contract.ts";
+import { dynamicImportKinds, publicTypeAliasPolicies, traversalModes } from "../model/contract.ts";
 import { isSource } from "../ownership/contract.ts";
 import {
   handleInvalidFields,
@@ -230,6 +230,19 @@ const FileRulesSchema = z.strictObject({
     .exactOptional(),
 });
 const RulesSchema = FileRulesSchema.extend({
+  reachableImports: z
+    .array(
+      z
+        .strictObject({
+          ruleId: TextSchema,
+          from: FromSchema,
+          target: ImportMatchSchema.shape.target,
+          traversal: z.enum(traversalModes),
+          message: TextSchema,
+        })
+        .transform(identifyCallbacks),
+    )
+    .exactOptional(),
   registries: z
     .array(
       ImportMatchSchema.extend({

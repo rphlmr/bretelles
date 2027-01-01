@@ -1,0 +1,132 @@
+import type { Dependency, Issue, ProjectGraph } from "../model/contract.ts";
+import { matchesTarget, type ReachableImportRule } from "./contract.ts";
+
+function compare(a: string, b: string) {
+  return a < b ? -1 : a === b ? 0 : 1;
+}
+
+// Break equal-length ties without depending on directory enumeration, import order or locale.
+function compareImports(a: Dependency, b: Dependency) {
+  return (
+    compare(a.target ?? a.specifier, b.target ?? b.specifier) ||
+    a.line - b.line ||
+    a.column - b.column ||
+    compare(a.phase, b.phase) ||
+    compare(a.specifier, b.specifier)
+  );
+}
+
+type PathIssue = Extract<Issue, { code: "restricted_path" }>;
+
+function witness({
+  rule,
+  previous,
+  last,
+  selected,
+}: {
+  rule: ReachableImportRule;
+  previous: ReadonlyMap<string, Dependency | null>;
+  last: Dependency;
+  selected: ReadonlySet<string>;
+}): PathIssue | undefined {
+  const edges = [last];
+  let first = last;
+  let parent = previous.get(first.file);
+  while (parent) {
+    edges.push(parent);
+    first = parent;
+    parent = previous.get(first.file);
+  }
+  if (
+    !(last.target && selected.has(last.target)) &&
+    !edges.some((edge) => selected.has(edge.file))
+  ) {
+    return undefined;
+  }
+
+  edges.reverse();
+  const target = last.target ?? last.specifier;
+  return {
+    code: "restricted_path",
+    ruleId: rule.ruleId,
+    file: first.file,
+    line: first.line,
+    column: first.column,
+    target,
+    traversal: rule.traversal,
+    message: rule.message,
+    route: [...edges.map((edge) => edge.file), target],
+    steps: edges.map(({ line, column, specifier, phase, resolution }) => ({
+      line,
+      column,
+      specifier,
+      phase,
+      resolution,
+    })),
+  };
+}
+
+/** A terminal selector sees the actual importing module, independently of the chosen origin. */
+function terminalMatcher(graph: ProjectGraph, rule: ReachableImportRule) {
+  const decisions = new Map<Dependency, boolean>();
+  return function matches(dependency: Dependency) {
+    let value = decisions.get(dependency);
+    if (value === undefined) {
+      const from = graph.sources.get(dependency.file);
+      if (!from) throw new Error(`Missing source for ${dependency.file}.`);
+      const to = dependency.target ? (graph.sources.get(dependency.target) ?? null) : null;
+      value = matchesTarget(rule.target, Object.freeze({ from, to, dependency }));
+      decisions.set(dependency, value);
+    }
+    return value;
+  };
+}
+
+/** Walk the scanner's modules directly. Scope filters the canonical witness only after BFS. */
+export function* checkReachableImports(graph: ProjectGraph, rules: readonly ReachableImportRule[]) {
+  const ordered = new Map<string, readonly Dependency[]>();
+  function outgoing(file: string) {
+    let edges = ordered.get(file);
+    if (!edges) {
+      const imports = graph.modules.get(file)?.dependencies ?? [];
+      edges = imports.length > 1 ? imports.toSorted(compareImports) : imports;
+      ordered.set(file, edges);
+    }
+    return edges;
+  }
+
+  for (const rule of rules) {
+    const matches = terminalMatcher(graph, rule);
+    for (const source of graph.sources.values()) {
+      if (source.role === "test" || !rule.from(source)) continue;
+
+      // Map insertion order is a FIFO. One predecessor per module keeps long chains linear.
+      const previous = new Map<string, Dependency | null>([[source.file, null]]);
+      const reported = new Set<string>();
+      for (const file of previous.keys()) {
+        for (const edge of outgoing(file)) {
+          if (rule.traversal === "runtime" && edge.phase === "type") continue;
+          if (
+            edge.resolution !== "external" &&
+            edge.resolution !== "source" &&
+            edge.resolution !== "package_export"
+          )
+            continue;
+
+          // Another edge to a visited target may have a different terminal exception.
+          if (matches(edge)) {
+            const key = edge.target ? `file:${edge.target}` : `external:${edge.specifier}`;
+            if (!reported.has(key)) {
+              reported.add(key);
+              const issue = witness({ rule, previous, last: edge, selected: graph.selected });
+              if (issue) yield issue;
+            }
+          }
+          if (edge.target && graph.modules.has(edge.target) && !previous.has(edge.target)) {
+            previous.set(edge.target, edge);
+          }
+        }
+      }
+    }
+  }
+}

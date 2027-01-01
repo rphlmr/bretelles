@@ -40,7 +40,7 @@ function getFinding({
   selection,
   evidence,
 }: {
-  issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" }>;
+  issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" | "restricted_path" }>;
   binding?: ExportBinding;
   selection?: Selection;
   evidence: Evidence;
@@ -87,12 +87,19 @@ export function collectObservations(report: Report, evidence: Evidence): Observa
   const observations: Observation[] = [];
 
   for (const issue of report.issues) {
+    const { file, line, column } = issue;
+    const site = { file, line, column, issue };
+    if (issue.code === "restricted_path") {
+      const { code, ruleId, target, traversal, steps } = issue;
+      const external = steps.at(-1)?.resolution === "external";
+      observations.push({ ...site, entry: { code, file, ruleId, target, traversal, external } });
+      continue;
+    }
+    // Both cycle kinds are recorded per participating edge below.
     if (issue.route) {
       continue;
     }
 
-    const { file, line, column } = issue;
-    const site = { file, line, column, issue };
     const bindings = evidence.aliases.get(issue);
     const dependency = evidence.imports.get(issue);
     const matches =

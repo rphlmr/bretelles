@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
-import type { Discovery, Entry } from "../adoption/contract.ts";
+import type { Discovery, Entry, Observation } from "../adoption/contract.ts";
 import type { Dependency, Report } from "../engine/model/contract.ts";
 import type { SourceEdit } from "../engine/project/contract.ts";
 import { compareBaseline } from "../adoption/compare.public.ts";
+import { traversalModes } from "../engine/model/contract.ts";
 import { SourceFileSchema } from "./contract.ts";
 
 const RuleIdSchema = z.string().regex(/\S/);
@@ -27,6 +28,15 @@ const ImportSchema = z.union([
   }),
 ]);
 const SourceSchema = z.union([
+  z.strictObject({
+    code: z.literal("restricted_path"),
+    ruleId: RuleIdSchema,
+    target: z.string().min(1),
+    traversal: z.enum(traversalModes),
+    external: z.boolean().default(false),
+    /** Set when editing an intermediate module on the new or repaired path. */
+    origin: SourceFileSchema.exactOptional(),
+  }),
   z.strictObject({
     code: z.enum([
       "lint_disable",
@@ -129,11 +139,29 @@ function checkImport(edges: readonly Dependency[], expected: Edge) {
   return edge.specifier;
 }
 
+function includesEdit({ entry, issue }: Observation, file: string) {
+  return (
+    entry.code !== "restricted_path" ||
+    (issue?.code === "restricted_path" && issue.route.slice(0, -1).includes(file))
+  );
+}
+
 function matches(
   entry: Entry,
   expected: { file: string; finding: Finding; specifier?: string | undefined },
 ) {
   const { finding, file, specifier } = expected;
+  if (entry.code === "restricted_path" || finding.code === "restricted_path") {
+    return (
+      entry.code === "restricted_path" &&
+      finding.code === "restricted_path" &&
+      entry.file === (finding.origin ?? file) &&
+      entry.ruleId === finding.ruleId &&
+      entry.target === finding.target &&
+      entry.external === finding.external &&
+      entry.traversal === finding.traversal
+    );
+  }
   if (entry.file !== file || entry.code !== finding.code) {
     return false;
   }
@@ -155,6 +183,9 @@ function matches(
 
 function expectedFinding(finding: Finding, specifier: string | undefined) {
   const rule = "ruleId" in finding ? ` ${finding.ruleId}` : "";
+  if (finding.code === "restricted_path") {
+    return `[${finding.code}${rule}] on a ${finding.traversal} path from ${finding.origin ?? "the edited file"} to ${finding.target}`;
+  }
   const edge =
     "target" in finding
       ? ` on ${finding.phase} import ${JSON.stringify(specifier)} → ${finding.target}`
@@ -218,9 +249,13 @@ export function checkChange({
   if ("reject" in expect) {
     const finding = expect.reject;
     const specifier =
-      "target" in finding ? checkImport(addedImports(original, edited), finding) : undefined;
+      "phase" in finding ? checkImport(addedImports(original, edited), finding) : undefined;
     assert.ok(
-      added.some((entry) => matches(entry, { file, finding, specifier })),
+      result.added.some(
+        (observation) =>
+          includesEdit(observation, file) &&
+          matches(observation.entry, { file, finding, specifier }),
+      ),
       `Expected a new ${expectedFinding(finding, specifier)} in ${file}. Added ${summarize(added)}. Check the policy for this file in the project policy.`,
     );
     return;
@@ -228,7 +263,7 @@ export function checkChange({
 
   const finding = expect.repair;
   const specifier =
-    "target" in finding ? checkImport(addedImports(edited, original), finding) : undefined;
+    "phase" in finding ? checkImport(addedImports(edited, original), finding) : undefined;
   if ("resolvesTo" in expect) {
     checkImport(addedImports(original, edited), expect.resolvesTo);
   }
@@ -251,7 +286,10 @@ export function checkChange({
     "Restoring the original source must fail against the reduced baseline.",
   );
   assert.ok(
-    restored.added.some(({ entry }) => isDeepStrictEqual(entry, retired)),
+    restored.added.some(
+      (observation) =>
+        includesEdit(observation, file) && isDeepStrictEqual(observation.entry, retired),
+    ),
     "Expected the repaired occurrence to return.",
   );
 }

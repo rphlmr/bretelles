@@ -130,6 +130,7 @@ Start with DECISIONS.md beside this script, then edit project.ts.
 Before saving a baseline, try a repair with testAdoption in ADOPTION.md.`;
     console.log(`${intro}
 Paths limit the report while keeping the full graph.
+A path violation is shown when a selected file lies on its reported shortest path.
 
   --root DIRECTORY  Inspect this directory instead of the current one.
   --explain         Show each selected file's owner, visibility, wiring, usage and workspace.
@@ -200,7 +201,14 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
       ? undefined
       : (await import("./messages.public.ts")).createMessageFormatter(report, messagePolicy);
   // A single strict finding can represent bindings with different project advice.
-  const messages = new Map(issues.map((issue) => [issue, advice?.(issue) ?? issue.message]));
+  const messages = new Map(
+    issues.map((issue) => {
+      const message = advice?.(issue) ?? issue.message;
+      const route =
+        !values.json && issue.code === "restricted_path" ? `\n  ${issue.route.join(" → ")}` : "";
+      return [issue, message + route] as const;
+    }),
+  );
   if (adoption?.observations && advice) {
     for (const { issue } of adoption.observations) {
       if (issue && !messages.has(issue)) {
