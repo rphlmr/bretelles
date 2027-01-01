@@ -1,5 +1,14 @@
-import type { Evidence, Issue, ProjectGraph, Report, Review, Source } from "./model/contract.ts";
-import type { CheckedModule, Policy } from "./rules/contract.ts";
+import type {
+  Dependency,
+  Evidence,
+  Issue,
+  ProjectGraph,
+  Report,
+  Review,
+  Source,
+} from "./model/contract.ts";
+import { checkEffectCycles } from "./rules/react.public.ts";
+import type { CheckedModule, ImportRule, Policy } from "./rules/contract.ts";
 import { checkCycles } from "./cycles/check.public.ts";
 import { checkImport, checkModule } from "./ownership/check.public.ts";
 import { checkRegistries, checkRestriction, checkSource } from "./rules/check.public.ts";
@@ -68,6 +77,8 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
       }
     }
 
+    const feedback = facts.syntax?.effectCycles;
+    const rejected = feedback?.length ? new Map<Dependency, ImportRule>() : undefined;
     let previousExternal: Issue | null = null;
     for (const dependency of facts.dependencies) {
       const to = dependency.target ? (sources.get(dependency.target) ?? null) : null;
@@ -79,7 +90,14 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
       const context = Object.freeze({ from, to, dependency });
       const boundary = checkImport(context, conventions.allowWiring);
       const issue: Issue | null = rules?.imports
-        ? checkRestriction({ context, rules: rules.imports, boundary, evidence, previousExternal })
+        ? checkRestriction({
+            context,
+            rules: rules.imports,
+            boundary,
+            evidence,
+            previousExternal,
+            rejected,
+          })
         : boundary;
       previousExternal = dependency.resolution === "external" ? issue : null;
 
@@ -102,6 +120,12 @@ export function analyze({ sources, modules, selected, conventions, evidence }: A
           issues.push(violation);
           evidence?.imports.set(violation, dependency);
         }
+      }
+    }
+    if (feedback && rejected) {
+      for (const finding of checkEffectCycles(feedback, rejected)) {
+        if (finding.confidence === "high") issues.push(finding);
+        else reviews.push(finding);
       }
     }
   }

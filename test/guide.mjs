@@ -148,7 +148,17 @@ export async function checkGuide(t, cwd) {
         "src/features/orders/machine.ts",
         'export function load(force?: boolean) { return fetch("/"); }',
       );
-      put("src/renderer/quote.tsx", 'import { useEffect } from "react";');
+      put(
+        "src/renderer/quote.tsx",
+        [
+          'import { useEffect, useState } from "react";',
+          "export function Quote() {",
+          "  const [price, setPrice] = useState(0);",
+          "  useEffect(() => setPrice(price + 1), [price]);",
+          "  return <output>{price}</output>;",
+          "}",
+        ].join("\n"),
+      );
       assert.deepEqual(
         issues(1)
           .map((item) => item.ruleId ?? item.code)
@@ -156,7 +166,7 @@ export async function checkGuide(t, cwd) {
         [
           "named_options",
           "private_import",
-          "react/no-product-effects",
+          "react/effect-cycle",
           "restricted_jsx",
           "workflow/api",
           "workflow/effects",
@@ -164,6 +174,30 @@ export async function checkGuide(t, cwd) {
       );
     },
   );
+
+  await t.test("the strict React example still checks feedback in an approved adapter", () => {
+    const { put, issues, typecheck } = application(cwd, "strict-react");
+    const [policy] = snippets(guides.react.markdown, "Reserve effects for adapters");
+    put("bretelles.config.ts", policy);
+    typecheck("bretelles.config.ts");
+    const clock = [
+      'import { useState, useEffect } from "react";',
+      "export function useClock() {",
+      "  const [tick, setTick] = useState(0);",
+      "  useEffect(() => setTick(tick + 1), [tick]);",
+      "  return tick;",
+      "}",
+    ].join("\n");
+    put("src/clock/binding.ts", clock);
+    put("src/page.ts", clock);
+    assert.deepEqual(
+      issues(1).map(({ file, ruleId }) => [file, ruleId]),
+      [
+        ["src/clock/binding.ts", "react/effect-cycle"],
+        ["src/page.ts", "react/no-product-effects"],
+      ],
+    );
+  });
 
   await t.test("the caller test catches a copied price at the discount threshold", () => {
     const { put, run, issues, test, typecheck } = application(cwd, "pricing");

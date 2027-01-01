@@ -10,7 +10,13 @@ import { assertRecord, DirectoriesSchema } from "./definitions/contract.ts";
 
 type Options = Pick<
   Rules,
-  "maxParameters" | "namedOptions" | "reviewInterface" | "explicitMembers" | "kebabCase" | "noJsx"
+  | "maxParameters"
+  | "namedOptions"
+  | "reviewInterface"
+  | "explicitMembers"
+  | "kebabCase"
+  | "noJsx"
+  | "effectCycles"
 >;
 const settings = Symbol("source checks");
 export interface SourceCheck {

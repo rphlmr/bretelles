@@ -16,7 +16,7 @@ if (command === "presets") {
     console.log("Usage: bretelles init [--headless] [--react]");
     console.log("  --headless  Keep business operations in src/features and UI code in hosts.");
     console.log(
-      "  --react     Restrict product effects in React code. Combine with --headless if needed.",
+      "  --react     Check React effect feedback cycles. Combine with --headless if needed.",
     );
   } else if (args.length !== Number(react) + Number(headless)) {
     console.error("Usage: bretelles init [--headless] [--react]");
@@ -38,6 +38,11 @@ if (command === "presets") {
             "// A workflow.public.ts entry marks a workflow. See node_modules/bretelles/PRESETS.md.",
             'const under = "src/features";',
             "",
+          ]
+        : []),
+      ...(react
+        ? [
+            '// react() checks effect feedback. Use react({ effects: "forbid" }) to restrict imports.',
           ]
         : []),
       "export default defineProject({",

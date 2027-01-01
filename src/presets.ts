@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { explicitMembers } from "./contracts.ts";
-import { DirectoriesSchema } from "./definitions/contract.ts";
+import {
+  DirectoriesSchema,
+  FileSelectorSchema,
+  type FileSelector,
+} from "./definitions/contract.ts";
 import { defineRules } from "./definitions/rules.public.ts";
 import { files, imports } from "./definitions/selectors.public.ts";
 import { isSynchronous, parseDefinition } from "./engine/config/validation.public.ts";
 import { kebabCasePaths } from "./paths.ts";
 import { definePreset } from "./plugins.ts";
-import { noJsx, noProductEffects } from "./react.ts";
+import { effectCycles, noJsx, noProductEffects } from "./react.ts";
 import { maxParameters, namedOptions } from "./signatures.ts";
 
 export { electronIpc, type ElectronIpcOptions } from "./presets/electron.public.ts";
@@ -81,7 +85,35 @@ export function headlessFeatures(options: HeadlessFeaturesOptions = {}) {
   });
 }
 
-/** Forbid product effect hooks and opaque React runtime imports. Scope with from to exclude adapters. */
-export function react(options?: Parameters<typeof noProductEffects>[0]) {
-  return definePreset({ rules: [noProductEffects(options)] });
+export type ReactOptions = {
+  /** Check feedback in all files by default, including adapters. */
+  readonly detectCycles?: boolean | FileSelector;
+} & (
+  | { readonly effects: "allow"; readonly from?: never }
+  | {
+      /** Reserve effect imports for adapters. By default the preset only checks feedback. */
+      readonly effects?: "forbid";
+      /** Restrict imports in these files. Supplying from alone opts into the ban. */
+      readonly from?: FileSelector;
+    }
+);
+
+const ReactSchema = z.strictObject({
+  effects: z.enum(["allow", "forbid"]).exactOptional(),
+  from: FileSelectorSchema.exactOptional(),
+  detectCycles: z.union([z.boolean(), FileSelectorSchema]).exactOptional(),
+});
+
+/** Detect state feedback in React effects. The separate import restriction is opt-in. */
+export function react(options: ReactOptions = {}) {
+  const { effects, from, detectCycles = true } = parseDefinition(ReactSchema, options);
+  if (from && effects === "allow") {
+    throw new Error(
+      "Use from to restrict effect imports or detectCycles to scope cycle detection.",
+    );
+  }
+  const rules = [];
+  if (effects === "forbid" || from) rules.push(noProductEffects(from ? { from } : {}));
+  if (detectCycles) rules.push(effectCycles(detectCycles === true ? {} : { from: detectCycles }));
+  return definePreset({ rules });
 }

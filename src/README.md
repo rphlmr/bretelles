@@ -258,7 +258,8 @@ export. Add a rule only if it expresses a separate restriction.
 
 ## React product code
 
-For projects using the automatic JSX runtime, adapt [the React example](examples/react.ts)
+The packaged [React preset](../PRESETS.md#react) checks effect feedback by default.
+For a strict import policy, adapt [the standalone example](examples/react.ts)
 to your product roots. It covers every scanned file. For a reviewed adapter
 replace `anyFile` with `files({ except: ["src/platform/map-widget.tsx"] })`
 and test that exact exception. Import `react` from `"./examples/react.ts"` in `project.ts`

@@ -1,5 +1,7 @@
 import type {
   Conventions,
+  Dependency,
+  EffectStep,
   ImportContext,
   Location,
   ModuleConventions,
@@ -84,6 +86,8 @@ export interface Rules {
   readonly namedOptions?: boolean;
   /** Select sources in which JSX expressions are forbidden. */
   readonly noJsx?: SourceFilter;
+  /** Check React effects for feedback into local state. */
+  readonly effectCycles?: SourceFilter;
   /** Include function types in these interfaces in the non-blocking review list. */
   readonly reviewInterface?: (name: string, kind: Signature["kind"]) => boolean;
   /** Computed marker names that identify objects requiring explicit, lower camel case members. */
@@ -112,6 +116,7 @@ export interface SyntaxRequest {
   readonly maxParameters: number | undefined;
   readonly namedOptions: boolean;
   readonly noJsx: boolean;
+  readonly effectCycles: boolean;
   readonly comments: boolean;
 }
 
@@ -131,10 +136,37 @@ export interface Signature extends Location {
   } | null;
 }
 
+export interface StateWrite extends Pick<EffectStep, "update" | "via" | "nextState"> {
+  /** A copy or arithmetic change only propagates changes to its actual operand. */
+  readonly input?: string;
+}
+
+export function isDeferred({ kind }: EffectStep["via"][number]) {
+  return kind !== "call";
+}
+
+export interface Effect {
+  readonly origin: Dependency;
+  readonly member: string;
+  readonly site: EffectStep["effect"];
+  readonly inputs: ReadonlySet<string>;
+  readonly fresh: string | undefined;
+  readonly everyRender: boolean;
+  readonly writes: readonly StateWrite[];
+  /** Synchronously targeted states, including replacements that can bail out. */
+  readonly written: ReadonlySet<string>;
+}
+
+export interface EffectGraph {
+  readonly component: string;
+  readonly effects: readonly Effect[];
+}
+
 /** No compiler nodes, source text or symbol tables survive the scan. */
 export interface SyntaxFacts {
   /** Present only when this file was checked for JSX. */
   readonly jsx?: readonly Location[];
+  readonly effectCycles?: readonly EffectGraph[];
   readonly globals: readonly (Location & { readonly name: string })[];
   readonly comments: readonly Location[];
   readonly signatures: readonly Signature[];

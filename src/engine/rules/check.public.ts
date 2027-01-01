@@ -1,6 +1,7 @@
 import { matchesTarget } from "./contract.ts";
 import type {
   BoundaryIssue,
+  Dependency,
   Evidence,
   ImportContext,
   Issue,
@@ -53,6 +54,7 @@ export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | 
   const maxParameters = rules.maxParameters === false ? undefined : rules.maxParameters;
   const namedOptions = checksNamedOptions(source, rules);
   const noJsx = rules.noJsx?.(source) ?? false;
+  const effectCycles = rules.effectCycles?.(source) ?? false;
 
   if (
     !globals.length &&
@@ -60,7 +62,8 @@ export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | 
     !comments &&
     maxParameters === undefined &&
     !namedOptions &&
-    !noJsx
+    !noJsx &&
+    !effectCycles
   ) {
     return undefined;
   }
@@ -72,6 +75,7 @@ export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | 
     maxParameters,
     namedOptions,
     noJsx,
+    effectCycles,
   };
 }
 
@@ -119,16 +123,20 @@ export function checkRestriction({
   boundary,
   evidence,
   previousExternal,
+  rejected,
 }: {
   readonly evidence?: Evidence | undefined;
   readonly context: ImportContext;
   readonly rules: readonly ImportRule[];
   readonly boundary: BoundaryIssue | null;
   readonly previousExternal: Issue | null;
+  /** The rule that supplied the displayed diagnostic, without evaluating selectors again. */
+  readonly rejected?: Map<Dependency, ImportRule> | undefined;
 }): Issue | null {
   const { dependency } = context;
   const { file, line, column, target, specifier } = dependency;
   function diagnostic(rule: ImportRule) {
+    if (rejected && !rejected.has(dependency)) rejected.set(dependency, rule);
     const message = typeof rule.message === "string" ? rule.message : rule.message(context);
     return {
       file,
@@ -346,6 +354,7 @@ export function checkSource({
     if (typeof rules.maxParameters === "number") coding.maxParameters++;
     if (checksNamedOptions(source, rules)) coding.namedOptions++;
     if (syntax?.jsx) coding.noJsx++;
+    if (syntax?.effectCycles) coding.effectCycles++;
     if (rules.explicitMembers?.length) coding.explicitMembers++;
   }
 

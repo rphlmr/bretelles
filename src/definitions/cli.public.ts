@@ -7,6 +7,7 @@ import type { Architecture } from "../engine/config/contract.ts";
 import type { Dependency, Issue, Review, Source } from "../engine/model/contract.ts";
 import type { Project } from "./project.public.ts";
 import type { Messages } from "./messages.public.ts";
+import { formatEffectPath } from "../engine/rules/react.public.ts";
 
 export interface CheckerOptions {
   readonly configName?: string;
@@ -223,7 +224,7 @@ async function run(options: CheckerOptions) {
        bretelles presets [name | extend] [--json]
        bretelles check [options] [path ...]
 
-Use init --headless for UI-independent features in src/features. Add --react for React effects.
+Use init --headless for UI-independent features in src/features. Add --react to check effect feedback cycles.
 Configure shared presets and project-specific rules in ${options.configName}.
 Choose forbid-import for direct imports and forbid-reachable-import for dependency paths.
 Use forbid-file to reject sources outside the team's declared folders.
@@ -319,8 +320,13 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
   const messages = new Map(
     issues.map((issue) => {
       const message = advice?.(issue) ?? issue.message;
-      const route =
-        !values.json && issue.code === "restricted_path" ? `\n  ${issue.route.join(" → ")}` : "";
+      const route = values.json
+        ? ""
+        : issue.code === "effect_cycle"
+          ? `\n  ${formatEffectPath(issue)}`
+          : issue.code === "restricted_path"
+            ? `\n  ${issue.route.join(" → ")}`
+            : "";
       return [issue, message + route] as const;
     }),
   );
@@ -392,17 +398,24 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
     }
 
     let loads = 0;
+    let feedback = 0;
     for (const review of reviews) {
       if (review.code === "dynamic_import") {
         loads++;
+      } else if (review.code === "effect_cycle") {
+        feedback++;
       } else if (compact && !values.details) {
         continue;
       }
 
+      const message =
+        review.code === "effect_cycle"
+          ? `${review.message}\n  ${formatEffectPath(review)}`
+          : review.message;
       console.log(
         compact
-          ? `${review.file}:${review.line} [review] ${review.message}`
-          : `Review: ${formatIssue(review, review.message)}`,
+          ? `${review.file}:${review.line} [review] ${message}`
+          : `Review: ${formatIssue(review, message)}`,
       );
     }
 
@@ -410,10 +423,12 @@ Exit codes: 0 successful, 1 violations or stale baseline, 2 incomplete scan or i
       return adoption.exit;
     }
 
-    const pending = loads ? ` ${formatCount(loads, "computed load")} for review.` : "";
+    const pending =
+      (loads ? ` ${formatCount(loads, "computed load")} for review.` : "") +
+      (feedback ? ` ${formatCount(feedback, "effect cycle")} for review.` : "");
     if (compact) {
       console.log(
-        `Checked ${selected.length}/${files} source files. ${formatCount(issues.length, "issue")}.${pending} ${formatCount(reviews.length - loads, "signature")} for review (--details).`,
+        `Checked ${selected.length}/${files} source files. ${formatCount(issues.length, "issue")}.${pending} ${formatCount(reviews.length - loads - feedback, "signature")} for review (--details).`,
       );
     } else {
       const summary = `Checked ${formatCount(files, "file")} and ${formatCount(dependencies.length, "import")}.`;

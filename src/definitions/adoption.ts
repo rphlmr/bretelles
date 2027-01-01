@@ -7,6 +7,7 @@ import type { Dependency, Report } from "../engine/model/contract.ts";
 import type { SourceEdit } from "../engine/project/contract.ts";
 import { compareBaseline } from "../adoption/compare.public.ts";
 import { traversalModes } from "../engine/model/contract.ts";
+import { effectSubject } from "../engine/rules/react.public.ts";
 import { SourceFileSchema } from "./contract.ts";
 
 const RuleIdSchema = z.string().regex(/\S/);
@@ -47,6 +48,7 @@ const SourceSchema = z.union([
     ]),
   }),
   z.strictObject({ code: z.literal("restricted_global"), ruleId: RuleIdSchema }),
+  z.strictObject({ code: z.literal("effect_cycle"), ruleId: z.literal("react/effect-cycle") }),
 ]);
 const CheckSchema = z.union([
   z.strictObject({ allow: EdgeSchema }),
@@ -209,7 +211,11 @@ function summarize(entries: readonly Entry[]) {
 /** A shorter import or a deleted directive can shift an unrelated review. Keep its multiplicity. */
 function reviewSubjects(report: Report) {
   return report.reviews
-    .map(({ line: _line, column: _column, ...subject }) => JSON.stringify(subject))
+    .map(({ line: _line, column: _column, ...subject }) =>
+      JSON.stringify(
+        subject.code === "effect_cycle" ? [subject.file, effectSubject(subject)] : subject,
+      ),
+    )
     .toSorted();
 }
 

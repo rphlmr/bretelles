@@ -22,7 +22,7 @@ const entry = {
     'import type { Order } from "./contract.js"; export function list(orders: Order[]) { return orders; }',
 };
 
-testProject(defineProject({ presets: [headlessFeatures(), react()] }), {
+testProject(defineProject({ presets: [headlessFeatures(), react({ effects: "forbid" })] }), {
   name: "the CLI and renderer share an operation without bringing the UI into the feature",
   valid: [
     {

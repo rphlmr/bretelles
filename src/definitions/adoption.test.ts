@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 
 import { makeProject, makeWorkspace } from "../../test/project/fixture.ts";
 import { runtime } from "../examples/runtime.ts";
+import { react } from "../presets.ts";
 import { checkChange, sourceEdit } from "./adoption.ts";
 import { inspectInventory } from "./inspection.ts";
 import { defineProject, type Project } from "./project.public.ts";
@@ -279,6 +280,48 @@ await describe("checking a policy against the checkout", async () => {
         expect: { reject: { code, target: `src/${path}.ts`, phase: "runtime" } },
       });
     }
+  });
+
+  await it("checks a feedback repair even when it shifts an unrelated promise review", () => {
+    const increment = "useEffect(() => setCount(count + 1), [count]);";
+    const source = [
+      'import { useState, useEffect } from "react";',
+      "export function Panel() {",
+      "  const [count, setCount] = useState(0);",
+      "  const [rows, setRows] = useState([]);",
+      increment,
+      "  useEffect(() => { load().then(setRows); }, [rows]);",
+      "  return null;",
+      "}",
+    ].join("\n");
+    using app = makeProject({ [client]: source });
+    const probe = checkout(app.root, defineProject({ presets: [react()] }));
+    const finding = { code: "effect_cycle", ruleId: "react/effect-cycle" } as const;
+    const result = probe({
+      file: client,
+      replace: [`${increment}\n`, ""],
+      expect: { repair: finding },
+    });
+    assert.equal(result.report.reviews[0]?.line, 5);
+    assert.equal(result.report.issues.length, 0);
+    probe({
+      file: client,
+      append:
+        "function useOther() { const [x, setX] = useState(0); useEffect(() => setX(x + 1), [x]); }",
+      expect: { reject: finding },
+    });
+    assert.throws(
+      () =>
+        probe({
+          file: client,
+          replace: [
+            `${increment}\n  useEffect(() => { load()`,
+            "  useEffect(() => { otherRequest()",
+          ],
+          expect: { repair: finding },
+        }),
+      /Unexpected change to manual reviews/,
+    );
   });
 
   await it("uses the installed workspace export and rejects a direct path into the same package", () => {
