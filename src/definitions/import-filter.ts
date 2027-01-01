@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { ImportSelector } from "./contract.ts";
 import type { ImportContext } from "../engine/model/contract.ts";
-import { describeSelector } from "./selector-info.ts";
+import { describeSelector, selectorInfo } from "./selector-info.ts";
 import { isSynchronous } from "../engine/config/validation.public.ts";
 import {
   DirectoriesSchema,
@@ -176,6 +176,22 @@ export function compileImportFilter(input: z.output<typeof ImportFilterSchema>):
   const matches = clause(input);
   const alternatives = input.anyOf?.map(term);
   const exceptions = input.except?.map(term);
+  // Only positive clauses describe intended destinations. An exception may be absent.
+  const targets = new Set<string>();
+  let resolvedPackages = false;
+  for (const option of [input, ...(input.anyOf ?? [])]) {
+    if (typeof option === "function") {
+      const info = selectorInfo(option);
+      resolvedPackages ||= !!info?.resolvedPackages;
+      for (const file of info?.targetFiles ?? []) targets.add(file);
+    } else {
+      resolvedPackages ||= !!option.resolvedPackages;
+      if (typeof option.to === "string") targets.add(option.to);
+      else if (option.to) {
+        for (const file of selectorInfo(option.to)?.only ?? []) targets.add(file);
+      }
+    }
+  }
 
   function check(context: ImportContext, excepted?: () => void) {
     if (!matches(context) || (alternatives && !alternatives.some((match) => match(context))))
@@ -186,6 +202,8 @@ export function compileImportFilter(input: z.output<typeof ImportFilterSchema>):
   }
   return describeSelector((context: ImportContext) => check(context), {
     criteria: input,
+    ...(targets.size && { targetFiles: [...targets] }),
+    ...(resolvedPackages && { resolvedPackages: true }),
     ...(exceptions && { observe: check }),
   });
 }

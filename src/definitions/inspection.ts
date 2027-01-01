@@ -108,6 +108,7 @@ export function inspectInventory({
     ...(mode === "discover" && { discovery: { uncheckedLint: 0, firstUnchecked: null } }),
     cycles: [],
     imports: new Map(),
+    packages: { rules: new Set(), inlineTypes: new Map() },
     aliases: new Map(),
     outputs: new Map(),
     restricted: new Map(),

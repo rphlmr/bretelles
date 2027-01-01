@@ -123,13 +123,15 @@ function registeredRules(
   {
     binding,
     coverage,
+    packageRules,
   }: {
     binding: Binding | undefined;
     coverage: ReturnType<typeof createCoverage> | undefined;
+    packageRules: Set<string> | undefined;
   },
 ) {
   const { rules, options, localCount } = collect(groups);
-  const checks = compileRules(rules, coverage && { coverage, localCount });
+  const checks = compileRules(rules, { coverage, localCount, packageRules });
 
   if (binding && !rules.some((group) => group[binding.id] === binding.rule)) {
     throw new Error(
@@ -180,7 +182,11 @@ function prepareProject(project: ProjectDefinition) {
     context: Context & Pick<Scan, "scope">,
     { binding, evidence, edit, coverage }: Request,
   ) {
-    const inspection = { binding, coverage: coverage && createCoverage(coverage) };
+    const inspection = {
+      binding,
+      coverage: coverage && createCoverage(coverage),
+      packageRules: evidence?.packages?.rules,
+    };
     const fixed = typeof rules === "function" ? {} : registeredRules(rules, inspection);
     const sources = git
       ? listGitFiles({

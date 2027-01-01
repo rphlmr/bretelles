@@ -157,8 +157,10 @@ without running more project code. A public entry is a candidate to inspect.
 Use the team's message to choose the intended entry.
 
 With `--json`, read `coverage` in either command. `--discover` and
-`project.discover().coverage` give project-wide counts, missing exact paths
-and marked owners. `--explain` adds the status of each selected file. A rule
+`project.discover().coverage` give project-wide counts and marked owners.
+Check `missing` for absent callers or registries and `missingTargets` for
+absent files named by `imports({ to })`. An eligible caller can have a stale
+target after a rename. `--explain` adds the status of each selected file. A rule
 with zero eligible files may have a typo or describe future code. Use
 [a policy test](PRESETS.md#turn-a-team-decision-into-a-check) to require a real caller.
 

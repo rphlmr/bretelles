@@ -436,8 +436,10 @@ selected members. `report.selected` holds the normalized paths in scope.
   and check them with `--trace-imports`. Validate bundler-only aliases separately.
 - Literal imports, re-exports, import types and direct `require()` calls are
   checked. A local function named `require` is ignored. A local `require` created
-  directly with `createRequire` from `node:module` or `module` is recognized
-  through named, default and namespace imports. Computed module names are reported. Runtime loading, arbitrary
+  with `createRequire` from `node:module` or `module` is recognized through
+  named, default and namespace imports and local `const` aliases. Node loaders
+  use their own base without TypeScript `paths`. Computed module names are reported.
+  Runtime loading, arbitrary
   value flow and wrapper semantics need additional tests.
 - Global checks follow initializers within a file. Registry checks verify
   import edges. Keep tests for runtime registration, cancellation, permissions

@@ -39,6 +39,13 @@ function readOptions(api: API, config: string | null): RawCompilerOptions {
   };
 }
 
+// The pinned TS resolver supports a declaration-free view of the same compiler options.
+// Always check the returned extension before trusting it as an implementation.
+function implementationResolver(api: API, options: RawCompilerOptions) {
+  const runtime = { ...options, noDtsResolution: true };
+  return api.createModuleResolver(runtime);
+}
+
 interface ReadInput {
   readonly project: Project;
   readonly api: API;
@@ -75,6 +82,16 @@ export function readModules({
     ? api.createSnapshot({ fileSystem: createFileSystemLayer(project.runtimeManifests) })
     : undefined;
 
+  // Node's loader does not apply the importing project's TS paths or bundler conditions.
+  const nodeOptions = { module: ModuleKind.NodeNext, allowJs: true, types: [] };
+  using nodeResolver = api.createModuleResolver(nodeOptions);
+  using nodeImplementation = implementationResolver(api, nodeOptions);
+  const node = {
+    options: nodeOptions,
+    resolver: nodeResolver,
+    lookupImplementation: createModuleLookup(nodeImplementation),
+  };
+
   for (const [config, files] of grouped) {
     signal?.throwIfAborted();
     const options = readOptions(api, config);
@@ -86,10 +103,7 @@ export function readModules({
     const [program] = disk.operation.createdPrograms;
     if (!program) throw new Error("Cannot create the TypeScript program for the project.");
     using resolver = api.createModuleResolver(options);
-    // The pinned TS resolver supports a declaration-free view of the same compiler options.
-    // Always check the returned extension before trusting it as an implementation.
-    const implementationOptions = { ...options, noDtsResolution: true };
-    using implementationResolver = api.createModuleResolver(implementationOptions);
+    using implementation = implementationResolver(api, options);
     using packageResolver = api.createModuleResolver({
       ...options,
       paths: undefined,
@@ -103,13 +117,14 @@ export function readModules({
     const compiler = {
       api,
       project,
+      node,
       program,
       signal,
       sources,
       resolver,
       packageResolver,
       lookupExport: createModuleLookup(packageResolver),
-      lookupImplementation: createModuleLookup(implementationResolver, disk),
+      lookupImplementation: createModuleLookup(implementation, disk),
       options,
       runtime,
     };

@@ -74,7 +74,7 @@ export function inspectDeclarations(input: Options): DeclarationLeak[] {
     localFile(root, file);
   }
 
-  const graph = readDeclarations(root, entries);
+  const { graph, checkPublished } = readDeclarations(root, entries);
   for (const file of graph.keys()) {
     localFile(root, file);
   }
@@ -107,6 +107,8 @@ export function inspectDeclarations(input: Options): DeclarationLeak[] {
     }
   }
 
+  // Keep the actionable import route when the declaration is already known to leak.
+  if (allowed && leaks.length === 0) checkPublished(options.allowPackages.length > 0);
   return leaks;
 }
 

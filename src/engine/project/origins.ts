@@ -4,6 +4,20 @@ import * as ts from "typescript/ast";
 import type { Phase } from "../model/contract.ts";
 import type { ExportsInput, Origin } from "./adapter.ts";
 
+export function unwrap(expression: ts.Expression): ts.Expression {
+  let node = expression;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertion(node) ||
+    ts.isSatisfiesExpression(node)
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
+
 /** Resolve a direct named import, distinguishing global names from local lookalikes. */
 export function getCalleeOrigin(callee: ts.Identifier, checker: Checker) {
   const symbol = checker.getSymbolAtLocation(callee);
@@ -38,9 +52,9 @@ export function getCalleeOrigin(callee: ts.Identifier, checker: Checker) {
 }
 
 /** Enumerate the identifiers introduced by a declaration, including nested destructuring. */
-export function* getNames(binding: ts.BindingName): Generator<string> {
+export function* getNames(binding: ts.BindingName): Generator<ts.Identifier> {
   if (ts.isIdentifier(binding)) {
-    yield binding.text;
+    yield binding;
     return;
   }
 
@@ -52,19 +66,33 @@ export function* getNames(binding: ts.BindingName): Generator<string> {
 }
 
 /** Resolve literal property names without evaluating computed expressions. */
-export function getPropertyKey(key: ts.Node): string | null {
-  if (ts.isComputedPropertyName(key) && ts.isStringLiteralLikeNode(key.expression)) {
-    return key.expression.text;
+export function getPropertyKey(key: ts.Node, constant = unwrap): string | null {
+  if (ts.isComputedPropertyName(key)) {
+    const value = constant(key.expression);
+    return ts.isStringLiteralLikeNode(value) ? value.text : null;
   }
 
   return ts.isIdentifier(key) || ts.isStringLiteralLikeNode(key) ? key.text : null;
 }
 
-function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
+function getLocalBindings(source: ts.SourceFile) {
   const types = new Map<string, ts.TypeNode | null>();
   const values = new Map<string, ts.Expression | null>();
   const members = new Map<string, string>();
   const indirect = new Set<string>();
+
+  /** Follow only whole const bindings. No property reads or calls. */
+  function resolveConstant(expression: ts.Expression) {
+    let node = unwrap(expression);
+    const seen = new Set<string>();
+    while (ts.isIdentifier(node) && !seen.has(node.text)) {
+      const value = values.get(node.text);
+      if (!value || indirect.has(node.text) || members.has(node.text)) break;
+      seen.add(node.text);
+      node = unwrap(value);
+    }
+    return node;
+  }
 
   for (const statement of source.statements) {
     // A type import and a local function can legally share a name, as can a value and a local interface.
@@ -81,7 +109,7 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
     }
 
     for (const item of statement.declarationList.declarations) {
-      for (const name of getNames(item.name)) {
+      for (const { text: name } of getNames(item.name)) {
         values.set(name, item.initializer ?? null);
         if (
           !(statement.declarationList.flags & ts.NodeFlags.Const) ||
@@ -91,12 +119,8 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
         }
       }
 
-      // Direct require() calls have no import specifier to retain the selected member.
-      if (
-        !item.initializer ||
-        !edges.has(item.initializer) ||
-        !ts.isObjectBindingPattern(item.name)
-      ) {
+      // Namespace, await import() and require() destructuring all select a member.
+      if (!item.initializer || !ts.isObjectBindingPattern(item.name)) {
         continue;
       }
 
@@ -105,7 +129,7 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
           continue;
         }
 
-        const key = getPropertyKey(element.propertyName ?? element.name);
+        const key = getPropertyKey(element.propertyName ?? element.name, resolveConstant);
 
         if (key !== null) {
           members.set(element.name.text, key);
@@ -117,7 +141,7 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
     }
   }
 
-  return { type: types, runtime: values, members, indirect };
+  return { type: types, runtime: values, members, indirect, resolveConstant };
 }
 
 /** A changed type parameter still points to the same owner for cycle detection. */
@@ -171,9 +195,11 @@ type ResolvedOrigin = Origin & {
 
 /** Calls and compound types construct APIs. Accesses and casts merely rename an existing value. */
 export function createOriginResolver({ bindings, source, edges }: ExportsInput) {
-  const locals = getLocalBindings(source, edges);
+  const locals = getLocalBindings(source);
 
-  return function resolveOrigin(expression: ts.Node, space: Phase): ResolvedOrigin | null {
+  const { resolveConstant } = locals;
+
+  function resolveOrigin(expression: ts.Node, space: Phase): ResolvedOrigin | null {
     const seen = new Set<ts.Node>();
     let cursor = expression;
     let member: string | null = null;
@@ -224,10 +250,9 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
         cursor = cursor.expression;
       } else if (ts.isElementAccessExpression(cursor)) {
         accesses++;
-        if (!ts.isStringLiteralLikeNode(cursor.argumentExpression)) derived = true;
-        member = ts.isStringLiteralLikeNode(cursor.argumentExpression)
-          ? cursor.argumentExpression.text
-          : null;
+        const key = resolveConstant(cursor.argumentExpression);
+        if (!ts.isStringLiteralLikeNode(key)) derived = true;
+        member = ts.isStringLiteralLikeNode(key) ? key.text : null;
         cursor = cursor.expression;
       } else if (ts.isTypeReferenceNode(cursor) || ts.isImportTypeNode(cursor)) {
         const kind = getTypeForward(cursor);
@@ -284,5 +309,7 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
     }
 
     return null;
-  };
+  }
+
+  return { resolveOrigin, resolveConstant };
 }

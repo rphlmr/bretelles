@@ -16,6 +16,72 @@ const base = {
 } as const;
 
 await describe("named rule coverage", async () => {
+  await it("reports missing local destinations separately from callers, including nested alternatives", () => {
+    const renamed = "src/db/new.public.ts";
+    const test = "src/db/read.test.ts";
+    using app = makeProject({ [ui]: 'import "../db/new.public.ts";', [renamed]: "", [test]: "" });
+    const project = defineProject({
+      rules: [
+        defineRules({
+          exact: { ...base, target: imports({ to: db }) },
+          nested: {
+            ...base,
+            kind: "forbid-reachable-import",
+            traversal: "runtime",
+            target: imports({
+              anyOf: [{ to: test }, imports({ to: files({ only: [db, test] }) }), { to: db }],
+              except: [{ to: other }],
+            }),
+          },
+          ambiguous: { ...base, target: imports({ targetPath: { only: [other] } }) },
+          except: {
+            ...base,
+            target: imports({ to: renamed, except: [{ to: db }, { to: renamed }] }),
+          },
+        }),
+      ],
+    });
+    const options = { root: app.root };
+    const discovery = project.discover(options);
+    assert.deepEqual(discovery.report, project.inspect(options));
+    assert.deepEqual(discovery.report.issues, []);
+    assert.deepEqual(
+      discovery.coverage?.map((row) => row.missingTargets),
+      [[db], [db], undefined, undefined],
+    );
+    assert.ok(discovery.coverage?.every((row) => row.eligible === 1 && !row.missing));
+    app.write(db, "");
+    assert.ok(project.discover(options).coverage?.every((row) => !row.missingTargets));
+    app.write(ui, 'import "../db/read.public.ts";');
+    assert.equal(project.inspect(options).issues[0]?.code, "restricted_import");
+  });
+
+  await it("identifies a custom exception only when it was actually observed", () => {
+    const untouched = "src/ui/empty.ts";
+    using app = makeProject({ [ui]: 'import "../db/read.public.ts";', [db]: "", [untouched]: "" });
+    const calls: string[] = [];
+    const from = files({
+      under: "src/ui",
+      except: [
+        (source) => {
+          calls.push(source.file);
+          return source.file === ui;
+        },
+      ],
+    });
+    const project = defineProject({ rules: [defineRules({ example: { ...base, from } })] });
+    const options = { root: app.root };
+    const strict = project.inspect(options);
+    const expected = calls.splice(0);
+    const discovery = project.discover(options);
+    assert.deepEqual(discovery.report, strict);
+    assert.deepEqual(calls, expected);
+    const [row] = discovery.coverage ?? [];
+    assert.equal(row?.excluded, 1);
+    assert.equal(row?.unknown, 1);
+    assert.equal(row?.eligible, 0);
+  });
+
   await it("distinguishes no traffic, empty scopes, exceptions and moved callers without changing strict findings", () => {
     using app = makeProject({ [ui]: "", [db]: "", "src/ui/other.test.ts": "" });
     const group = defineRules({

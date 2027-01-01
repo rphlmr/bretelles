@@ -100,6 +100,7 @@ function formatCoverage(row: RuleCoverage) {
     exceptedImports,
     selected,
     missing,
+    missingTargets,
     markedOwners,
   } = row;
   const fields = [`${eligible} eligible`, formatCount(findings, "finding")];
@@ -108,6 +109,7 @@ function formatCoverage(row: RuleCoverage) {
   if (excluded) fields.push(`${excluded} excluded`);
   if (exceptedImports) fields.push(formatCount(exceptedImports, "excepted import"));
   if (missing) fields.push(`missing ${missing.join(", ")}`);
+  if (missingTargets) fields.push(`missing targets ${missingTargets.join(", ")}`);
   if (markedOwners) fields.push(`marked owners ${markedOwners.join(", ") || "none"}`);
   const status = selected?.length === 1 ? ` ${selected[0]?.status}` : "";
   const lines = [`[${ruleId}]${status} | ${origin} ${kind} | ${fields.join(", ")}`];

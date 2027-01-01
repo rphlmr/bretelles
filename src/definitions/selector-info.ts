@@ -4,9 +4,11 @@ import type { FileSelector, ImportSelector } from "./contract.ts";
 
 interface SelectorInfo {
   readonly criteria: object;
-  readonly preview?: (source: Source) => ScopeStatus;
+  readonly preview?: (source: Source, rejected?: boolean) => ScopeStatus;
   readonly only?: readonly string[];
+  readonly targetFiles?: readonly string[];
   readonly marked?: true;
+  readonly resolvedPackages?: true;
   readonly observe?: (context: ImportContext, excepted: () => void) => boolean;
 }
 
@@ -33,8 +35,16 @@ export function describeFile(selector: FileSelector, info: SelectorInfo) {
 }
 
 /** Only registered, declarative selectors can be asked about a source with no traffic. */
-export function previewFile(selector: FileSelector, source: Source): ScopeStatus {
-  return selectors.get(selector)?.preview?.(source) ?? "unknown";
+export function previewFile({
+  selector,
+  source,
+  rejected = false,
+}: {
+  selector: FileSelector;
+  source: Source;
+  rejected?: boolean;
+}): ScopeStatus {
+  return selectors.get(selector)?.preview?.(source, rejected) ?? "unknown";
 }
 
 /** Detach validated data. Never print function bodies, or call a predicate to describe it. */

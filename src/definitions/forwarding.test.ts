@@ -50,6 +50,10 @@ await describe("unchanged value exports", async () => {
       "export const api={read};",
       "export default {query:read};",
       'export const api=({["handle"]:read} as const);',
+      'const method="read" as const; export const api={[method]:read};',
+      "const stored={read}; export const api=stored;",
+      "const stored={read}; function label(stored:string){return stored.trim()} export const api=stored;",
+      "const stored={read}; const copy=stored; export default (copy as typeof stored);",
       "export const alias=read;",
       'export {query as queryDb} from "./sql.ts";',
     ]) {
@@ -75,10 +79,53 @@ await describe("unchanged value exports", async () => {
       "let current=read; current=()=>({id:'b'}); export const api={current};",
       "export const api={...read};",
       "const internal={read}; export const list=()=>internal.read().id;",
+      "let stored={read}; stored={read:()=>({id:'b'})}; export const api=stored;",
+      "const stored={read}; stored.read=()=>({id:'b'}); export const api=stored;",
+      "const stored={read}; const copy=stored; replace(copy); export const api=stored;",
+      "const stored={read}; replace({stored}); export const api=stored;",
+      "const key=makeKey(); export const api={[key]:read};",
+      "const stored={read}; export type Handle=typeof stored;",
     ]) {
       fixture.write(entry, `${use}\n${body}`);
       assert.deepEqual(project.inspect(options).issues, [], body);
     }
+  });
+
+  await it("retains the selected member through namespace and awaited import destructuring", () => {
+    using fixture = makeProject({ [db]: "export const query=()=>42;", [entry]: "" });
+    const options = { root: fixture.root };
+    for (const source of [
+      'import * as db from "./sql.ts"; const {query:read}=db;',
+      'import * as db from "./sql.ts"; const key="query"; const {[key]:read}=db;',
+      'const {query:read}=await import("./sql.ts");',
+    ]) {
+      fixture.write(entry, `${source} export const api={read};`);
+      const report = project.inspect(options);
+      assert.deepEqual(report.dependencies[0]?.forwarded, ["query"]);
+      assert.equal(report.issues[0]?.code, "restricted_import");
+      fixture.write(entry, `${source} export const api={list:()=>read()};`);
+      assert.deepEqual(project.inspect(options).issues, []);
+    }
+  });
+
+  await it("recognizes an exported import-equals binding as a namespace", () => {
+    const file = "src/adapters/persistence.cts";
+    using fixture = makeProject({ [file]: 'export import driver=require("pg");' });
+    const policy = defineProject({
+      rules: [
+        defineRules("forbid-import", {
+          "app/no-driver": {
+            target: imports({ packages: ["pg"], forwards: ["Client"] }),
+            message: "Expose operations.",
+          },
+        }),
+      ],
+    });
+    const read = () => policy.inspect({ root: fixture.root });
+    assert.deepEqual(read().dependencies[0]?.forwarded, [null]);
+    assert.equal(read().issues[0]?.code, "restricted_import");
+    fixture.write(file, 'import driver=require("pg"); export const ready=()=>!!driver.Client;');
+    assert.deepEqual(read().issues, []);
   });
 
   await it("restricts the imported name across re-exports, renamed bindings and namespaces in an approved adapter", () => {
@@ -88,6 +135,8 @@ await describe("unchanged value exports", async () => {
       'export {ipcRenderer as bridge} from "electron";',
       'export {ipcRenderer as port} from "electron";',
       'import {ipcRenderer as bus} from "electron"; export const api={send:bus};',
+      'import {ipcRenderer as bus} from "electron"; const api={send:bus}; export {api};',
+      'import {ipcRenderer as bus} from "electron"; const key="bridge"; export const api={[key]:bus};',
       'import {ipcRenderer as bus} from "electron"; const bridge=bus; export {bridge as port};',
     ]) {
       fixture.write(transport, text);

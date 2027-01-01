@@ -18,6 +18,7 @@ interface Registration {
 interface Inspection {
   readonly report: Report;
   readonly files: ReadonlySet<string>;
+  readonly destinations: ReadonlySet<string>;
   readonly selected: ReadonlySet<string> | undefined;
   readonly findings: ReadonlyMap<string, number>;
 }
@@ -28,6 +29,8 @@ function watch(registration: Registration) {
   const { kind, message, ...criteria } = rule;
   const { from } = rule;
   const info = from && selectorInfo(from);
+  const targetInfo =
+    "target" in rule && typeof rule.target === "function" ? selectorInfo(rule.target) : undefined;
   const observed = new Map<string, ScopeStatus>();
   let exceptedImports = 0;
   let checked = rule;
@@ -44,7 +47,7 @@ function watch(registration: Registration) {
     };
   }
   if ("target" in checked && typeof checked.target === "function") {
-    const observe = selectorInfo(checked.target)?.observe;
+    const observe = targetInfo?.observe;
     if (observe)
       checked = {
         ...checked,
@@ -55,10 +58,17 @@ function watch(registration: Registration) {
       };
   }
 
-  function summarize({ report, files, selected, findings }: Inspection): RuleCoverage {
+  function summarize({
+    report,
+    files,
+    destinations,
+    selected,
+    findings,
+  }: Inspection): RuleCoverage {
     const entries: { file: string; status: ScopeStatus }[] = [];
     const owners = new Set<string>();
     const missing = info?.only?.filter((file) => !files.has(file)) ?? [];
+    const missingTargets = targetInfo?.targetFiles?.filter((file) => !destinations.has(file));
     const optional =
       rule.kind === "require-registration" &&
       rule.when === "registry-exists" &&
@@ -76,7 +86,7 @@ function watch(registration: Registration) {
       if (!from) return "eligible";
       const result = observed.get(source.file);
       if (result === "eligible" || result === "unknown") return result;
-      const preview = previewFile(from, source);
+      const preview = previewFile({ selector: from, source, rejected: result === "outside" });
       return preview === "unknown" && result ? result : preview;
     }
     for (const source of report.sources) {
@@ -104,6 +114,7 @@ function watch(registration: Registration) {
       findings: findings.get(ruleId) ?? 0,
       ...(selected && { selected: entries }),
       ...(missing.length > 0 && { missing }),
+      ...(missingTargets?.length && { missingTargets }),
       ...(info?.marked && { markedOwners: [...owners].toSorted() }),
     };
   }
@@ -123,6 +134,7 @@ export function createCoverage(request: CoverageRequest) {
       const files = new Set(
         report.sources.filter((source) => source.role !== "test").map((source) => source.file),
       );
+      const destinations = new Set(report.sources.map((source) => source.file));
       const selected = request.includeFiles ? new Set(report.selected) : undefined;
       const findings = new Map<string, number>();
       for (const issue of report.issues) {
@@ -130,7 +142,7 @@ export function createCoverage(request: CoverageRequest) {
           findings.set(issue.ruleId, (findings.get(issue.ruleId) ?? 0) + 1);
       }
       for (const observer of observers)
-        request.rules.push(observer.summarize({ report, files, selected, findings }));
+        request.rules.push(observer.summarize({ report, files, destinations, selected, findings }));
     },
   };
 }

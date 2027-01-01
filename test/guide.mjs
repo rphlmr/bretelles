@@ -321,6 +321,18 @@ export default defineProject({
       assert.equal(next.coverage[0].findings, 0);
       assert.equal(next.issues[0].ruleId, "headless/dependencies");
       assert.deepEqual(next.issues, issues(1));
+      const stale = "src/features/orders/old.public.ts";
+      put(caller, `import "./api.public.ts";`);
+      put("bretelles.config.ts", config.replace('specifier:"react"', `to:"${stale}"`));
+      const movedTarget = inspect(caller);
+      assert.equal(movedTarget.coverage[0].selected[0].status, "eligible");
+      assert.deepEqual(movedTarget.coverage[0].missingTargets, [stale]);
+      assert.equal(movedTarget.coverage[0].missing, undefined);
+      for (const flags of [["--explain", caller], ["--discover"]]) {
+        assert.ok(run(0, "check", ...flags).includes(`missing targets ${stale}`));
+      }
+      put("bretelles.config.ts", config.replace('specifier:"react"', `to:"${entry}"`));
+      assert.equal(inspect(caller, 1).issues[0].ruleId, "team/react");
     },
   );
 
@@ -373,6 +385,25 @@ export default defineProject({rules:[defineRules({
         ["runtime", "bretelles"],
         ["type", "xstate"],
       ],
+    );
+    put(
+      "bretelles.config.ts",
+      `import {defineProject, defineRules, imports} from "bretelles";
+export default defineProject({rules:[defineRules({
+  "app/no-platform":{kind:"forbid-import",target:imports({specifier:"#split",resolvedPackages:["xstate","bretelles"]}),message:"Use the workflow API."},
+})]});`,
+    );
+    put(file, 'import "#split";');
+    run(0, "check", "--baseline", "init");
+    run(0, "check", "--ratchet");
+    put(file, 'import { type AnyActorRef } from "#split"; export type Handle = AnyActorRef;');
+    assert.equal(issues(1).length, 1);
+    assert.match(run(1, "check", "--ratchet"), /type xstate/u);
+    const change = JSON.parse(run(1, "check", "--ratchet", "--json")).adoption.comparison;
+    assert.equal(change.known, 1);
+    assert.deepEqual(
+      change.added.map((item) => item.entry.dependency),
+      [{ specifier: "#split", phase: "type", package: "xstate" }],
     );
   });
 
@@ -451,6 +482,12 @@ export default defineProject({rules:[defineRules({
       assert.match(verify("list():{id:string}{return query();}", 1), /dbRevision/u);
       verify("list(){return {id:query().id};}", 0);
       typecheck("policy.test.ts");
+      put(
+        "src/features/orders/sql.ts",
+        'declare global { interface StorageRow {id:string} } export function query():StorageRow{return {id:"a"}}',
+      );
+      assert.match(verify("list():StorageRow{return query();}", 1), /TS(?:2304|2552).*StorageRow/u);
+      verify("list(){return {id:query().id};}", 0);
     },
   );
 
@@ -471,6 +508,11 @@ export default defineProject({rules:[defineRules({
       ["desktop/no-raw-ipc"],
     );
     assert.match(run(1, "check", "--trace-imports", transport), /forwards ipcRenderer/u);
+    const stored = 'import {ipcRenderer as bus} from "electron"; const key="bridge";';
+    put(transport, `${stored} const api={[key]:bus}; export {api};`);
+    assert.equal(issues(1)[0].ruleId, "desktop/no-raw-ipc");
+    put(transport, `${stored} const api={[key]:()=>bus.invoke("orders")}; export {api};`);
+    assert.deepEqual(issues(0), []);
   });
 
   await t.test("the built startup test catches deferred and erased registrations", () => {

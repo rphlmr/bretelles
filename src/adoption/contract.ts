@@ -18,6 +18,7 @@ const ImportSchema = z
     specifier: z.string(),
     phase: PhaseSchema,
     target: PathSchema.exactOptional(),
+    package: z.string().min(1).exactOptional(),
     members: z
       .array(z.tuple([z.string().nullable(), PhaseSchema]).readonly())
       .readonly()
@@ -181,6 +182,8 @@ export interface RuleCoverage {
   readonly findings: number;
   readonly selected?: readonly { readonly file: string; readonly status: ScopeStatus }[];
   readonly missing?: readonly string[];
+  /** Exact local destinations named by positive imports({ to }) clauses and absent from the inventory. */
+  readonly missingTargets?: readonly string[];
   readonly markedOwners?: readonly string[];
 }
 

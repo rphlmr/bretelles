@@ -25,6 +25,38 @@ const alias = {
 };
 
 await describe("portable TypeScript declarations", async () => {
+  await it("checks each shipped entry without globals supplied by private or sibling sources", () => {
+    const internal = "src/editor/storage.ts";
+    const files = {
+      [internal]: [
+        "declare global { interface StorageRow { id:string; revision:number } }",
+        "export function query():StorageRow{return {id:'a',revision:7}}",
+      ].join("\n"),
+      [entry]:
+        'import {query} from "./storage.ts"; export function list():StorageRow{return query()}',
+    };
+    using app = createFixture({ files });
+    const options = { root: app.root, entries: [entry] };
+    assert.deepEqual(inspectDeclarations(options), []);
+    for (const roots of [[entry], [entry, internal]]) {
+      assert.throws(
+        () => inspectDeclarations({ ...options, entries: roots, allowFiles: [] }),
+        /paint\.public\.d\.ts:.*TS(?:2304|2552).*StorageRow/u,
+      );
+    }
+    using projected = createFixture({
+      files: {
+        ...files,
+        [entry]:
+          'import {query} from "./storage.ts"; export function list(){return {id:query().id}}',
+      },
+    });
+    assert.deepEqual(
+      inspectDeclarations({ root: projected.root, entries: [entry], allowFiles: [] }),
+      [],
+    );
+  });
+
   await it("separates a private return type from a genuine projection and permits explicit DTOs", () => {
     const api = "src/orders/list.public.ts";
     const storage = "src/orders/sql.ts";
@@ -75,6 +107,14 @@ await describe("portable TypeScript declarations", async () => {
       { entry, route: [entry, view, machine], specifier: "canvas-kit" },
     ]);
     assert.deepEqual(inspectDeclarations({ ...options, allowPackages: ["canvas-kit"] }), []);
+    assert.deepEqual(
+      inspectDeclarations({
+        ...options,
+        allowPackages: ["canvas-kit"],
+        allowFiles: [view, machine],
+      }),
+      [],
+    );
     assert.deepEqual(readdirSync(app.root, { recursive: true }), before);
   });
 

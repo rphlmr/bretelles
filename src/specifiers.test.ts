@@ -6,11 +6,12 @@ await test("literal inventories recognize renamed Node loaders without inferring
     'import {createRequire} from "module";',
     "const load = createRequire(import.meta.url);",
     'load("driver"); createRequire(import.meta.url)("tools");',
+    'const read = load; read("also-driver");',
     'function run(load: (name:string) => void) {load("ignored");}',
   ].join("\n");
   assert.deepEqual(
     readImportSpecifiers([{ file: "entry.mts", text }]).map((site) => site.specifier),
-    ["module", "driver", "tools"],
+    ["module", "driver", "tools", "also-driver"],
   );
 });
 

@@ -142,6 +142,12 @@ Use [`forwards`](#keep-a-capability-in-an-adapter) to stop the adapter
 from handing `useEffect` directly to another caller.
 The `--react` flag includes this preset.
 
+The preset matches the written name `react`. If a package import such as
+`#view` resolves to React, add a `forbid-import` rule in the same scope
+with `target: imports({ resolvedPackages: ["react"] })`, `phase: "runtime"`
+and `members: ["useEffect", "useLayoutEffect", "useInsertionEffect", "default"]`.
+Check the alias in `--trace-imports` and exercise it in your policy test.
+
 ### Test a decision at the caller
 
 The renderer can copy the pricing formula and still pass all import checks.
@@ -193,6 +199,13 @@ Keep the roots disjoint. Only listed scopes participate. Each host can use
 shared operations. Shared code cannot import a host, and hosts cannot import
 one another, even through type imports or resolved aliases. Reserve host
 packages and their subpaths with `packages`. Remove hosts the project lacks.
+
+If JSX is forbidden in a host, add `noJsx({ from: files({ under: "src/cli" }) })`
+from `bretelles/react` to `rules`. A TSX transform can add `react/jsx-runtime`
+after the source scan. To keep Node out of a host, also check
+`process.getBuiltinModule` with `forbid-global` and restrict platform packages
+at the boundary. Bretelles stops at external packages, so `builtin: true` alone
+cannot see builtins loaded inside a driver.
 
 The CLI, MCP tool and desktop adapter can all import
 `../features/orders/quote.public.ts`. Import a renderer module from the
@@ -491,6 +504,13 @@ and `findings` counts strict diagnostics in this report. For a direct import the
 first matching rule wins. Check the issue's `ruleId` before changing an exception.
 Subsequent rules can still protect other bindings in a baseline.
 
+After a rename, check both sides of the rule. `missing` lists absent exact
+origins and registries. `missingTargets` lists absent local files named by
+`imports({ to: "src/database/client.ts" })` or `to: files({ only: [...] })`,
+including positive `anyOf` alternatives. An exception, a custom selector
+or a `targetPath` that could refer to a package gives no such guarantee.
+These counts and lists explain coverage. They do not change the exit code.
+
 Custom predicates appear as `{ "custom": true }`. Only actual calls count.
 `unknown` includes files for which a custom selector has no reliable result.
 A dynamic message appears as `null` until a real diagnostic supplies advice.
@@ -501,7 +521,9 @@ without changing the verdict or adding constraints to a baseline.
 
 After moving or splitting a caller, check the new path with `--explain` and
 rerun the full project check. Keep an example of a forbidden change at the
-new location. A clean file can sit outside the intended policy.
+new location, even if the old file still exists. Exercise the import syntax
+used by the caller. For an injected client, also assert that the screen
+calls the supplied client and returns its result.
 
 | Change | What to verify |
 | --- | --- |
@@ -527,8 +549,12 @@ TypeScript may resolve an explicit `./client.js` to `./client.ts` even when
 both exist. Protect the directory if either implementation would be forbidden.
 
 For Node loaders, prefer `const load = createRequire(import.meta.url)` with
-`createRequire` imported from `node:module`. Bretelles also recognizes immediate
-calls and unshadowed `module.require`. A literal `new URL("./base/package.json",
+`createRequire` imported from `node:module`. Bretelles follows local `const`
+aliases such as `const read = load` and CommonJS factory bindings such as
+`const { createRequire } = require("node:module")`. Calls to these loaders,
+unshadowed `module.require` and `require` in `.cjs` or `.cts` use Node resolution
+without TypeScript `paths`. Project imports keep the project's mappings.
+A literal `new URL("./base/package.json",
 import.meta.url)` changes the lookup directory. Node filenames, absolute paths
 and file URLs are supported. A mutable loader or an unknown base leaves the
 target unresolved unless the specifier is a builtin.
@@ -549,9 +575,13 @@ With `"imports": { "#db": "pg" }`, a runtime import can show `specifier: "#db"`,
 `resolvedPackages` needs a package ID for the requested phase. Runtime checks
 require an implementation. A type-only import can resolve to the declaration
 package itself, such as `@types/pg`. List that name too when it matters.
-When an import map sends inline types and values to different packages,
-the trace shows both edges. A whole-import rule matching the same written
-name still reports the statement once.
+When inline types and values come from different packages, the trace shows
+both edges. For example, `import { type Client } from "pg"` can reach `pg`
+at runtime and `@types/pg` for types. Use `traversal: "all"` to check both
+destinations along a path. A direct whole-import rule matching both edges
+reports the statement once. With `resolvedPackages` the ratchet records each
+matched package and phase, so adding a type provider or redirecting the
+same alias to another restricted package is a regression.
 
 `testLayout` accepts `tsconfig` and `external` in expected imports. For example,
 add `external: { status: "resolved", package: "pg" }` and include the package
@@ -658,8 +688,12 @@ export default defineProject({
 `forwarded` values. A wildcard or escaping namespace can expose any member.
 Use `forwards: true` for any direct value from the target, for example
 `imports({ to: "src/features/orders/sql.ts", forwards: true })` to catch
-`export const api = { query }` in an entry. Named re-exports, simple immutable
-aliases and direct properties of exported object literals are covered.
+`export const api = { query }` in an entry. Named re-exports, `export import`,
+namespace destructuring and direct properties of exported object literals
+are covered. A property key can be a string held in a `const`. Bretelles
+also follows an object through local `const` aliases such as
+`const stored = { query }; export const api = stored;` when it can verify
+that the object is used only for aliases and exports.
 The check stops at calls and projections. It does not track arbitrary value
 flow through functions, mutations, spreads or nested objects. Test the API
 seen by the real caller separately.
@@ -688,8 +722,11 @@ test("the public response contains only the order ID", () => {
 
 `testDeclarations` checks the declarations emitted in memory. `allowFiles`
 lists additional project-relative source files that may appear anywhere in
-the public declaration graph. Use `[]` for the selected entries alone. Omit
-it to check only external dependencies against `allowPackages`. An inferred
+the public declaration graph. Use `[]` for the selected entries alone.
+With `allowFiles`, each emitted entry must also typecheck independently.
+A global type introduced only by a private source or another entry can
+break the published contract even when the source compiles. Omit `allowFiles`
+to check only external dependencies against `allowPackages`. An inferred
 `Row` reference can expose the private SQL file. An explicit return type can
 hide that reference while still returning the extra field at runtime. Project
 the result with `return { id: query().id }` to satisfy both checks.

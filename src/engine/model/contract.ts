@@ -294,6 +294,11 @@ export interface Evidence {
   readonly discovery?: { uncheckedLint: number; firstUnchecked: Location | null };
   readonly cycles: CyclicImport[];
   readonly imports: Map<Issue, Dependency>;
+  /** Resolved-package rules keep separate baseline identities behind a shared diagnostic. */
+  readonly packages?: {
+    readonly rules: Set<string>;
+    readonly inlineTypes: Map<Issue, Dependency>;
+  };
   readonly aliases: Map<Issue, readonly ExportBinding[]>;
   readonly outputs: Map<Dependency, string>;
   readonly restricted: Map<

@@ -147,11 +147,13 @@ export function files(input: z.input<typeof ScopeSchema>): FileSelector {
   return describeFile(matchesScope, {
     criteria,
     ...(only && { only }),
-    preview(source) {
+    preview(source, rejected) {
       if (!inScope(source)) return "outside";
+      // We observed a rejection inside this scope. Never call a custom exception again.
+      if (rejected) return "excluded";
       let unknown = false;
       for (const exclude of exclusions) {
-        const status = previewFile(exclude, source);
+        const status = previewFile({ selector: exclude, source });
         if (status === "eligible") return "excluded";
         if (status === "unknown") unknown = true;
       }

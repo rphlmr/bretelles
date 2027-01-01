@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { makeProject, makeWorkspace } from "../../test/project/fixture.ts";
 import { defineProject, defineRules, files, imports } from "../index.ts";
 import { testLayout } from "../testing.ts";
+import { compareBaseline, formatBaseline, parseBaseline } from "../adoption.ts";
 
 const app = "src/ui/orders.ts";
 const manifest = JSON.stringify({
@@ -87,6 +88,107 @@ testLayout(defineProject({}), {
 });
 
 await describe("resolved package identity", async () => {
+  await it("tracks package changes and additional inline destinations behind one strict finding", () => {
+    using fixture = makeProject({ ...packages, [app]: 'import "#split";' });
+    const root = fixture.root;
+    const policy = forbid(imports({ resolvedPackages: ["pg", "state"] }));
+    const baseline = parseBaseline(formatBaseline(policy.discover({ root }).baseline));
+    const change = () =>
+      compareBaseline({ baseline, base: baseline, current: policy.discover({ root }) });
+    assert.equal(change().status, "clean");
+    fixture.write(app, 'import {type id} from "#split";');
+    const { report, observations } = policy.discover({ root });
+    assert.equal(report.issues.length, 1);
+    assert.deepEqual(
+      observations.map(({ entry }) => "dependency" in entry && entry.dependency),
+      [
+        { specifier: "#split", phase: "runtime", package: "pg" },
+        { specifier: "#split", phase: "type", package: "state" },
+      ],
+    );
+    assert.equal(change().status, "regression");
+    fixture.write(app, 'import "#split"; import type {id} from "#split";');
+    assert.deepEqual(
+      change().added.map((item) => item.entry),
+      [observations[1]?.entry],
+    );
+    fixture.write(app, 'import "#split";');
+    fixture.write(
+      "package.json",
+      JSON.stringify({ type: "module", imports: { "#split": "state" } }),
+    );
+    assert.equal(change().status, "regression");
+    const changed = change().added[0]?.entry;
+    assert.ok(changed && "dependency" in changed);
+    assert.equal(changed.dependency?.package, "state");
+  });
+
+  await it("keeps literal allowances stable and records package identity through nested selectors and members", () => {
+    using fixture = makeProject({ ...packages, [app]: 'import {id} from "#db";' });
+    const root = fixture.root;
+    const name = forbid(imports({ specifier: "#db" })).discover({ root });
+    assert.deepEqual(
+      name.baseline.entries.map((entry) => "dependency" in entry && entry.dependency),
+      [{ specifier: "#db", phase: "runtime" }],
+    );
+    const target = imports({
+      anyOf: [imports({ resolvedPackages: ["pg"] })],
+      except: [{ specifier: "pg" }],
+    });
+    const policy = defineProject({
+      rules: [
+        defineRules({
+          "app/driver": { kind: "forbid-import", target, members: ["id"], message: "Use a port." },
+        }),
+      ],
+    });
+    const result = policy.discover({ root });
+    assert.deepEqual(
+      result.baseline.entries.map((entry) => "dependency" in entry && entry.dependency),
+      [{ specifier: "#db", phase: "runtime", package: "pg", members: [["id", "runtime"]] }],
+    );
+  });
+
+  await it("uses the Node package map for real loaders even when a bundler points at a mock", () => {
+    using fixture = makeProject({
+      ...packages,
+      "package.json": JSON.stringify({
+        type: "module",
+        imports: { "#db": "pg", "#data": "./src/data/client.cjs" },
+      }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          module: "esnext",
+          moduleResolution: "bundler",
+          paths: {
+            "#db": ["./src/ui/mock.cjs"],
+            "#data": ["./src/ui/mock.cjs"],
+            pg: ["./src/ui/mock.cjs"],
+          },
+        },
+      }),
+      "src/ui/mock.cjs": "module.exports=7;",
+      "src/data/client.cjs": "module.exports=42;",
+      [app]: [
+        'import {createRequire} from "node:module";',
+        "const load=createRequire(import.meta.url);",
+        'import "#db";',
+        'load("#db");',
+        'load("#data");',
+        'load("pg");',
+      ].join("\n"),
+      "src/ui/start.cjs": 'module.require("#db");require("#db");',
+    });
+    const report = forbid(imports({ resolvedPackages: ["pg"] })).inspect({ root: fixture.root });
+    assert.deepEqual(
+      report.dependencies
+        .filter((d) => d.specifier !== "node:module")
+        .map((d) => d.target ?? d.external?.package),
+      ["src/ui/mock.cjs", "pg", "src/data/client.cjs", "pg", "pg", "pg"],
+    );
+    assert.equal(report.issues.filter((i) => i.code === "restricted_import").length, 4);
+  });
+
   await it("keeps textual names stable while following verified import maps, npm aliases and subpaths", () => {
     using fixture = makeProject({
       ...packages,
@@ -277,7 +379,8 @@ await describe("resolved package identity", async () => {
         [1, "type", "state", ["type"]],
         [2, "runtime", "pg", ["runtime"]],
         [2, "type", "state", ["type"]],
-        [3, "runtime", "pg", ["type"]],
+        [3, "runtime", "pg", []],
+        [3, "type", "@types/pg", ["type"]],
         [4, "runtime", "pg", []],
         [4, "type", "src/ui/types.ts", ["type"]],
       ],
@@ -300,6 +403,60 @@ await describe("resolved package identity", async () => {
     assert.deepEqual(
       forMode("all").map((issue) => issue.target),
       ["state/db.mjs"],
+    );
+  });
+  await it("uses the same declaration provider for standalone, inline and re-exported types", () => {
+    using fixture = makeProject({
+      ...packages,
+      [app]: [
+        'import type {id as A} from "pg";',
+        'import {type id as B} from "pg";',
+        'export {type id} from "pg";',
+        'import {id as value} from "pg";',
+        'import {id, type id as C} from "pg";',
+      ].join("\n"),
+    });
+    const root = fixture.root;
+    const target = imports({ resolvedPackages: ["@types/pg"], phase: "type" });
+    const report = forbid(target).inspect({ root });
+    assert.deepEqual(
+      report.issues.map((i) => i.line),
+      [1, 2, 3, 5],
+    );
+    assert.deepEqual(
+      report.dependencies
+        .filter((d) => d.line === 5)
+        .map((d) => [d.external?.package, d.selections.map((s) => s.phase)]),
+      [
+        ["pg", ["runtime"]],
+        ["@types/pg", ["type"]],
+      ],
+    );
+    assert.deepEqual(
+      forbid(imports({ specifier: "pg" }))
+        .inspect({ root })
+        .issues.map((i) => i.line),
+      [1, 2, 3, 4, 5],
+    );
+    fixture.write(app, 'import {type id} from "pg";');
+    const reach = (traversal: "all" | "runtime") =>
+      defineProject({
+        rules: [
+          defineRules({
+            "app/no-types": {
+              kind: "forbid-reachable-import",
+              from: files({ only: [app] }),
+              traversal,
+              target,
+              message: "Define a local contract.",
+            },
+          }),
+        ],
+      }).inspect({ root }).issues;
+    assert.deepEqual(reach("runtime"), []);
+    assert.deepEqual(
+      reach("all").map((i) => i.target),
+      ["@types/pg/index.d.ts"],
     );
   });
   await it("does not mistake workspace exports, a local alias or unknown bare names for an installed driver", () => {

@@ -153,8 +153,8 @@ export function checkRestriction({
       if (first) {
         break;
       }
-      // Conditional package imports can produce adjacent runtime and type edges at one
-      // site. A named whole-import restriction owns the statement once, even in a baseline.
+      // A whole-import rule explains a statement once. Keep the second destination for
+      // package-aware baselines without rerunning the selector or message.
       if (
         !rule.members &&
         rule.ruleId &&
@@ -163,8 +163,12 @@ export function checkRestriction({
         previousExternal.ruleId === rule.ruleId &&
         previousExternal.line === line &&
         previousExternal.column === column
-      )
+      ) {
+        if (evidence?.packages?.rules.has(rule.ruleId) && dependency.external?.package) {
+          evidence.packages.inlineTypes.set(previousExternal, dependency);
+        }
         return boundary;
+      }
       return diagnostic(rule);
     }
     const selected = dependency.selections.filter(

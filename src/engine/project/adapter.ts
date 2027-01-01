@@ -66,7 +66,7 @@ export interface ImportRequest {
   readonly literal: ts.StringLiteralLikeNode;
   readonly phase: Phase;
   readonly mode: "module" | "require";
-  /** URL relative to import.meta.url. A null anchor cannot be resolved statically. */
+  /** Node loader base relative to import.meta.url. Null means unknown. Omit for project resolution. */
   readonly anchor?: string | null;
 }
 
@@ -88,6 +88,7 @@ export interface ModuleInput {
 /** Syntax information belonging to one file. Discard it after collecting facts. */
 export interface ExportsInput {
   readonly source: ts.SourceFile;
+  readonly checker: Checker;
   readonly bindings: ReadonlyMap<string, Origin>;
   readonly edges: ReadonlyMap<ts.Node, Dependency>;
   readonly locate: (node: ts.Node) => Location;

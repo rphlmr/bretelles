@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 
 import type {
   CyclicImport,
+  Dependency,
   Evidence,
   ExportBinding,
   Issue,
@@ -39,14 +40,21 @@ function getFinding({
   binding,
   selection,
   evidence,
+  inlineType,
 }: {
   issue: Exclude<Issue, { code: "file_cycle" | "owner_cycle" | "restricted_path" }>;
   binding?: ExportBinding;
   selection?: Selection;
   evidence: Evidence;
+  inlineType?: Dependency;
 }): Entry {
   const { file, code } = issue;
-  const dependency = binding?.dependency ?? evidence.imports.get(issue);
+  const dependency = inlineType ?? binding?.dependency ?? evidence.imports.get(issue);
+  const packageName =
+    issue.code === "restricted_import" &&
+    issue.ruleId &&
+    evidence.packages?.rules.has(issue.ruleId) &&
+    dependency?.external?.package;
   const subject = binding
     ? hash("sha256", JSON.stringify([binding.exported, binding.member.name, binding.member.phase]))
     : evidence.subjects.get(getSubjectKey(issue, code));
@@ -73,6 +81,7 @@ function getFinding({
         specifier: dependency.specifier,
         phase: dependency.phase,
         ...(dependency.target && dependency.target !== target && { target: dependency.target }),
+        ...(packageName && { package: packageName }),
         ...(members && { members: getMembers(members) }),
       },
     }),
@@ -127,6 +136,9 @@ export function collectObservations(report: Report, evidence: Evidence): Observa
       }
     } else {
       observations.push({ ...site, entry: getFinding({ issue, evidence }) });
+      const inlineType = evidence.packages?.inlineTypes.get(issue);
+      if (inlineType)
+        observations.push({ ...site, entry: getFinding({ issue, evidence, inlineType }) });
     }
   }
 

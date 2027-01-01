@@ -9,6 +9,7 @@ import type { Rule, RuleSet } from "./rules.public.ts";
 import type { createCoverage } from "./coverage.ts";
 import { handleInvalidPromise } from "../engine/config/validation.public.ts";
 import { assertRecord } from "./contract.ts";
+import { selectorInfo } from "./selector-info.ts";
 
 function identify<Definition extends Rule>(ruleId: string, definition: Definition) {
   const { kind: _kind, ...rule } = definition;
@@ -19,8 +20,9 @@ function identify<Definition extends Rule>(ruleId: string, definition: Definitio
 /** The engine owns field validation. Keep one reason per forbidden import, in caller order. */
 export function compileRules(
   groups: readonly RuleSet[],
-  inspection?: {
-    readonly coverage: ReturnType<typeof createCoverage>;
+  inspection: {
+    readonly coverage: ReturnType<typeof createCoverage> | undefined;
+    readonly packageRules: Set<string> | undefined;
     readonly localCount: number;
   },
 ) {
@@ -59,7 +61,14 @@ export function compileRules(
         throw new Error(`Explain how to fix "${id}" in its message.`);
       }
 
-      const rule = inspection
+      if (
+        definition.kind === "forbid-import" &&
+        typeof definition.target === "function" &&
+        selectorInfo(definition.target)?.resolvedPackages
+      )
+        inspection.packageRules?.add(id);
+
+      const rule = inspection.coverage
         ? inspection.coverage.register({
             ruleId: id,
             rule: definition,

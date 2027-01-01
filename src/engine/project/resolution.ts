@@ -35,18 +35,22 @@ function isLocal(specifier: string, options: RawCompilerOptions): boolean {
   });
 }
 
-interface Compiler {
+interface ResolutionContext {
+  readonly options: RawCompilerOptions;
+  readonly resolver: ModuleResolver;
+  readonly lookupImplementation: ReturnType<typeof createModuleLookup>;
+}
+
+interface Compiler extends ResolutionContext {
   readonly api: API;
   readonly runtime: Snapshot | undefined;
   readonly project: Project;
   readonly program: Program;
   readonly signal: AbortSignal | undefined;
-  readonly options: RawCompilerOptions;
   readonly sources: ReadonlyMap<string, Source>;
-  readonly resolver: ModuleResolver;
+  readonly node: ResolutionContext;
   readonly packageResolver: ModuleResolver;
   readonly lookupExport: ReturnType<typeof createModuleLookup>;
-  readonly lookupImplementation: ReturnType<typeof createModuleLookup>;
 }
 
 type Condition = ModuleKind.CommonJS | ModuleKind.ESNext;
@@ -129,7 +133,7 @@ function createSourceLookup({ api, project }: Compiler) {
 }
 
 function externalDestination(
-  compiler: Compiler,
+  compiler: ResolutionContext,
   lookup: ModuleLookup & {
     readonly resolved: ResolvedModule | undefined;
     readonly phase: Phase;
@@ -171,7 +175,7 @@ function requireDirectory(from: string, anchor: string | null) {
 
 /** Resolve local workspaces through their own exports, independently of aliases and installed symlinks. */
 export function createResolver(compiler: Compiler, file: string) {
-  const { project, sources, program, resolver, packageResolver, options } = compiler;
+  const { project, sources, program, packageResolver } = compiler;
   const from = join(project.root, file);
   const importerDirectory = dirname(from);
   const workspace = sources.get(file)?.workspace;
@@ -186,6 +190,7 @@ export function createResolver(compiler: Compiler, file: string) {
   }
 
   function resolveExport({
+    resolver,
     localPackage,
     directory,
     name,
@@ -193,6 +198,7 @@ export function createResolver(compiler: Compiler, file: string) {
     snapshot,
     actual,
   }: {
+    resolver: ModuleResolver;
     localPackage: Workspace;
     directory: string;
     name: string;
@@ -263,6 +269,8 @@ export function createResolver(compiler: Compiler, file: string) {
   // Ask TypeScript about each literal in its own file, including its import or require mode.
   function* readSite({ literal, mode, phase, anchor }: ImportRequest) {
     const name = literal.text;
+    const context = anchor === undefined ? compiler : compiler.node;
+    const { resolver, options } = context;
     const directory =
       anchor === undefined || anchor === "" || isBuiltin(name)
         ? importerDirectory
@@ -290,7 +298,15 @@ export function createResolver(compiler: Compiler, file: string) {
     return function destination(requested: Phase): Destination {
       const view = requested === "runtime" ? snapshot : undefined;
       if (localPackage) {
-        return resolveExport({ localPackage, directory, name, condition, snapshot: view, actual });
+        return resolveExport({
+          resolver,
+          localPackage,
+          directory,
+          name,
+          condition,
+          snapshot: view,
+          actual,
+        });
       }
 
       const resolved = view
@@ -310,7 +326,7 @@ export function createResolver(compiler: Compiler, file: string) {
       }
 
       const external = () =>
-        externalDestination(compiler, {
+        externalDestination(context, {
           resolved,
           name,
           directory,
