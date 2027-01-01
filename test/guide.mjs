@@ -75,6 +75,12 @@ export async function checkGuide(t, cwd) {
     assert.deepEqual(list.map(({ name }) => name).toSorted(), JSON.parse(exported).toSorted());
     assert.match(catalog.run(0, "presets"), /headlessFeatures\(\)/u);
     assert.match(catalog.run(0, "presets", "hosts"), /hosts\/desktop/u);
+    const help = catalog.run(0, "check", "--help");
+    assert.match(help, /forbid-import.*forbid-reachable-import/u);
+    assert.match(help, /bretelles presets extend/u);
+    const local = catalog.run(0, "presets", "extend");
+    assert.match(local, /testProject\(project,/u);
+    assert.match(local, /testAdoption\(project,/u);
     catalog.run(2, "presets", "unknown");
     catalog.run(2, "presets", "hosts", "react");
     const configs = Object.entries(guides).map(([name, { example, markdown }]) => {

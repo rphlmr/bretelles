@@ -222,7 +222,10 @@ async function run(options: CheckerOptions) {
        bretelles check [options] [path ...]
 
 Use init --headless for UI-independent features in src/features. Add --react for React effects.
-Configure shared presets and project-specific rules in ${options.configName}.`
+Configure shared presets and project-specific rules in ${options.configName}.
+Choose forbid-import for direct imports and forbid-reachable-import for dependency paths.
+Other rules include forbid-global, keep-private and require-registration.
+Run bretelles presets extend for a local rule and tests against the actual project.`
       : `Usage: node tools/architecture/${basename(process.argv[1] ?? "check.ts")} [options] [path ...]
 
 Start with DECISIONS.md beside this script, then edit project.ts.

@@ -375,6 +375,12 @@ and assert its result. Use `testDeclarations` to inspect inferred public types.
 
 Add one project rule alongside existing presets or share the combination with `definePreset`.
 
+Start with [a tested team rule](#turn-a-team-decision-into-a-check) and
+[check its scope](#read-rule-coverage) on the real caller. For indirect
+imports, see [dependency paths](#restrict-a-dependency-path). For public
+APIs, check [forwarded values](#keep-a-capability-in-an-adapter) and
+[the result visible to consumers](#test-a-public-result).
+
 ```ts
 import { definePreset, defineProject, defineRules, files } from "bretelles";
 import { headlessFeatures, workflows } from "bretelles/presets";
