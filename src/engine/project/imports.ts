@@ -287,6 +287,7 @@ type Bindings = Map<string, Origin>;
 
 interface CollectedEdge extends Dependency {
   readonly selections: Selection[];
+  forwarded?: readonly (string | null)[];
 }
 
 function getNamedClause(node: ts.Node) {
@@ -385,7 +386,7 @@ export function readModule({
   syntax,
   tsconfig,
 }: ModuleInput): CheckedModule {
-  const edges = new Map<ts.Node, Dependency>();
+  const edges = new Map<ts.Node, CollectedEdge>();
   const namespaces = new Map<string, Namespace>();
   const bindings: Bindings = new Map();
   const computed: CheckedModule["computed"][number][] = [];
@@ -461,7 +462,7 @@ export function readModule({
 
   readNamespaceUses(source, { namespaces, checker });
 
-  const exports = readExports({ source, locate, bindings, edges });
+  const { properties, ...exports } = readExports({ source, locate, bindings, edges });
 
   for (const { dependency, member } of exports.forwards) {
     if (member.name === null) {
@@ -474,8 +475,17 @@ export function readModule({
 
   // Namespace reads and public forwards can still add selections until this point.
   const dependencies = [...edges.values()];
+  const forwarded = new Map<Dependency, Set<string | null>>();
+  for (const { dependency, member, derived } of [...exports.forwards, ...properties]) {
+    if (derived || member.phase === "type") continue;
+    const names = forwarded.get(dependency) ?? new Set<string | null>();
+    names.add(member.name);
+    forwarded.set(dependency, names);
+  }
 
   for (const dependency of dependencies) {
+    const names = forwarded.get(dependency);
+    if (names) dependency.forwarded = Object.freeze([...names]);
     for (const selection of dependency.selections) {
       Object.freeze(selection);
     }

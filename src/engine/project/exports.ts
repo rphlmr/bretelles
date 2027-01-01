@@ -1,7 +1,7 @@
 import * as ts from "typescript/ast";
 
 import type { ExportBinding, Forward, ModuleFacts } from "../model/contract.ts";
-import type { ExportsInput } from "./adapter.ts";
+import type { ExportsInput, Origin } from "./adapter.ts";
 import { createOriginResolver, getNames, getPropertyKey } from "./origins.ts";
 
 function getReexports({
@@ -47,6 +47,7 @@ function getReexports({
       forwards.push({
         exported: specifier.name.text,
         dependency: binding.dependency,
+        ...(binding.derived && { derived: true }),
         member: {
           name: binding.member.name,
           phase: isTypeOnly || specifier.isTypeOnly ? "type" : binding.member.phase,
@@ -113,8 +114,8 @@ function getObjectLiteral(expression: ts.Expression) {
   return ts.isObjectLiteralExpression(value) ? value : null;
 }
 
-/** A CommonJS object literal defines named exports, including shorthand properties. */
-function getCommonJsMembers(value: ts.ObjectLiteralExpression) {
+/** Only explicit assignments and shorthand properties pass through a value unchanged. */
+function getObjectMembers(value: ts.ObjectLiteralExpression) {
   const members = new Map<string, ts.Expression | null>();
   const spreads: ts.Expression[] = [];
 
@@ -149,6 +150,16 @@ export function readExports(input: ExportsInput) {
   const declarations = new Set<string>();
   const forwards: Forward[] = [];
   const aliases: ModuleFacts["aliases"][number][] = [];
+  // An ESM object property isn't a named module export. Don't add it to the owner-cycle graph.
+  const properties: Origin[] = [];
+
+  function recordProperties(value: ts.ObjectLiteralExpression) {
+    const { members } = getObjectMembers(value);
+    for (const expression of members.values()) {
+      const origin = expression && resolveOrigin(expression, "runtime");
+      if (origin) properties.push(origin);
+    }
+  }
 
   function recordAssignment(
     statement: ts.Statement,
@@ -165,7 +176,7 @@ export function readExports(input: ExportsInput) {
   }
 
   function recordCommonJsObject(statement: ts.Statement, value: ts.ObjectLiteralExpression) {
-    const { members, spreads } = getCommonJsMembers(value);
+    const { members, spreads } = getObjectMembers(value);
     const before = forwards.length;
     declarations.add("default");
 
@@ -224,11 +235,12 @@ export function readExports(input: ExportsInput) {
     }
 
     if (ts.isExportAssignment(statement)) {
-      const object = statement.isExportEquals && getObjectLiteral(statement.expression);
+      const object = getObjectLiteral(statement.expression);
 
-      if (object) {
+      if (object && statement.isExportEquals) {
         recordCommonJsObject(statement, object);
       } else {
+        if (object) recordProperties(object);
         recordAssignment(statement, { name: "default", expression: statement.expression });
       }
 
@@ -264,6 +276,9 @@ export function readExports(input: ExportsInput) {
 
       for (const item of statement.declarationList.declarations) {
         const origin = item.initializer && resolveOrigin(item.initializer, "runtime");
+        const object =
+          item.initializer && ts.isIdentifier(item.name) && getObjectLiteral(item.initializer);
+        if (object) recordProperties(object);
 
         for (const exported of getNames(item.name)) {
           declarations.add(exported);
@@ -312,5 +327,5 @@ export function readExports(input: ExportsInput) {
     }
   }
 
-  return { declarations, forwards, aliases };
+  return { declarations, forwards, aliases, properties };
 }

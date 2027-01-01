@@ -43,6 +43,8 @@ export interface Dependency extends Location {
     | "asset";
   readonly phase: Phase;
   readonly selections: readonly Selection[];
+  /** Original value names directly forwarded by this importer. Null represents a namespace. */
+  readonly forwarded?: readonly (string | null)[];
 }
 
 /** A named or wildcard export that refers to a binding in another module. */
@@ -50,6 +52,8 @@ export interface Forward {
   readonly dependency: Dependency;
   readonly exported: string | null;
   readonly member: Selection;
+  /** Ownership can follow a projection without assuming it preserves value identity. */
+  readonly derived?: true;
 }
 
 /** Local names count in a public list without adding edges to the dependency graph. */

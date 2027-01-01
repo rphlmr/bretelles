@@ -58,6 +58,7 @@ export interface Project {
 export interface Origin {
   readonly dependency: Dependency;
   readonly member: Selection;
+  readonly derived?: true;
 }
 
 /** A literal import and the compiler conditions required at this use site. */

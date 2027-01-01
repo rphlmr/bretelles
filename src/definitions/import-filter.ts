@@ -37,6 +37,7 @@ const ClauseSchema = z.strictObject({
   specifierUnder: ProjectPathSchema.exactOptional(),
   packages: z.array(ProjectPathSchema).min(1).readonly().exactOptional(),
   resolvedPackages: z.array(PackageNameSchema).min(1).readonly().exactOptional(),
+  forwards: z.union([z.literal(true), z.array(TextSchema).min(1).readonly()]).exactOptional(),
   builtin: z.literal(true).exactOptional(),
   relativeUnder: ProjectPathSchema.exactOptional(),
   targetPath: PathSchema.exactOptional(),
@@ -107,6 +108,7 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
   const inPackage = filter.packages && underDirectory(filter.packages);
   const matchPath = filter.targetPath && targetPath(filter.targetPath);
   const relative = filter.relativeUnder && relativeImport(filter.relativeUnder);
+  const forwards = filter.forwards;
 
   return (context) => {
     const { from, to, dependency } = context;
@@ -117,6 +119,14 @@ function clause(filter: z.output<typeof ClauseSchema>): ImportSelector {
     }
 
     if (filter.to && (!to || !matchesFile(filter.to, to))) {
+      return false;
+    }
+    if (
+      forwards &&
+      !dependency.forwarded?.some(
+        (name) => forwards === true || name === null || forwards.includes(name),
+      )
+    ) {
       return false;
     }
 

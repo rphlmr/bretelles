@@ -138,6 +138,8 @@ Use named React imports and handle work in events, loaders or subscriptions.
 For a necessary external binding, import `files` from `bretelles` and use
 `react({ from: files({ except: ["src/clock/binding.ts"] }) })`.
 Keep the exception specific to the reviewed adapter and test its cleanup.
+Use [`forwards`](#keep-a-capability-in-an-adapter) to stop the adapter
+from handing `useEffect` directly to another caller.
 The `--react` flag includes this preset.
 
 ## hosts()
@@ -199,6 +201,8 @@ Grant exact files inside the selected roots. Omitted grants stay closed.
 Use named runtime imports. An opaque load or default import cannot prove
 which capability it uses. Keep channel names, request validation, dispatch
 permissions and product-specific bridge restrictions in the project.
+If an authorized file must expose only business calls, add a
+[forwarding restriction](#keep-a-capability-in-an-adapter).
 
 ## operationRegistry()
 
@@ -538,6 +542,42 @@ testAdoption(project, {
   }],
 });
 ```
+
+### Keep a capability in an adapter
+
+The transport can call `ipcRenderer.invoke`. The renderer should import
+`list()` from the transport. Add this rule alongside `electronIpc()` to catch
+`export { ipcRenderer as bridge } from "electron"` even after a rename.
+
+```ts
+import { defineProject, defineRules, files, imports } from "bretelles";
+import { electronIpc } from "bretelles/presets";
+
+const transport = "src/desktop/transport.ts";
+export default defineProject({
+  presets: [electronIpc({ under: "src/desktop", ipcRenderer: [transport] })],
+  rules: [
+    defineRules({
+      "desktop/no-raw-ipc": {
+        kind: "forbid-import",
+        from: files({ only: [transport] }),
+        target: imports({ packages: ["electron"], forwards: ["ipcRenderer"] }),
+        message: "Expose list() from the transport. Keep raw IPC inside it.",
+      },
+    }),
+  ],
+});
+```
+
+`forwards` checks original runtime names on the import. The trace lists
+`forwarded` values. A wildcard or escaping namespace can expose any member.
+Use `forwards: true` for any direct value from the target, for example
+`imports({ to: "src/features/orders/sql.ts", forwards: true })` to catch
+`export const api = { query }` in an entry. Named re-exports, simple immutable
+aliases and direct properties of exported object literals are covered.
+The check stops at calls and projections. It does not track arbitrary value
+flow through functions, mutations, spreads or nested objects. Test the API
+seen by the real caller separately.
 
 ### Test a public result
 

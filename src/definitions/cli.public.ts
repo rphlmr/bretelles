@@ -139,6 +139,8 @@ function formatImport({
   target,
   external,
   tsconfig,
+  selections,
+  forwarded,
 }: Dependency) {
   const context = [tsconfig ?? "default compiler options"];
   if (external) {
@@ -147,6 +149,12 @@ function formatImport({
     if (external.subpath) context.push(`entry ${external.subpath}`);
     if (external.declarationPackage) context.push(`declarations ${external.declarationPackage}`);
   }
+  if (selections.some((selection) => selection.phase !== phase)) {
+    context.push(
+      `members ${selections.map((selection) => `${selection.name ?? "*"} (${selection.phase})`).join(", ")}`,
+    );
+  }
+  if (forwarded) context.push(`forwards ${forwarded.map((name) => name ?? "*").join(", ")}`);
   return `${file}:${line}:${column} [${phase}/${resolution}] ${JSON.stringify(specifier)} -> ${target ?? "(no project file)"} | ${context.join(" | ")}`;
 }
 

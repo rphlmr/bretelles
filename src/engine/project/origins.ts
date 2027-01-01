@@ -64,6 +64,7 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
   const types = new Map<string, ts.TypeNode | null>();
   const values = new Map<string, ts.Expression | null>();
   const members = new Map<string, string>();
+  const indirect = new Set<string>();
 
   for (const statement of source.statements) {
     // A type import and a local function can legally share a name, as can a value and a local interface.
@@ -82,6 +83,12 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
     for (const item of statement.declarationList.declarations) {
       for (const name of getNames(item.name)) {
         values.set(name, item.initializer ?? null);
+        if (
+          !(statement.declarationList.flags & ts.NodeFlags.Const) ||
+          !ts.isIdentifier(item.name)
+        ) {
+          indirect.add(name);
+        }
       }
 
       // Direct require() calls have no import specifier to retain the selected member.
@@ -102,12 +109,15 @@ function getLocalBindings(source: ts.SourceFile, edges: ExportsInput["edges"]) {
 
         if (key !== null) {
           members.set(element.name.text, key);
+          if (statement.declarationList.flags & ts.NodeFlags.Const && !element.initializer) {
+            indirect.delete(element.name.text);
+          }
         }
       }
     }
   }
 
-  return { type: types, runtime: values, members };
+  return { type: types, runtime: values, members, indirect };
 }
 
 /** A changed type parameter still points to the same owner for cycle detection. */
@@ -167,6 +177,8 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
     const seen = new Set<ts.Node>();
     let cursor = expression;
     let member: string | null = null;
+    let derived = false;
+    let accesses = 0;
     let typeUsage: ResolvedOrigin["typeUsage"];
 
     while (!seen.has(cursor)) {
@@ -181,6 +193,8 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
 
         if (local) {
           if (space === "runtime") {
+            if (locals.indirect.has(cursor.text)) derived = true;
+            if (locals.members.has(cursor.text)) accesses++;
             member = locals.members.get(cursor.text) ?? member;
           }
 
@@ -197,14 +211,20 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
         return {
           dependency: binding.dependency,
           member: { name: binding.member.name ?? member, phase: binding.member.phase },
+          ...(derived || accesses > (binding.member.name === null ? 1 : 0)
+            ? { derived: true }
+            : {}),
           // A local value can share its name with a type import. Only the actual lookup path is reliable.
           ...(cursor === expression && { directImport: true }),
           ...(typeUsage && { typeUsage }),
         };
       } else if (ts.isPropertyAccessExpression(cursor)) {
+        accesses++;
         member = cursor.name.text;
         cursor = cursor.expression;
       } else if (ts.isElementAccessExpression(cursor)) {
+        accesses++;
+        if (!ts.isStringLiteralLikeNode(cursor.argumentExpression)) derived = true;
         member = ts.isStringLiteralLikeNode(cursor.argumentExpression)
           ? cursor.argumentExpression.text
           : null;
@@ -254,7 +274,11 @@ export function createOriginResolver({ bindings, source, edges }: ExportsInput) 
         const dependency = edges.get(cursor);
 
         return dependency
-          ? { dependency, member: { name: member, phase: dependency.phase } }
+          ? {
+              dependency,
+              member: { name: member, phase: dependency.phase },
+              ...(derived || accesses > 1 ? { derived: true } : {}),
+            }
           : null;
       }
     }

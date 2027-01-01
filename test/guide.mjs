@@ -437,6 +437,31 @@ export default defineProject({rules:[defineRules({
     },
   );
 
+  await t.test("the transport policy keeps a renamed capability in its owner", () => {
+    const { put, issues, run, root } = application(cwd, "transport");
+    const [policy] = snippets(
+      guides.extend.markdown.split("### Keep a capability in an adapter")[1],
+    );
+    put("bretelles.config.ts", policy);
+    execFileSync(
+      join(cwd, "node_modules/.bin/tsc"),
+      ["--strict", "--module", "nodenext", "--noEmit", "--types", "node", "bretelles.config.ts"],
+      { cwd: root },
+    );
+    const transport = "src/desktop/transport.ts";
+    put(
+      transport,
+      'import {ipcRenderer as bus} from "electron"; export const list=()=>bus.invoke("orders");',
+    );
+    assert.deepEqual(issues(0), []);
+    put(transport, 'export {ipcRenderer as port} from "electron";');
+    assert.deepEqual(
+      issues(1).map((item) => item.ruleId),
+      ["desktop/no-raw-ipc"],
+    );
+    assert.match(run(1, "check", "--trace-imports", transport), /forwards ipcRenderer/u);
+  });
+
   await t.test("the same registration in rules and a preset returns identical diagnostics", () => {
     const { put, issues } = application(cwd, "registration");
     const [registry, rules] = snippets(guides.operationRegistry.markdown);
