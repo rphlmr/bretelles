@@ -1,5 +1,11 @@
 # bretelles
 
+## 0.6.0
+
+### Minor Changes
+
+- Use `indexLayout` to find source owners, roles and workspaces from an in-memory list of paths without scanning files or resolving imports.
+
 ## 0.5.0
 
 ### Minor Changes

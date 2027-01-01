@@ -14,7 +14,7 @@ import { isSynchronous, parseDefinition } from "../engine/config/validation.publ
 import { inspectConfigured } from "../engine/inspect.public.ts";
 import { compileRules } from "./compile.ts";
 import { createCoverage } from "./coverage.ts";
-import { ProjectPathSchema, assertRecord, implementationFiles } from "./contract.ts";
+import { ProjectPathSchema, assertRecord } from "./contract.ts";
 import { listGitFiles } from "./git.public.ts";
 import {
   gitFixture,
@@ -23,7 +23,7 @@ import {
   inspectPolicy,
   readScan,
 } from "./inspection.ts";
-import { prepareLayout } from "./layout.ts";
+import { createLayoutScan, prepareLayout } from "./layout.ts";
 import { markedOwners } from "./ownership.public.ts";
 
 interface Coding extends Pick<
@@ -175,7 +175,7 @@ function prepareProject(project: ProjectDefinition) {
   }
 
   const git = inventory === undefined ? undefined : parseDefinition(InventorySchema, inventory);
-  const { conventions, bind } = prepareLayout(layout, { publicOnly, featuresIn });
+  const plan = prepareLayout(layout, { publicOnly, featuresIn });
   const checks = sourceChecks(coding);
 
   function inspect(
@@ -196,22 +196,10 @@ function prepareProject(project: ProjectDefinition) {
         })
       : files;
 
-    // Resolve the test convention once per source for ownership and the graph.
-    const tests = new Map<string, boolean>();
-    const classify = conventions.isTestFile;
-    const isTest =
-      classify &&
-      ((file: string) => {
-        const known = tests.get(file);
-        if (known !== undefined) return known;
-        const result = classify(file);
-        if (typeof result !== "boolean") throw new Error("testFiles must return a boolean.");
-        tests.set(file, result);
-        return result;
-      });
+    const { conventions, bindInventory } = createLayoutScan(plan);
+
     function configure(canonical: readonly string[]) {
-      const implementations = implementationFiles(canonical, isTest);
-      const ownership = bind?.(implementations);
+      const { implementations, ownership } = bindInventory(canonical);
       const selectors: RuleContext = {
         inLayer(names) {
           if (!ownership) {
@@ -238,14 +226,13 @@ function prepareProject(project: ProjectDefinition) {
         extends: [
           {
             ...conventions,
-            ...(isTest && { isTestFile: isTest }),
             ...options,
             rules: { ...checks, ...fixed },
           },
           ...(forbidAliases ? [{ conventions: { publicTypeAliases: "forbid" as const } }] : []),
         ],
       },
-      configure: bind || typeof rules === "function" ? configure : undefined,
+      configure: plan.bind || typeof rules === "function" ? configure : undefined,
       evidence,
       edit,
     });

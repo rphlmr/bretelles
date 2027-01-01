@@ -133,7 +133,8 @@ test("an installed project uses the public API and CLI without a linter", async 
     "bretelles.config.ts",
     [
       ...Object.keys(manifest.exports).map((key) => `import "${key.replace(/^\./, "bretelles")}";`),
-      'import { defineProject } from "bretelles";',
+      'import { defineProject, indexLayout } from "bretelles";',
+      'if (indexLayout({ files: ["src/cart/contract.ts"] }).get("src/cart/contract.ts")?.owner !== "src/cart") throw new Error("Missing layout owner");',
       'import { maxParameters } from "bretelles/signatures";',
       'import { react } from "bretelles/presets";',
       'export default defineProject({rules:[maxParameters({max:2})],presets:[react({ effects: "forbid" })]});',
@@ -142,7 +143,10 @@ test("an installed project uses the public API and CLI without a linter", async 
   write(
     "options.test.ts",
     [
-      'import { defineProject, files } from "bretelles";',
+      'import { defineProject, files, indexLayout, type Source } from "bretelles";',
+      'const index: ReadonlyMap<string, Source> = indexLayout({ files: ["web/start.ts"] as const, workspaces: ["web"], layout: { extend: { featuresIn: ["web"] } } });',
+      "// @ts-expect-error The inventory takes literal paths, not source objects.",
+      'indexLayout({ files: [{ file: "web/start.ts" }] });',
       'import { react } from "bretelles/presets";',
       'import { noProductEffects, effectCycles } from "bretelles/react";',
       'const from = files({ under: "src" });',
