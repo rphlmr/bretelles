@@ -17,6 +17,8 @@ export interface Selection {
 /** Facts about an import before applying the project's boundary rules. */
 export interface Dependency extends Location {
   readonly specifier: string;
+  /** A known Node loader has a base that cannot be established statically. */
+  readonly unknownRequireBase?: true;
   readonly target: string | null;
   readonly resolution:
     | "source"

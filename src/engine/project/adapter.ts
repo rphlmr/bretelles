@@ -65,6 +65,8 @@ export interface ImportRequest {
   readonly literal: ts.StringLiteralLikeNode;
   readonly phase: Phase;
   readonly mode: "module" | "require";
+  /** URL relative to import.meta.url. A null anchor cannot be resolved statically. */
+  readonly anchor?: string | null;
 }
 
 /** A mixed import can use different type and runtime exports at the same site. */

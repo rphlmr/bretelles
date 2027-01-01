@@ -7,7 +7,8 @@ import type {
   Snapshot,
 } from "typescript/sync";
 import { isBuiltin } from "node:module";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createFileSystemLayer } from "typescript/fs";
 import { ModuleKind } from "typescript/sync";
 
@@ -126,15 +127,25 @@ function createSourceLookup({ api, project }: Compiler) {
   };
 }
 
+function requireDirectory(from: string, anchor: string | null) {
+  if (anchor === null) return null;
+  try {
+    const path = fileURLToPath(new URL(anchor, pathToFileURL(from)));
+    return path.endsWith(sep) ? resolve(path) : dirname(path);
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve local workspaces through their own exports, independently of aliases and installed symlinks. */
 export function createResolver(compiler: Compiler, file: string) {
   const { project, sources, program, resolver, packageResolver, options } = compiler;
   const from = join(project.root, file);
-  const directory = dirname(from);
+  const importerDirectory = dirname(from);
   const workspace = sources.get(file)?.workspace;
   const getImplementation = createSourceLookup(compiler);
 
-  function resolveAsset(name: string): Destination | null {
+  function resolveAsset(name: string, directory: string): Destination | null {
     if (!name.startsWith(".") || !extname(name) || isSource(name)) {
       return null;
     }
@@ -144,12 +155,14 @@ export function createResolver(compiler: Compiler, file: string) {
 
   function resolveExport({
     localPackage,
+    directory,
     name,
     condition,
     snapshot,
     actual,
   }: {
     localPackage: Workspace;
+    directory: string;
     name: string;
     condition: Condition;
     snapshot: Snapshot | undefined;
@@ -216,8 +229,15 @@ export function createResolver(compiler: Compiler, file: string) {
   }
 
   // Ask TypeScript about each literal in its own file, including its import or require mode.
-  function* readSite({ literal, mode, phase }: ImportRequest) {
+  function* readSite({ literal, mode, phase, anchor }: ImportRequest) {
     const name = literal.text;
+    const directory =
+      anchor === undefined || anchor === "" || isBuiltin(name)
+        ? importerDirectory
+        : requireDirectory(from, anchor);
+    if (directory === null) {
+      return () => ({ resolution: "missing", target: null, unknownRequireBase: true }) as const;
+    }
     const actual =
       mode === "require"
         ? (yield* resolver.resolveModuleName.gen(name, directory, ModuleKind.CommonJS))
@@ -238,7 +258,7 @@ export function createResolver(compiler: Compiler, file: string) {
     return function destination(requested: Phase): Destination {
       const view = requested === "runtime" ? snapshot : undefined;
       if (localPackage) {
-        return resolveExport({ localPackage, name, condition, snapshot: view, actual });
+        return resolveExport({ localPackage, directory, name, condition, snapshot: view, actual });
       }
 
       const resolved = view
@@ -263,7 +283,7 @@ export function createResolver(compiler: Compiler, file: string) {
         }
 
         if (requested === "runtime" && isDeclaration(target)) {
-          return resolveAsset(name) ?? { resolution: "missing", target: null };
+          return resolveAsset(name, directory) ?? { resolution: "missing", target: null };
         }
 
         if (!isSource(target)) {
@@ -274,7 +294,7 @@ export function createResolver(compiler: Compiler, file: string) {
       }
 
       return (
-        resolveAsset(name) ?? {
+        resolveAsset(name, directory) ?? {
           resolution: isLocal(name, options) ? "missing" : "external",
           target: null,
         }

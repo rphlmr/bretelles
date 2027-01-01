@@ -8,11 +8,9 @@ import { getCalleeOrigin } from "./origins.ts";
 import { readExports } from "./exports.ts";
 import { createSyntaxReader } from "./syntax.ts";
 
-interface ImportSite {
+interface ImportSite extends Pick<ImportRequest, "mode" | "phase" | "anchor"> {
   readonly node: ts.Node;
   readonly argument: ts.Node | undefined;
-  readonly mode: ImportRequest["mode"];
-  readonly phase: Phase;
 }
 
 interface LiteralSite extends ImportRequest {
@@ -92,7 +90,7 @@ function isAmbientVariable(variable: ts.VariableDeclaration) {
   return false;
 }
 
-function isLoader(callee: ts.Identifier, checker: Checker) {
+function localBinding(callee: ts.Identifier, checker: Checker) {
   for (const item of checker.getSymbolAtLocation(callee)?.declarations ?? []) {
     if (/\.d\.[cm]?ts$/.test(item.path)) {
       continue;
@@ -109,54 +107,102 @@ function isLoader(callee: ts.Identifier, checker: Checker) {
     if (ts.isFunctionDeclaration(local) && !local.body) {
       continue;
     }
-    if (!ts.isVariableDeclaration(local)) {
-      return false;
-    }
-    if (isAmbientVariable(local)) {
+    if (ts.isVariableDeclaration(local) && isAmbientVariable(local)) {
       continue;
     }
-    const factory = local.initializer && unwrap(local.initializer);
-    return !!factory && ts.isCallExpression(factory) && isFactory(factory.expression, checker);
+    return local;
   }
-  return true;
+  return undefined;
 }
 
-export function getImportSite(node: ts.Node, checker: Checker): ImportSite | null {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-    const erased = ts.isImportDeclaration(node)
-      ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
-      : node.isTypeOnly;
+function isModuleUrl(value: ts.Expression) {
+  const expression = unwrap(value);
+  if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "url") return false;
+  const meta = unwrap(expression.expression);
+  return ts.isMetaProperty(meta) && meta.keywordToken === ts.SyntaxKind.ImportKeyword;
+}
 
-    return node.moduleSpecifier
-      ? { node, argument: node.moduleSpecifier, mode: "module", phase: erased ? "type" : "runtime" }
-      : null;
-  }
+function factoryAnchor(factory: ts.CallExpression, checker: Checker): string | null {
+  const argument = factory.arguments[0];
+  if (!argument) return null;
+  const base = unwrap(argument);
+  if (isModuleUrl(base)) return "";
+  if (ts.isStringLiteralLikeNode(base) && base.text.startsWith("file:")) return base.text;
+  if (!ts.isNewExpression(base) || !ts.isIdentifier(base.expression)) return null;
+  const origin = getCalleeOrigin(base.expression, checker);
+  if (origin?.name !== "URL" || (origin.module && !["node:url", "url"].includes(origin.module)))
+    return null;
+  const [path, url] = base.arguments ?? [];
+  return path && ts.isStringLiteralLikeNode(path) && url && isModuleUrl(url) ? path.text : null;
+}
 
-  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
-    return { node, argument: node.argument.literal, mode: "module", phase: "type" };
-  }
+/** Skip symbol lookups for ordinary calls in files that cannot import a Node factory. */
+export function createImportReader(source: ts.SourceFile, checker: Checker) {
+  const factories = source.imports.some(
+    (literal) => ts.isStringLiteralLikeNode(literal) && isNodeModule(literal.text),
+  );
+  return function getImportSite(node: ts.Node): ImportSite | null {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const erased = ts.isImportDeclaration(node)
+        ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+        : node.isTypeOnly;
 
-  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-    return {
-      node,
-      argument: node.moduleReference.expression,
-      mode: "require",
-      phase: node.isTypeOnly ? "type" : "runtime",
-    };
-  }
-
-  if (ts.isCallExpression(node)) {
-    const callee = unwrap(node.expression);
-    if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-      return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
+      return node.moduleSpecifier
+        ? {
+            node,
+            argument: node.moduleSpecifier,
+            mode: "module",
+            phase: erased ? "type" : "runtime",
+          }
+        : null;
     }
 
-    if (ts.isIdentifier(callee) && callee.text === "require" && isLoader(callee, checker)) {
-      return { node, argument: node.arguments[0], mode: "require", phase: "runtime" };
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      return { node, argument: node.argument.literal, mode: "module", phase: "type" };
     }
-  }
 
-  return null;
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      return {
+        node,
+        argument: node.moduleReference.expression,
+        mode: "require",
+        phase: node.isTypeOnly ? "type" : "runtime",
+      };
+    }
+
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      if (callee.kind === ts.SyntaxKind.ImportKeyword) {
+        return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
+      }
+
+      const site = {
+        node,
+        argument: node.arguments[0],
+        mode: "require",
+        phase: "runtime",
+      } as const;
+      if (ts.isPropertyAccessExpression(callee) && callee.name.text === "require") {
+        const base = unwrap(callee.expression);
+        return ts.isIdentifier(base) && base.text === "module" && !localBinding(base, checker)
+          ? site
+          : null;
+      }
+
+      let loader = callee;
+      if (ts.isIdentifier(callee) && (factories || callee.text === "require")) {
+        const local = localBinding(callee, checker);
+        if (!local) return callee.text === "require" ? site : null;
+        if (!ts.isVariableDeclaration(local) || !local.initializer) return null;
+        loader = unwrap(local.initializer);
+      }
+      if (factories && ts.isCallExpression(loader) && isFactory(loader.expression, checker)) {
+        return { ...site, anchor: factoryAnchor(loader, checker) };
+      }
+    }
+
+    return null;
+  };
 }
 
 function getMember(node: ts.Identifier): string | null {
@@ -342,14 +388,14 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     return { file, line: line + 1, column: character + 1 };
   }
 
-  function collect({ node, argument, phase, mode }: ImportSite) {
+  function collect({ node, argument, ...site }: ImportSite) {
     if (!argument || !ts.isStringLiteralLikeNode(argument)) {
       const call = ts.isCallExpression(node) && argument && !ts.isSpreadElement(argument);
-      const kind = call ? (mode === "require" ? "require" : "import") : null;
+      const kind = call ? (site.mode === "require" ? "require" : "import") : null;
       computed.push({ ...locate(node), kind });
       return;
     }
-    sites.push({ node, literal: argument, mode, phase });
+    sites.push({ node, literal: argument, ...site });
   }
 
   function record({ node, literal, phase }: LiteralSite, destination: ResolvePhase) {
@@ -378,9 +424,10 @@ export function readModule({ file, source, checker, resolve, syntax }: ModuleInp
     readSelections({ node, dependency, typeDependency, bindings, namespaces });
   }
 
+  const readImport = createImportReader(source, checker);
   function visit(node: ts.Node) {
     reader?.visit(node);
-    const site = getImportSite(node, checker);
+    const site = readImport(node);
 
     if (site) {
       collect(site);

@@ -5,6 +5,53 @@ import type { Rules } from "../rules/contract.ts";
 import { codingPreset, makeProject } from "../../../test/project/fixture.ts";
 
 await describe("loader and interface bindings", async () => {
+  await it("resolves Node loads from the factory base and keeps the original caller", () => {
+    using project = makeProject({
+      "src/ui/client.cjs": "module.exports = 7;",
+      "src/data/client.cjs": "module.exports = 42;",
+      "src/ui/orders.mts": [
+        'import {createRequire as create} from "node:module";',
+        'const require = create(new URL("../data/package.json", import.meta.url));',
+        'require("./client.cjs");',
+        "const load = create(import.meta.url);",
+        'load("./client.cjs");',
+        'create(import.meta.url)("../data/client.cjs");',
+        'function local(load: (s: string) => void) { load("./fake.cjs"); }',
+        "load(name);",
+        'create(unknownBase)("./client.cjs");',
+        'function other(URL: any) { create(new URL("../data/package.json", import.meta.url))("./client.cjs"); }',
+      ].join("\n"),
+      "src/ui/start.cjs": [
+        'module.require("../data/client.cjs");',
+        'function local(module) { module.require("fake"); }',
+      ].join("\n"),
+    });
+    const report = project.scan();
+    assert.deepEqual(
+      report.dependencies
+        .filter((d) => d.specifier === "./client.cjs")
+        .map((d) => [d.line, d.target]),
+      [
+        [3, "src/data/client.cjs"],
+        [5, "src/ui/client.cjs"],
+        [9, null],
+        [10, null],
+      ],
+    );
+    assert.deepEqual(
+      report.issues.map((i) => [i.file, i.line, i.code]),
+      [
+        ["src/ui/orders.mts", 3, "private_import"],
+        ["src/ui/orders.mts", 6, "private_import"],
+        ["src/ui/orders.mts", 8, "dynamic_import"],
+        ["src/ui/orders.mts", 9, "unresolved_import"],
+        ["src/ui/orders.mts", 10, "unresolved_import"],
+        ["src/ui/start.cjs", 1, "private_import"],
+      ],
+    );
+    assert.ok(!report.dependencies.some((d) => d.specifier.includes("fake")));
+  });
+
   await it("should distinguish CommonJS loaders from shadowed functions", () => {
     using project = makeProject({
       "src/cart/main.cjs": [
