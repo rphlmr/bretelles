@@ -15,6 +15,20 @@ await test("literal inventories recognize renamed Node loaders without inferring
   );
 });
 
+await test("recognizes wrapped literal loader arguments without evaluating expressions", () => {
+  const text = [
+    'import(("first"));',
+    'require("second" as const);',
+    "import(`third` satisfies string);",
+    'require("prefix" + id);',
+    "import(name);",
+  ].join("\n");
+  assert.deepEqual(
+    readImportSpecifiers([{ file: "entry.ts", text }]).map(({ specifier }) => specifier),
+    ["first", "second", "third"],
+  );
+});
+
 await test("records require on the CommonJS module that owns the exports", () => {
   const text = 'module.exports = () => module.require("driver")();';
   assert.deepEqual(

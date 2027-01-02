@@ -1,6 +1,6 @@
 {
   "name": "bretelles",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Check JavaScript and TypeScript architecture boundaries, dependencies and project conventions.",
   "keywords": [
     "architecture",
@@ -85,6 +85,7 @@
     "verify": "npm run check && npm test && npm run test:package"
   },
   "dependencies": {
+    "character-entities-html4": "2.1.0",
     "typescript": "7.1.2",
     "zod": "4.6.7"
   },

@@ -54,7 +54,11 @@ testProject(defineProject({ presets: [ipc] }), {
 
 testProject(defineProject({ presets: [electronIpc({ under })] }), {
   name: "unspecified IPC grants are closed in the desktop roots",
-  valid: [{ [view]: 'import type { ipcMain } from "electron";' }],
+  valid: [
+    {
+      [view]: 'import type { ipcMain } from "electron"; import {type ipcRenderer} from "electron";',
+    },
+  ],
   invalid: [
     {
       files: { [main]: 'import { ipcMain } from "electron";' },
@@ -62,6 +66,32 @@ testProject(defineProject({ presets: [electronIpc({ under })] }), {
     },
   ],
 });
+
+const inlineBridge = 'import { type contextBridge as typed, shell } from "electron";';
+testProject(
+  defineProject({
+    presets: [electronIpc({ under, contextBridge: [bridge], includeInlineTypes: true })],
+  }),
+  {
+    name: "inline type restrictions follow the exact runtime IPC grants",
+    valid: [
+      {
+        [bridge]: inlineBridge,
+        [view]:
+          'import type {contextBridge} from "electron"; import { shell, type IpcRenderer } from "electron";',
+      },
+    ],
+    invalid: [
+      {
+        files: { [view]: inlineBridge, [bridge]: 'export { type ipcMain } from "electron/main";' },
+        at: [
+          { file: bridge, line: 1, code: "restricted_import", ruleId: "electron/main" },
+          { file: view, line: 1, code: "restricted_import", ruleId: "electron/bridge" },
+        ],
+      },
+    ],
+  },
+);
 
 await test("a grant outside the desktop roots cannot silently authorize another product", () => {
   assert.throws(() => electronIpc({ under, ipcMain: ["src/other/main.ts"] }), /outside/);

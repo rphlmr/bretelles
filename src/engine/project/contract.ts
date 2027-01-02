@@ -1,4 +1,10 @@
 import type { Architecture } from "../config/contract.ts";
+import type { Source, StringLiteralSite } from "../model/contract.ts";
+
+export interface StringCollection {
+  readonly matches: (source: Source) => boolean;
+  readonly sites: StringLiteralSite[];
+}
 
 /** A single in-memory change to an existing source. Only the test runner supplies one. */
 export interface SourceEdit {

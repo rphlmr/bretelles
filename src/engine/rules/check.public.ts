@@ -79,13 +79,7 @@ export function getSyntaxRequest(source: Source, rules: Rules): SyntaxRequest | 
   };
 }
 
-function matchesMember(selection: Selection, rule: Pick<ImportRule, "members" | "phase">) {
-  return (
-    (!rule.phase || rule.phase === selection.phase) &&
-    (selection.name === null || rule.members?.includes(selection.name) === true)
-  );
-}
-
+/** Return the selected bindings for adoption reports or a boolean for whole-edge decisions. */
 function matchesImport({
   rule,
   context,
@@ -111,9 +105,18 @@ function matchesImport({
     return !phase || phase === dependency.phase;
   }
 
-  const requested = phase ? { members, phase } : { members };
-
-  return dependency.selections.some((selection) => matchesMember(selection, requested));
+  const wholeStatement =
+    rule.includeInlineTypes && phase === "runtime" && dependency.phase === "runtime";
+  const candidates =
+    wholeStatement && dependency.inlineTypes
+      ? [...dependency.selections, ...dependency.inlineTypes]
+      : dependency.selections;
+  const selected = candidates.filter(
+    (selection) =>
+      (wholeStatement || !phase || phase === selection.phase) &&
+      (selection.name === null || members.includes(selection.name)),
+  );
+  return selected.length ? selected : false;
 }
 
 /** A precise import restriction explains one edge. The original boundary remains available as evidence. */
@@ -154,11 +157,14 @@ export function checkRestriction({
   type Diagnostic = ReturnType<typeof diagnostic>;
   let first: Diagnostic | undefined;
   const bindings = new Map<Selection, Diagnostic>();
+  const extra =
+    evidence && dependency.inlineTypes && rules.some((rule) => rule.includeInlineTypes)
+      ? dependency.inlineTypes.length
+      : 0;
   for (const rule of rules) {
-    if (!matchesImport({ rule, context, phase: rule.phase })) {
-      continue;
-    }
-    if (!evidence || !rule.members) {
+    const matched = matchesImport({ rule, context, phase: rule.phase });
+    if (!matched) continue;
+    if (!evidence || matched === true) {
       if (first) {
         break;
       }
@@ -180,9 +186,7 @@ export function checkRestriction({
       }
       return diagnostic(rule);
     }
-    const selected = dependency.selections.filter(
-      (selection) => !bindings.has(selection) && matchesMember(selection, rule),
-    );
+    const selected = matched.filter((selection) => !bindings.has(selection));
     if (!selected.length) {
       continue;
     }
@@ -192,7 +196,7 @@ export function checkRestriction({
     for (const selection of selected) {
       bindings.set(selection, issue);
     }
-    if (bindings.size === dependency.selections.length) {
+    if (bindings.size === dependency.selections.length + extra) {
       break;
     }
   }

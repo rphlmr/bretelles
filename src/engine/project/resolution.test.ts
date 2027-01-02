@@ -21,6 +21,41 @@ const labelsManifest = (extra: boolean) =>
     },
   });
 
+await it("reports local assets using the resolved alias or loader base and leaves source targets unchanged", () => {
+  using project = makeProject({
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        module: "NodeNext",
+        resolveJsonModule: true,
+        paths: { "@data/*": ["./src/data/*"] },
+      },
+    }),
+    "src/data/labels.json": "{}",
+    "src/data/theme.css": "",
+    "src/ui/labels.json": "{}",
+    "src/ui/view.mts": [
+      'import { createRequire } from "node:module";',
+      'import labels from "@data/labels.json" with { type: "json" };',
+      'const load = createRequire(new URL("../data/package.json", import.meta.url));',
+      'load("./labels.json");',
+      'load("./theme.css");',
+      'load("./missing.json");',
+      'load("dep");',
+    ].join("\n"),
+  });
+  assert.deepEqual(
+    project.scan().dependencies.map(({ specifier, target, asset }) => [specifier, target, asset]),
+    [
+      ["node:module", null, undefined],
+      ["@data/labels.json", null, "src/data/labels.json"],
+      ["./labels.json", null, "src/data/labels.json"],
+      ["./theme.css", null, "src/data/theme.css"],
+      ["./missing.json", null, undefined],
+      ["dep", null, undefined],
+    ],
+  );
+});
+
 await describe("workspace conditions", async () => {
   await it("keeps an export specific to each config and reads changed conditions on the next scan", () => {
     const preview = "apps/preview/tsconfig.json";

@@ -5,6 +5,14 @@ export interface Location {
   readonly column: number;
 }
 
+/** Cooked string text or the static part before the first template substitution. */
+export interface StringLiteralSite extends Location {
+  readonly kind: "string" | "template-prefix";
+  readonly value: string;
+  /** A direct element of an array literal, ignoring surrounding parentheses. */
+  readonly arrayElement: boolean;
+}
+
 /** Runtime edges include empty imports and inline type specifiers that can leave a side effect. */
 export type Phase = "runtime" | "type";
 
@@ -30,6 +38,8 @@ export interface Dependency extends Location {
     readonly subpath?: string;
     readonly declarationPackage?: string;
   };
+  /** Project-relative path of a resolved local non-source file, including JSON. */
+  readonly asset?: string;
   /** A known Node loader has a base that cannot be established statically. */
   readonly unknownRequireBase?: true;
   readonly target: string | null;
@@ -43,6 +53,8 @@ export interface Dependency extends Location {
     | "asset";
   readonly phase: Phase;
   readonly selections: readonly Selection[];
+  /** Only on a runtime edge whose inline type names resolved to a separate destination. */
+  readonly inlineTypes?: readonly Selection[];
   /** Original value names directly forwarded by this importer. Null represents a namespace. */
   readonly forwarded?: readonly (string | null)[];
 }

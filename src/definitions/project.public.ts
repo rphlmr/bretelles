@@ -180,7 +180,7 @@ function prepareProject(project: ProjectDefinition) {
 
   function inspect(
     context: Context & Pick<Scan, "scope">,
-    { binding, evidence, edit, coverage }: Request,
+    { binding, evidence, edit, coverage, strings }: Request,
   ) {
     const inspection = {
       binding,
@@ -234,6 +234,7 @@ function prepareProject(project: ProjectDefinition) {
       },
       configure: plan.bind || typeof rules === "function" ? configure : undefined,
       evidence,
+      strings,
       edit,
     });
     inspection.coverage?.finish(report);

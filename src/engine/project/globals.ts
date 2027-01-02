@@ -2,7 +2,7 @@ import type { Checker } from "typescript/sync";
 import * as ts from "typescript/ast";
 
 import type { Location } from "../model/contract.ts";
-import { getPropertyKey } from "./origins.ts";
+import { accessKey, getPropertyKey, unwrap } from "./origins.ts";
 
 const hosts = new Set(["globalThis", "global", "self", "window"]);
 
@@ -14,27 +14,14 @@ interface Access {
 
 function readPath(expression: ts.Expression): { root: ts.Identifier; parts: string[] } | null {
   const parts: string[] = [];
-  let node = expression;
+  let node = unwrap(expression);
 
   while (!ts.isIdentifier(node)) {
-    if (ts.isPropertyAccessExpression(node)) {
-      parts.push(node.name.text);
-    } else if (
-      ts.isElementAccessExpression(node) &&
-      ts.isStringLiteralLikeNode(node.argumentExpression)
-    ) {
-      parts.push(node.argumentExpression.text);
-    } else if (
-      !ts.isAsExpression(node) &&
-      !ts.isParenthesizedExpression(node) &&
-      !ts.isNonNullExpression(node) &&
-      !ts.isSatisfiesExpression(node) &&
-      !ts.isTypeAssertion(node)
-    ) {
-      return null;
-    }
-
-    node = node.expression;
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
+    const key = accessKey(node);
+    if (key === null) return null;
+    parts.push(key);
+    node = unwrap(node.expression);
   }
 
   return { root: node, parts: parts.toReversed() };
@@ -244,12 +231,9 @@ export function createGlobalReader({
       return;
     }
 
-    if (
-      (ts.isPropertyAccessExpression(node) && couldMatch(node.name.text)) ||
-      (ts.isElementAccessExpression(node) &&
-        ts.isStringLiteralLikeNode(node.argumentExpression) &&
-        couldMatch(node.argumentExpression.text))
-    ) {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const key = accessKey(node);
+      if (key === null || !couldMatch(key)) return;
       const path = readPath(node);
 
       if (path && !isErased(node)) {

@@ -18,6 +18,15 @@ export function unwrap(expression: ts.Expression): ts.Expression {
   return node;
 }
 
+/** Static member names share one definition across global, import and export checks. */
+export function accessKey(
+  node: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+): string | null {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  const key = unwrap(node.argumentExpression);
+  return ts.isStringLiteralLikeNode(key) ? key.text : null;
+}
+
 /** Resolve a direct named import, distinguishing global names from local lookalikes. */
 export function getCalleeOrigin(callee: ts.Identifier, checker: Checker) {
   const symbol = checker.getSymbolAtLocation(callee);

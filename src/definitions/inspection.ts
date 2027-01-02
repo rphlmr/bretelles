@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Discovery } from "../adoption/contract.ts";
 import type { Architecture } from "../engine/config/contract.ts";
 import type { Evidence, Report } from "../engine/model/contract.ts";
-import type { SourceEdit } from "../engine/project/contract.ts";
+import type { SourceEdit, StringCollection } from "../engine/project/contract.ts";
 import type { Rule } from "./rules.public.ts";
 import type { CoverageRequest } from "./coverage.ts";
 import { summarizeProject } from "../adoption/discover.public.ts";
@@ -39,6 +39,7 @@ export interface Binding {
 }
 
 export interface Request {
+  readonly strings?: StringCollection;
   readonly coverage?: CoverageRequest | undefined;
   readonly binding?: Binding | undefined;
   readonly evidence?: Evidence;

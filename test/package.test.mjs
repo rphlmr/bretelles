@@ -143,11 +143,17 @@ test("an installed project uses the public API and CLI without a linter", async 
   write(
     "options.test.ts",
     [
-      'import { defineProject, files, indexLayout, type Source } from "bretelles";',
+      'import { defineProject, files, indexLayout, inspectWithStringLiterals, type Source, type StringLiteralSite } from "bretelles";',
+      'const assets: (string | undefined)[] = defineProject({}).inspect({ root: "app" }).dependencies.map((edge) => edge.asset);',
+      'const sites: readonly StringLiteralSite[] = inspectWithStringLiterals(defineProject({}), { from: files({ under: "app" }) }).literals;',
+      "// @ts-expect-error Use a file selector to limit string collection.",
+      'inspectWithStringLiterals(defineProject({}), { from: "app" });',
       'const index: ReadonlyMap<string, Source> = indexLayout({ files: ["web/start.ts"] as const, workspaces: ["web"], layout: { extend: { featuresIn: ["web"] } } });',
       "// @ts-expect-error The inventory takes literal paths, not source objects.",
       'indexLayout({ files: [{ file: "web/start.ts" }] });',
-      'import { react } from "bretelles/presets";',
+      'import { electronIpc, operationRegistry, react } from "bretelles/presets";',
+      'electronIpc({ under: "src/desktop", includeInlineTypes: true });',
+      'operationRegistry({ under: "src/features", target: "src/commands.ts", members: ["declare"], registry: "src/registry.ts", includeInlineTypes: true });',
       'import { noProductEffects, effectCycles } from "bretelles/react";',
       'const from = files({ under: "src" });',
       "defineProject({ rules: [noProductEffects({ from }), effectCycles()] });",
@@ -185,6 +191,18 @@ test("an installed project uses the public API and CLI without a linter", async 
     'import {save} from "./service.ts"; export const submit=()=>save();',
   );
   write("app/src/basket/page.ts", 'import {submit} from "../orders/api.public.ts"; submit();');
+  write(
+    "literals.mjs",
+    [
+      'import { defineProject, inspectWithStringLiterals } from "bretelles";',
+      'import assert from "node:assert/strict";',
+      'const {report, literals} = inspectWithStringLiterals(defineProject({}), {root: "app", scope: ["src/basket"]});',
+      'assert.deepEqual(literals.map(site => site.value), ["../orders/api.public.ts"]);',
+      "assert.deepEqual(report.issues, []);",
+      'assert.ok(!("literals" in report));',
+    ].join("\n"),
+  );
+  execFileSync(process.execPath, ["literals.mjs"], { cwd });
   const scan = (status, ...args) => JSON.parse(check(status, "--root", "app", "--json", ...args));
   assert.deepEqual(scan(0).issues, []);
   write(

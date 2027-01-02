@@ -315,9 +315,24 @@ permissions and product-specific bridge restrictions in the project.
 If an authorized file must expose only business calls, add a
 [forwarding restriction](#keep-a-capability-in-an-adapter).
 
+With `includeInlineTypes: true`, a runtime statement such as
+`import { type ipcMain, shell } from "electron"` also needs the grant for
+`ipcMain`. A standalone `import type` stays outside the grant check.
+
 ## operationRegistry()
 
 Require runtime registration of feature operation declarations.
+
+When `verbatimModuleSyntax` preserves loads with inline type specifiers, use
+`includeInlineTypes: true` to apply both declaration and registration checks to
+these bindings. The default checks value selections. A separate `import type`
+never triggers registration.
+
+Custom `forbid-import` rules can opt in with `members`, `phase: "runtime"` and
+`includeInlineTypes: true`. For `require-registration`, set `members` and
+`includeInlineTypes: true`. These rules also check inline names when a package
+resolves types and runtime code to different files. The type bindings stay on
+their type edge and are available as `inlineTypes` on the runtime edge.
 
 Suppose `operationsFor` binds a feature to a runtime. Each declaration
 belongs in an `operations.public.ts` file. The team wants an explicit load

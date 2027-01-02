@@ -263,6 +263,39 @@ caller's graph. The check reports a shortest path and the rule's advice.
   for comparing findings. `project.inspect({ root })` exposes sources, dependencies,
   issues and reviews. Keep product-specific checks in the consumer.
 
+For a resolved local data file such as a JSON import, `dependency.asset` gives
+the project-relative path after compiler aliases and loader bases are resolved.
+It does not add a source to the graph or change `dependency.target`. Built-ins,
+installed packages and missing files have no local asset path.
+
+### Collect strings for a project check
+
+Use `inspectWithStringLiterals` when a local check needs source strings alongside
+the normal report. It shares the compiler traversal. The optional `from` selector
+limits only the strings collected from selected implementation files. It does
+not change which dependencies or violations appear in the report.
+
+```ts
+import { files, inspectWithStringLiterals } from "bretelles";
+import project from "./bretelles.config.ts";
+
+const { report, literals } = inspectWithStringLiterals(project, {
+  root: process.cwd(),
+  from: files({ under: "src/view" }),
+});
+
+const labels = new Set(literals.filter((site) => site.kind === "string").map((site) => site.value));
+```
+
+Each site includes `file`, one-based `line` and `column`, and `arrayElement` for a
+direct element of an array literal. The `value` is the decoded text of a string or
+a template without substitutions. For an interpolated template, `kind` is
+`"template-prefix"` and `value` stops at the first substitution. JSX attributes decode
+character references. Tagged segments without a cooked value are skipped. Comments, directive prologues and test files are excluded. Imports, object keys and type literals can contribute
+strings. The API does not infer what a call means or evaluate expressions.
+The separate `literals` array can contain private text. Keep it local. Ordinary
+reports and CLI output never include this inventory.
+
 ## Run in CI
 
 Run the CLI from a trusted directory. It executes that directory's config, including
