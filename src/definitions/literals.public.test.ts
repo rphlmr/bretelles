@@ -60,6 +60,34 @@ await test("literal collection uses selected implementations in the same project
   assert.ok(!("literals" in next.report));
 });
 
+await test("collects JSX attribute values and only defined template heads", () => {
+  using app = makeProject({
+    "src/view/labels.tsx": [
+      'const first = <Text label="open&#86;ersions&#x2e;&eacute;&amp;&apos;"/>;',
+      'const second = <Text label={"open&#86;ersions"}/>;',
+      'const third = <Text label="&amp;lt;&unknown;&amp &period; &#128;"/>;',
+      'const fourth = <Text label="&#x1F336;"/>;',
+      "tag`no\\unicode`;",
+      "tag`bad\\unicode${id}`;",
+      "tag`ok\\u002e${id}\\unicode`;",
+      "tag`no\\\\unicode`;",
+      "tag`invalid\\8`;",
+    ].join("\n"),
+  });
+  const { literals } = inspectWithStringLiterals(defineProject({}), { root: app.root });
+  assert.deepEqual(
+    literals.map(({ line, kind, value }) => [line, kind, value]),
+    [
+      [1, "string", "openVersions.é&'"],
+      [2, "string", "open&#86;ersions"],
+      [3, "string", "&lt;&unknown;&amp &period; \u0080"],
+      [4, "string", "🌶"],
+      [7, "template-prefix", "ok."],
+      [8, "string", "no\\unicode"],
+    ],
+  );
+});
+
 await test("literal selection validates selectors and preserves scope failures", () => {
   using app = makeProject({ "src/page.ts": 'render("title");' });
   const project = defineProject({});

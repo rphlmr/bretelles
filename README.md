@@ -285,7 +285,8 @@ const labels = new Set(literals.filter((site) => site.kind === "string").map((si
 Each site includes `file`, one-based `line` and `column`, and `arrayElement` for a
 direct element of an array literal. The `value` is the decoded text of a string or
 a template without substitutions. For an interpolated template, `kind` is
-`"template-prefix"` and `value` stops at the first substitution. Comments and
+`"template-prefix"` and `value` stops at the first substitution. JSX attributes decode
+character references. Tagged segments without a cooked value are skipped. Comments and
 test files are excluded. Imports, object keys and type literals can contribute
 strings. The API does not infer what a call means or evaluate expressions.
 The separate `literals` array can contain private text. Keep it local. Ordinary

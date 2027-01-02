@@ -4,6 +4,7 @@ import * as ts from "typescript/ast";
 import type { Dependency, Location, Phase, Selection } from "../model/contract.ts";
 import type { CheckedModule } from "../rules/contract.ts";
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
+import { literalValue } from "./literals.ts";
 import { createLoaderReader } from "./loaders.ts";
 import { accessKey, unwrap } from "./origins.ts";
 import { readExports } from "./exports.ts";
@@ -326,13 +327,15 @@ export function readModule({
   const readImport = createImportReader(source, checker);
   function visit(node: ts.Node) {
     if (literals && (ts.isStringLiteralLikeNode(node) || ts.isTemplateExpression(node))) {
-      const template = ts.isTemplateExpression(node);
-      literals.push({
-        ...locate(node),
-        kind: template ? "template-prefix" : "string",
-        value: template ? node.head.text : node.text,
-        arrayElement: ts.isArrayLiteralExpression(parentOutsideParens(node)),
-      });
+      const value = literalValue(node, source);
+      if (value !== undefined) {
+        literals.push({
+          ...locate(node),
+          kind: ts.isTemplateExpression(node) ? "template-prefix" : "string",
+          value,
+          arrayElement: ts.isArrayLiteralExpression(parentOutsideParens(node)),
+        });
+      }
     }
     reader?.visit(node);
     const site = readImport(node);
