@@ -8,6 +8,8 @@ import { definePreset } from "../plugins.ts";
 export interface ElectronIpcOptions {
   /** Desktop source roots. Ownership grants are exact project-relative paths inside these roots. */
   readonly under: string | readonly string[];
+  /** Match protected names on any runtime statement, including inline type specifiers. */
+  readonly includeInlineTypes?: boolean;
   /** Main process files that can register IPC handlers. */
   readonly ipcMain?: readonly string[];
   /** Preload files that can expose the typed bridge. */
@@ -19,6 +21,7 @@ export interface ElectronIpcOptions {
 const owners = z.array(SourceFileSchema).readonly().default([]);
 const OptionsSchema = z.strictObject({
   under: DirectoriesSchema,
+  includeInlineTypes: z.boolean().exactOptional(),
   ipcMain: owners,
   contextBridge: owners,
   ipcRenderer: owners,
@@ -26,7 +29,7 @@ const OptionsSchema = z.strictObject({
 
 /** Grant named Electron IPC imports to specific runtime files. Omitted grants stay closed. */
 export function electronIpc(options: ElectronIpcOptions) {
-  const { under, ...grants } = parseDefinition(OptionsSchema, options);
+  const { under, includeInlineTypes, ...grants } = parseDefinition(OptionsSchema, options);
   const inside = underDirectory(under);
   const target = imports({ packages: ["electron"] });
 
@@ -39,6 +42,7 @@ export function electronIpc(options: ElectronIpcOptions) {
     return {
       target,
       members: [member],
+      ...(includeInlineTypes && { includeInlineTypes }),
       ...(except.length && { except }),
       message,
     };

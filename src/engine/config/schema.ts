@@ -144,6 +144,7 @@ const ImportMatchSchema = z.strictObject({
     error: "Use a module name, a project path or a synchronous predicate.",
   }),
   members: NamesSchema.exactOptional(),
+  includeInlineTypes: z.boolean().exactOptional(),
 });
 const MessageSchema = z.union([TextSchema, callback("message", TextSchema)], {
   error: "Use a message or a synchronous function that returns one.",
@@ -225,7 +226,12 @@ const FileRulesSchema = z.strictObject({
       ImportMatchSchema.extend({
         phase: z.enum(["runtime", "type"]).exactOptional(),
         message: MessageSchema,
-      }).transform(identifyCallbacks),
+      })
+        .refine(
+          (rule) => !rule.includeInlineTypes || (rule.phase === "runtime" && !!rule.members),
+          'includeInlineTypes requires members and phase "runtime".',
+        )
+        .transform(identifyCallbacks),
     )
     .exactOptional(),
 });
@@ -250,7 +256,12 @@ const RulesSchema = FileRulesSchema.extend({
         registryImport: z.literal("side-effect").exactOptional(),
         when: z.literal("registry-exists").exactOptional(),
         message: TextSchema.exactOptional(),
-      }).transform(identifyCallbacks),
+      })
+        .refine(
+          (rule) => !rule.includeInlineTypes || !!rule.members,
+          "includeInlineTypes requires members.",
+        )
+        .transform(identifyCallbacks),
     )
     .exactOptional(),
 });

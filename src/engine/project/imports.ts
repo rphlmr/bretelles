@@ -158,6 +158,7 @@ type Bindings = Map<string, Origin>;
 
 interface CollectedEdge extends Dependency {
   readonly selections: Selection[];
+  inlineTypes?: readonly Selection[];
   forwarded?: readonly (string | null)[];
 }
 
@@ -317,6 +318,8 @@ export function readModule({
         (owner && owner !== dependency.external?.package)
       ) {
         typeDependency = { ...site, ...typed, phase: "type", selections: [] };
+        // Preserve the statement's names without moving a binding off its resolved edge.
+        dependency.inlineTypes = typeDependency.selections;
         edges.set(clause, typeDependency);
       }
     }
@@ -326,12 +329,17 @@ export function readModule({
 
   const readImport = createImportReader(source, checker);
   function visit(node: ts.Node) {
-    if (literals && (ts.isStringLiteralLikeNode(node) || ts.isTemplateExpression(node))) {
+    if (
+      literals &&
+      (ts.isStringLiteralLikeNode(node) ||
+        ts.isTemplateExpression(node) ||
+        ts.isTemplateLiteralTypeNode(node))
+    ) {
       const value = literalValue(node, source);
       if (value !== undefined) {
         literals.push({
           ...locate(node),
-          kind: ts.isTemplateExpression(node) ? "template-prefix" : "string",
+          kind: ts.isStringLiteralLikeNode(node) ? "string" : "template-prefix",
           value,
           arrayElement: ts.isArrayLiteralExpression(parentOutsideParens(node)),
         });

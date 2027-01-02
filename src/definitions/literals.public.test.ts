@@ -88,6 +88,37 @@ await test("collects JSX attribute values and only defined template heads", () =
   );
 });
 
+await test("retains type templates and leading Unicode data while ignoring directive prologues", () => {
+  using app = makeProject({
+    "src/view/text.ts": [
+      '"use client";',
+      '"use strict";',
+      "type ID = `cart.${string}`;",
+      'const marker = "\\uFEFF";',
+      'const name = "\\u{FEFF}hello";',
+      "const label = `\\ufeffrow_${id}`;",
+      'const escaped = "\\\\uFEFF";',
+      'function render() { "use strict"; return "use strict"; }',
+      '"after";',
+      'const plain = "\uFEFFone";',
+    ].join("\n"),
+  });
+  const { literals } = inspectWithStringLiterals(defineProject({}), { root: app.root });
+  assert.deepEqual(
+    literals.map(({ line, kind, value }) => [line, kind, value]),
+    [
+      [3, "template-prefix", "cart."],
+      [4, "string", "\uFEFF"],
+      [5, "string", "\uFEFFhello"],
+      [6, "template-prefix", "\uFEFFrow_"],
+      [7, "string", "\\uFEFF"],
+      [8, "string", "use strict"],
+      [9, "string", "after"],
+      [10, "string", "\uFEFFone"],
+    ],
+  );
+});
+
 await test("literal selection validates selectors and preserves scope failures", () => {
   using app = makeProject({ "src/page.ts": 'render("title");' });
   const project = defineProject({});

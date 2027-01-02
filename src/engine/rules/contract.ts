@@ -24,6 +24,8 @@ interface ImportMatch extends Identified {
   readonly target: string | ((context: ImportContext) => boolean);
   /** Match the original exported name, even if the importer renames it. */
   readonly members?: readonly string[];
+  /** Match protected names on any runtime statement, including inline type specifiers. */
+  readonly includeInlineTypes?: boolean;
 }
 
 /** Match both the written module and the resolved path, including the final hop of a route. */

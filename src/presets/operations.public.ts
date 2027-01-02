@@ -18,6 +18,8 @@ export interface OperationRegistryOptions {
   readonly target: string | ImportSelector;
   /** Original exported names of the operation binding, even when imported under an alias. */
   readonly members: readonly string[];
+  /** Match protected names on any runtime statement, including inline type specifiers. */
+  readonly includeInlineTypes?: boolean;
   /** Exact registry source file including its extension. */
   readonly registry: string;
   /** Require a standalone top-level load of each declaration in the registry. */
@@ -32,6 +34,7 @@ const RegistrySchema = z.strictObject({
   under: DirectoriesSchema,
   target: z.union([z.string().min(1), z.custom<ImportSelector>(isSynchronous)]),
   members: z.array(z.string().min(1)).min(1).readonly(),
+  includeInlineTypes: z.boolean().exactOptional(),
   registry: SourceFileSchema,
   registryImport: z.literal("side-effect").exactOptional(),
   declaration: SegmentSchema.pipe(SourceFileSchema).default("operations.public.ts"),
@@ -43,26 +46,31 @@ const RegistrySchema = z.strictObject({
  * binding at runtime. Check the declaration's location independently of registration.
  */
 export function operationRegistry(options: OperationRegistryOptions) {
-  const { under, declaration, target, members, registry, registryImport, when } = parseDefinition(
-    RegistrySchema,
-    options,
-  );
+  const {
+    under,
+    declaration,
+    target,
+    members,
+    registry,
+    registryImport,
+    when,
+    includeInlineTypes,
+  } = parseDefinition(RegistrySchema, options);
+  const binding = { target, members, ...(includeInlineTypes && { includeInlineTypes }) };
   return definePreset({
     rules: [
       defineRules({
         "operations/declaration": {
           kind: "forbid-import",
           from: files({ under, except: [{ endsWith: declaration }] }),
-          target,
-          members,
+          ...binding,
           phase: "runtime",
           message: `Declare feature operations in a file ending in ${declaration}.`,
         },
         "operations/registration": {
           kind: "require-registration",
           from: files({ under }),
-          target,
-          members,
+          ...binding,
           registry,
           ...(registryImport && { registryImport }),
           ...(when && { when }),

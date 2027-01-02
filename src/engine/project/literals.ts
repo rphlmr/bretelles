@@ -21,28 +21,51 @@ function decodeAttribute(text: string): string {
   );
 }
 
+function isDirective(node: ts.StringLiteral) {
+  const statement = node.parent;
+  if (!ts.isExpressionStatement(statement)) return false;
+  const body = statement.parent;
+  if (!ts.isSourceFile(body) && !(ts.isBlock(body) && ts.isFunctionLike(body.parent))) return false;
+  for (const item of body.statements) {
+    if (item === statement) return true;
+    if (!ts.isExpressionStatement(item) || !ts.isStringLiteral(item.expression)) break;
+  }
+  return false;
+}
+
 /** Only an attribute's direct literal is JSX text. Strings inside braces use JavaScript escapes. */
 export function literalValue(
-  node: ts.StringLiteralLikeNode | ts.TemplateExpression,
+  node: ts.StringLiteralLikeNode | ts.TemplateExpression | ts.TemplateLiteralTypeNode,
   source: ts.SourceFile,
 ) {
   if (ts.isStringLiteral(node)) {
-    return ts.isJsxAttribute(node.parent) && node.text.includes("&")
-      ? decodeAttribute(node.text)
-      : node.text;
+    if (isDirective(node)) return undefined;
+    if (ts.isJsxAttribute(node.parent)) return decodeAttribute(node.getText(source).slice(1, -1));
   }
-  if (ts.isTemplateExpression(node)) {
-    return node.head.templateFlags & ts.TokenFlags.ContainsInvalidEscape
-      ? undefined
-      : node.head.text;
+  const token = ts.isStringLiteralLikeNode(node) ? node : node.head;
+  if (ts.isTemplateHead(token) && token.templateFlags & ts.TokenFlags.ContainsInvalidEscape) {
+    return undefined;
   }
-
-  // The sync AST omits templateFlags on a template without substitutions. Only a
-  // tagged literal can legally contain an invalid escape with no cooked value.
-  if (ts.isTaggedTemplateExpression(node.parent) && node.text.includes("\\")) {
-    const scanner = ts.createScanner(true, ts.LanguageVariant.Standard, node.getText(source));
+  // The sync AST omits flags on substitution-free tags and can drop a leading
+  // byte order mark in decoded text. Ask the TS scanner only for those tokens.
+  const start = token.getStart(source);
+  const first = source.text[start + 1];
+  if (
+    first === "\uFEFF" ||
+    first === "\\" ||
+    (ts.isTaggedTemplateExpression(node.parent) && token.text.includes("\\"))
+  ) {
+    const scanner = ts.createScanner(
+      true,
+      ts.LanguageVariant.Standard,
+      source.text,
+      start,
+      token.end - start,
+    );
     scanner.scan();
-    if (scanner.getTokenFlags() & ts.TokenFlags.ContainsInvalidEscape) return undefined;
+    return scanner.getTokenFlags() & ts.TokenFlags.ContainsInvalidEscape
+      ? undefined
+      : scanner.getTokenValue();
   }
-  return node.text;
+  return token.text;
 }

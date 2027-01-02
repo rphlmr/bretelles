@@ -75,7 +75,7 @@ export interface ImportRequest {
 /** A mixed import can use different type and runtime exports at the same site. */
 export type ResolvePhase = (
   phase: Phase,
-) => Pick<Dependency, "target" | "resolution" | "external" | "unknownRequireBase">;
+) => Pick<Dependency, "target" | "resolution" | "external" | "asset" | "unknownRequireBase">;
 
 /** Resolve each import against the configuration of its own file. */
 export interface ModuleInput {

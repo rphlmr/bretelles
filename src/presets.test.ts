@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { definePreset, defineProject, defineRules, moduleRef } from "./index.ts";
 import { definePortableModule } from "./portability.ts";
 import {
+  electronIpc,
   headlessFeatures,
   hosts,
   layers,
@@ -499,6 +500,134 @@ testProject(defineProject({ presets: [operationRegistry(registration)] }), {
       ],
     },
   ],
+});
+
+const inlineOperation =
+  'import { type operationsFor as group, helper } from "../../kernel/declare.public.js";';
+const inlineDeclarations = {
+  [binding]: "export const operationsFor = 1, helper = 2;",
+  [declaration]: inlineOperation,
+  [operation]: 'import type {operationsFor} from "../../kernel/declare.public.js";',
+};
+testProject(
+  defineProject({ presets: [operationRegistry({ ...registration, includeInlineTypes: true })] }),
+  {
+    name: "inline type bindings follow the same declaration and runtime registration rules",
+    valid: [
+      {
+        ...inlineDeclarations,
+        [registry]: 'import "../features/orders/list-operations.public.js";',
+      },
+    ],
+    invalid: [
+      {
+        files: {
+          ...inlineDeclarations,
+          [registry]: 'import type {orders} from "../features/orders/list-operations.public.js";',
+        },
+        at: [
+          {
+            file: declaration,
+            line: 1,
+            code: "missing_registration",
+            ruleId: "operations/registration",
+          },
+        ],
+      },
+      {
+        files: { [binding]: inlineDeclarations[binding], [operation]: inlineOperation },
+        at: [
+          {
+            file: operation,
+            line: 1,
+            code: "missing_registration",
+            ruleId: "operations/registration",
+          },
+          { file: operation, line: 1, code: "restricted_import", ruleId: "operations/declaration" },
+        ],
+      },
+    ],
+  },
+);
+
+await test("inline matching accepts an exact source path or an original specifier", () => {
+  using fixture = createFixture({
+    files: {
+      [binding]: inlineDeclarations[binding],
+      [operation]: inlineOperation,
+    },
+  });
+  for (const target of [binding, "../../kernel/declare.public.js"]) {
+    const rule = operationRegistry({ ...registration, target, includeInlineTypes: true });
+    const project = defineProject({ presets: [rule] });
+    assert.deepEqual(
+      project.inspect({ root: fixture.root }).issues.map(({ code }) => code),
+      ["missing_registration", "restricted_import"],
+    );
+  }
+});
+
+const splitPackage = (name: string) => ({
+  [`packages/${name}/package.json`]: JSON.stringify({
+    name,
+    type: "module",
+    exports: { ".": { types: "./types.public.ts", default: "./api.public.ts" } },
+  }),
+  [`packages/${name}/types.public.ts`]:
+    "export type operationsFor = string; export type ipcRenderer = number;",
+  [`packages/${name}/api.public.ts`]: "export const helper = 1;",
+});
+
+await test("keeps runtime grants when inline type selections resolve to a different file", () => {
+  const view = "src/desktop/panel.ts";
+  using app = createFixture({
+    files: {
+      "package.json": JSON.stringify({ type: "module", workspaces: ["packages/*"] }),
+      ...splitPackage("kernel"),
+      ...splitPackage("electron"),
+      [operation]: 'import { type operationsFor as make, helper } from "kernel";',
+      [declaration]: 'import type { operationsFor } from "kernel";',
+      [view]: 'import { type ipcRenderer as ipc, helper } from "electron";',
+    },
+  });
+  const scan = (includeInlineTypes: boolean) =>
+    defineProject({
+      presets: [
+        operationRegistry({
+          ...registration,
+          target: "packages/kernel/api.public.ts",
+          includeInlineTypes,
+        }),
+        electronIpc({ under: "src/desktop", includeInlineTypes }),
+      ],
+    }).inspect({ root: app.root });
+  const baseline = scan(false);
+  assert.deepEqual(baseline.issues, []);
+  assert.deepEqual(
+    baseline.dependencies
+      .filter(({ file }) => file === operation)
+      .map(({ target, selections }) => [target, selections.map((s) => s.name)]),
+    [
+      ["packages/kernel/api.public.ts", ["helper"]],
+      ["packages/kernel/types.public.ts", ["operationsFor"]],
+    ],
+  );
+  const strict = scan(true);
+  assert.deepEqual(strict.dependencies, baseline.dependencies);
+  assert.deepEqual(
+    strict.issues.map((issue) => [issue.file, "ruleId" in issue && issue.ruleId]),
+    [
+      [view, "electron/renderer"],
+      [operation, "operations/registration"],
+      [operation, "operations/declaration"],
+    ],
+  );
+});
+
+await test("the default only checks value bindings", () => {
+  using fixture = createFixture({ files: inlineDeclarations });
+  const project = defineProject({ presets: [operationRegistry(registration)] });
+  assert.deepEqual(project.inspect({ root: fixture.root }).issues, []);
 });
 
 await test("optional registries keep checking declaration locations when the registry is absent", () => {

@@ -150,6 +150,40 @@ await describe("project policy", async () => {
       [{ rules: { maxParameter: 3 } }, "maxParameter"],
       [{ rules: { maxParameters: -1 } }, "maxParameters"],
       [{ rules: { registries: [{ registry: "src/plugins/*.ts", target: "x" }] } }, "registry"],
+      [
+        {
+          rules: {
+            registries: [{ registry: "src/registry.ts", target: "x", includeInlineTypes: true }],
+          },
+        },
+        "includeInlineTypes",
+      ],
+      [
+        {
+          rules: {
+            imports: [
+              {
+                target: "x",
+                phase: "type",
+                members: ["x"],
+                includeInlineTypes: true,
+                message: "Invalid.",
+              },
+            ],
+          },
+        },
+        "includeInlineTypes",
+      ],
+      [
+        {
+          rules: {
+            imports: [
+              { target: "x", phase: "runtime", includeInlineTypes: true, message: "Invalid." },
+            ],
+          },
+        },
+        "includeInlineTypes",
+      ],
       [{ overrides: [{ files: ["src/**"], rules: { registries: [] } }] }, "registries"],
       [{ overrides: [{ files: [], rules: {} }] }, "files"],
       [{ overrides: [{ files: ["!**/*.js"], rules: {} }] }, "files"],

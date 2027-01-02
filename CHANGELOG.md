@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- 0d07bd0: Collect string literals and template prefixes alongside an architecture report with `inspectWithStringLiterals`. Recognize statically named globals, members and module specifiers through parentheses and TypeScript assertions.
+- 0d07bd0: Collect string literals and template prefixes alongside an architecture report with `inspectWithStringLiterals`. Recognize statically named globals, members and module specifiers through parentheses and TypeScript assertions. Opt in to checking inline type bindings on runtime statements with `includeInlineTypes` in `electronIpc`, `operationRegistry` and custom import rules. Read resolved local data paths through `dependency.asset`.
 
 ## 0.6.0
 
