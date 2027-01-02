@@ -5,6 +5,14 @@ export interface Location {
   readonly column: number;
 }
 
+/** Cooked string text or the static part before the first template substitution. */
+export interface StringLiteralSite extends Location {
+  readonly kind: "string" | "template-prefix";
+  readonly value: string;
+  /** A direct element of an array literal, ignoring surrounding parentheses. */
+  readonly arrayElement: boolean;
+}
+
 /** Runtime edges include empty imports and inline type specifiers that can leave a side effect. */
 export type Phase = "runtime" | "type";
 

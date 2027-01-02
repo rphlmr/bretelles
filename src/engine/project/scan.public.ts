@@ -75,6 +75,7 @@ export function scanProject(
     policy: conventions,
     signal: options.signal,
     evidence: options.evidence,
+    strings: options.strings,
   });
 
   if (change && !change.wasRead()) {

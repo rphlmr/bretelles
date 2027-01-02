@@ -53,13 +53,18 @@ await describe("TypeScript project adapter", async () => {
       "src/prefs/contract.ts": "",
       "src/prefs/store.ts": "",
       "src/account/read.ts": 'import "#settings";\nconst snapshot = require("#settings");',
+      "src/account/start.cts": 'import(("#settings"));\nrequire("#settings" as const);',
     });
 
     const { issues } = project.scan();
 
-    assert.equal(issues.length, 1);
-    assert.equal(issues[0]?.line, 2);
-    assert.equal(issues[0]?.target, "src/prefs/store.ts");
+    assert.deepEqual(
+      issues.map(({ file, line, target }) => [file, line, target]),
+      [
+        ["src/account/read.ts", 2, "src/prefs/store.ts"],
+        ["src/account/start.cts", 2, "src/prefs/store.ts"],
+      ],
+    );
   });
 
   await it("should inspect JavaScript, TSX, module-specific extensions and literal template strings", () => {
@@ -77,6 +82,34 @@ await describe("TypeScript project adapter", async () => {
     assert.deepEqual(
       issues.map((issue) => issue.code),
       ["dynamic_import", "private_import", "private_import", "private_import"],
+    );
+  });
+
+  await it("resolves wrapped literal sites and keeps computed arguments dynamic", () => {
+    using project = makeProject({
+      "src/ui/load.ts": [
+        'import(("../feed/detail.js"));',
+        'require("../feed/detail.js" as const);',
+        'import(("./detail.js" + id));',
+        'import * as local from "./public.js";',
+        'local[("read")](); local[method]();',
+      ].join("\n"),
+      "src/ui/public.ts": "export function read() {}",
+      "src/feed/detail.ts": "export const data = 1;",
+    });
+
+    const { issues, dependencies } = project.scan();
+    assert.deepEqual(
+      issues.map(({ line, code }) => [line, code]),
+      [
+        [1, "private_import"],
+        [2, "private_import"],
+        [3, "dynamic_import"],
+      ],
+    );
+    assert.deepEqual(
+      dependencies.find(({ line }) => line === 4)?.selections.map(({ name }) => name),
+      ["read", null],
     );
   });
 

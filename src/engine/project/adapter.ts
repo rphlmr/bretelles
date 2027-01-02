@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { Dependency, Evidence, Location, Phase, Selection } from "../model/contract.ts";
 import type { SyntaxRequest } from "../rules/contract.ts";
-import type { ProjectOptions, SourceEdit } from "./contract.ts";
+import type { ProjectOptions, SourceEdit, StringCollection } from "./contract.ts";
 
 const PatternsSchema = z.array(z.string());
 
@@ -32,6 +32,7 @@ export type ProjectInput = Pick<ProjectOptions, "files" | "scope" | "signal" | "
   readonly root: string;
   readonly evidence?: Evidence;
   readonly edit?: SourceEdit;
+  readonly strings?: StringCollection;
 };
 
 /** A named package in the project, even when it has no public exports. */
@@ -65,7 +66,8 @@ export interface Origin {
 export interface ImportRequest {
   readonly literal: ts.StringLiteralLikeNode;
   readonly phase: Phase;
-  readonly mode: "module" | "require";
+  /** Use the compiler's recorded site for module syntax, or the explicit loader condition. */
+  readonly mode: "module" | "import" | "require";
   /** Node loader base relative to import.meta.url. Null means unknown. Omit for project resolution. */
   readonly anchor?: string | null;
 }
@@ -83,6 +85,7 @@ export interface ModuleInput {
   readonly checker: Checker;
   readonly syntax: SyntaxRequest | undefined;
   readonly collectSideEffects: boolean;
+  readonly literals: StringCollection["sites"] | undefined;
   readonly resolve: (requests: readonly ImportRequest[]) => readonly ResolvePhase[];
 }
 

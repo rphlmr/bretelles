@@ -69,6 +69,8 @@ await describe("public re-export conventions", async () => {
       'import * as p from "./palette.js"; const red = p.red; export { red };',
       'import { red } from "./palette.js"; module.exports = { red };',
       'exports.red = require("./palette.js").red;',
+      'exports[("red")] = require("./palette.js").red;',
+      'module["exports" as const][("red")] = require("./palette.js").red;',
       'export { red } from "external";',
       'export { red } from "./missing.js";',
     ];

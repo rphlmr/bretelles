@@ -1,6 +1,6 @@
 import type { Architecture, Checked } from "./config/contract.ts";
 import type { Evidence, Report } from "./model/contract.ts";
-import type { ProjectOptions, SourceEdit } from "./project/contract.ts";
+import type { ProjectOptions, SourceEdit, StringCollection } from "./project/contract.ts";
 import { analyze } from "./analyze.ts";
 import { resolveOptions } from "./config/resolve.public.ts";
 import { scanProject } from "./project/scan.public.ts";
@@ -23,6 +23,7 @@ export function inspectConfigured<Keys extends string = never>({
   options,
   configure,
   evidence,
+  strings,
   edit,
 }: {
   readonly options: ProjectOptions;
@@ -30,12 +31,13 @@ export function inspectConfigured<Keys extends string = never>({
     | ((files: readonly string[]) => Checked<Pick<Architecture, "owner" | "rules">, Keys>)
     | undefined;
   readonly evidence?: Evidence | undefined;
+  readonly strings?: StringCollection | undefined;
   readonly edit?: SourceEdit | undefined;
 }): Report {
   const { root = process.cwd(), policy, withInventory, ...input } = resolveOptions(options);
   const capture = evidence ? { evidence } : {};
   const graph = scanProject(
-    { ...input, ...policy, ...capture, ...(edit && { edit }), root },
+    { ...input, ...policy, ...capture, ...(strings && { strings }), ...(edit && { edit }), root },
     (files) => (configure ? withInventory(configure(files)) : policy),
   );
 

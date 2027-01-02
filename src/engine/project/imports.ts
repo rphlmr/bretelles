@@ -5,7 +5,7 @@ import type { Dependency, Location, Phase, Selection } from "../model/contract.t
 import type { CheckedModule } from "../rules/contract.ts";
 import type { ImportRequest, ModuleInput, Origin, ResolvePhase } from "./adapter.ts";
 import { createLoaderReader } from "./loaders.ts";
-import { unwrap } from "./origins.ts";
+import { accessKey, unwrap } from "./origins.ts";
 import { readExports } from "./exports.ts";
 import { createSyntaxReader } from "./syntax.ts";
 
@@ -32,7 +32,7 @@ function isSideEffectImport({ node, mode }: LiteralSite) {
   if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
 
   let parent = parentOutsideParens(node);
-  if (mode === "module") {
+  if (mode !== "require") {
     if (!ts.isAwaitExpression(parent)) return false;
     parent = parentOutsideParens(parent);
   }
@@ -72,13 +72,15 @@ export function createImportReader(source: ts.SourceFile, checker: Checker) {
 
     if (ts.isCallExpression(node)) {
       const callee = unwrap(node.expression);
+      const argument = node.arguments[0] && unwrap(node.arguments[0]);
       if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-        return { node, argument: node.arguments[0], mode: "module", phase: "runtime" };
+        // The compiler records a module site only when the literal is the direct argument.
+        const mode = argument === node.arguments[0] ? "module" : "import";
+        return { node, argument, mode, phase: "runtime" };
       }
 
       const loader = readLoader(callee);
-      if (loader)
-        return { node, argument: node.arguments[0], mode: "require", phase: "runtime", ...loader };
+      if (loader) return { node, argument, mode: "require", phase: "runtime", ...loader };
     }
 
     return null;
@@ -92,19 +94,10 @@ function getMember(node: ts.Identifier): string | null {
     return parent.right.text;
   }
 
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
-    return parent.name.text;
-  }
-
-  if (
-    ts.isElementAccessExpression(parent) &&
-    parent.expression === node &&
-    ts.isStringLiteralLikeNode(parent.argumentExpression)
-  ) {
-    return parent.argumentExpression.text;
-  }
-
-  return null;
+  return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+    parent.expression === node
+    ? accessKey(parent)
+    : null;
 }
 
 interface Namespace {
@@ -263,6 +256,7 @@ export function readModule({
   syntax,
   tsconfig,
   collectSideEffects,
+  literals,
 }: ModuleInput): CheckedModule {
   const edges = new Map<ts.Node, CollectedEdge>();
   const sideEffectImports = collectSideEffects ? new Set<string>() : undefined;
@@ -331,6 +325,15 @@ export function readModule({
 
   const readImport = createImportReader(source, checker);
   function visit(node: ts.Node) {
+    if (literals && (ts.isStringLiteralLikeNode(node) || ts.isTemplateExpression(node))) {
+      const template = ts.isTemplateExpression(node);
+      literals.push({
+        ...locate(node),
+        kind: template ? "template-prefix" : "string",
+        value: template ? node.head.text : node.text,
+        arrayElement: ts.isArrayLiteralExpression(parentOutsideParens(node)),
+      });
+    }
     reader?.visit(node);
     const site = readImport(node);
 

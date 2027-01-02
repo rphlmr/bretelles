@@ -6,6 +6,7 @@ import { JsxEmit, ModuleKind } from "typescript/sync";
 import type { Evidence, Source } from "../model/contract.ts";
 import type { CheckedModule, Policy } from "../rules/contract.ts";
 import type { Project } from "./adapter.ts";
+import type { StringCollection } from "./contract.ts";
 import { getSyntaxRequest } from "../rules/check.public.ts";
 import { createModuleLookup, createResolver } from "./resolution.ts";
 import { collectEvidence } from "./evidence.ts";
@@ -54,6 +55,7 @@ interface ReadInput {
   readonly policy: Pick<Policy, "rulesFor" | "registries">;
   readonly signal: AbortSignal | undefined;
   readonly evidence: Evidence | undefined;
+  readonly strings: StringCollection | undefined;
 }
 
 /** Use the nearest tsconfig for each importer, then join all edges into one project graph. */
@@ -64,6 +66,7 @@ export function readModules({
   selected,
   policy: { rulesFor, registries },
   signal,
+  strings,
   evidence,
 }: ReadInput) {
   const grouped = new Map<string | null, string[]>();
@@ -159,6 +162,10 @@ export function readModules({
         syntax,
         tsconfig,
         collectSideEffects: sideEffectRegistries.has(file),
+        literals:
+          strings && info && selected.has(file) && strings.matches(info)
+            ? strings.sites
+            : undefined,
       });
       modules.set(file, facts);
 

@@ -337,6 +337,31 @@ await describe("global access", async () => {
     assert.deepEqual(project.scan({ rules, scope: ["src/network"] }).issues, []);
   });
 
+  await it("should trace wrapped literal keys without treating dynamic or local keys as globals", () => {
+    using project = makeProject({
+      "src/basket/load.ts": [
+        'globalThis[("fetch")]("/items");',
+        'window?.["setTimeout" as const]?.(refresh);',
+        'globalThis[("navigator" satisfies string)]["sendBeacon"!]("/count");',
+        'const device = self[(<const>"navigator")];',
+        'device[(`sendBeacon`)]("/count");',
+        'function local(window: Port) { window[("fetch")]("/local"); }',
+        'globalThis[method]("/dynamic");',
+        'globalThis[("fe" + "tch")]("/expression");',
+      ].join("\n"),
+    });
+
+    assert.deepEqual(
+      project.scan({ rules }).issues.map(({ line, message }) => [line, message]),
+      [
+        [1, "Inject fetch."],
+        [2, "Inject setTimeout."],
+        [3, "Inject navigator.sendBeacon."],
+        [5, "Inject navigator.sendBeacon."],
+      ],
+    );
+  });
+
   await it("should check default values in binding patterns even when a type import uses the same name", () => {
     using project = makeProject({
       "src/basket/start.ts": [

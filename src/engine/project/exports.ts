@@ -2,7 +2,7 @@ import * as ts from "typescript/ast";
 
 import type { ExportBinding, Forward, ModuleFacts } from "../model/contract.ts";
 import type { ExportsInput, Origin } from "./adapter.ts";
-import { createOriginResolver, getNames, getPropertyKey, unwrap } from "./origins.ts";
+import { accessKey, createOriginResolver, getNames, getPropertyKey, unwrap } from "./origins.ts";
 
 type Resolver = ReturnType<typeof createOriginResolver>;
 
@@ -67,15 +67,9 @@ function getReexports({
 }
 
 function getAccess(node: ts.Expression) {
-  if (ts.isPropertyAccessExpression(node)) {
-    return { base: node.expression, key: node.name.text };
-  }
-
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression)) {
-    return { base: node.expression, key: node.argumentExpression.text };
-  }
-
-  return null;
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
+  const key = accessKey(node);
+  return key === null ? null : { base: node.expression, key };
 }
 
 function isModuleExports(node: ts.Expression) {

@@ -278,22 +278,23 @@ export function createResolver(compiler: Compiler, file: string) {
     if (directory === null) {
       return () => ({ resolution: "missing", target: null, unknownRequireBase: true }) as const;
     }
+    const loader =
+      mode === "module" ? undefined : mode === "require" ? ModuleKind.CommonJS : ModuleKind.ESNext;
     const actual =
-      mode === "require"
-        ? (yield* resolver.resolveModuleName.gen(name, directory, ModuleKind.CommonJS))
-            .resolvedModule
-        : yield* program.getResolvedModuleFromModuleSpecifier.gen(literal, from);
+      loader === undefined
+        ? yield* program.getResolvedModuleFromModuleSpecifier.gen(literal, from)
+        : (yield* resolver.resolveModuleName.gen(name, directory, loader)).resolvedModule;
     const packageName = name.split("/", name.startsWith("@") ? 2 : 1).join("/");
     const localPackage = project.packages.get(packageName);
     const snapshot =
       phase === "runtime" && (localPackage || name.startsWith("#")) ? compiler.runtime : undefined;
     const needsMode = localPackage || snapshot || actual?.extension.startsWith(".d.");
     const condition =
-      mode === "require" ||
+      loader ??
       (needsMode &&
-        (yield* program.getModeForUsageLocation.gen(from, literal)) === ModuleKind.CommonJS)
+      (yield* program.getModeForUsageLocation.gen(from, literal)) === ModuleKind.CommonJS
         ? ModuleKind.CommonJS
-        : ModuleKind.ESNext;
+        : ModuleKind.ESNext);
 
     return function destination(requested: Phase): Destination {
       const view = requested === "runtime" ? snapshot : undefined;
