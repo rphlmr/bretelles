@@ -1,5 +1,11 @@
 # bretelles
 
+## 0.7.0
+
+### Minor Changes
+
+- 0d07bd0: Collect string literals and template prefixes alongside an architecture report with `inspectWithStringLiterals`. Recognize statically named globals, members and module specifiers through parentheses and TypeScript assertions.
+
 ## 0.6.0
 
 ### Minor Changes
